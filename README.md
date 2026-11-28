@@ -11,6 +11,27 @@ uv pip install clustermax
 cmax audit security
 ```
 
+## Where to run
+
+| Command / mode | Run on | Why | When to use |
+|---|---|---|---|
+| `cmax audit` / `cmax audit security` (`--slurm`) | Slurm login node (or single-node head node running `slurmctld`) | Schedules short `srun` worker steps across GPU nodes and queries the Slurm controller. Running from a compute node triggers a host role warning because it executes inside a job allocation. | Auditing a Slurm cluster, including Slurm on Kubernetes login pods. |
+| `cmax audit` / `cmax audit security` (`--k8s`) | Any machine with `kubectl` access (workstation, bastion, or pod with RBAC) | Queries the Kubernetes API and schedules probe pods on GPU worker nodes. Running standalone on a single worker node or pod skips cluster-level checks. | Auditing a Kubernetes cluster (set `KUBECONFIG` if needed). |
+| `cmax audit --standalone`, `--vm`, `--container`, `--local` | Directly on the target GPU host, VM, container, or local machine | Inspects only the local host (GPU, kernel, driver, container runtime) and skips scheduler and scale-out fabric checks. Triggers a host role warning on Slurm or Kubernetes nodes (override with `--run-here`, `-y`, or a target flag). | Auditing a single bare-metal server, VM, container, or workstation, or inspecting one node in isolation. |
+| `cmax audit review [PATH]` | Any machine with saved audit artifacts (`audit.values.json` or `audit.out`) | Reads saved files offline without running checks or connecting to a cluster. | Reviewing past results locally or in CI (`--no-interactive` / `--command`). |
+
+## Supported orchestrators and targets
+
+| Orchestrator / target | Flag | Auto-detected | Detection signal |
+|---|---|---|---|
+| Slurm | `--slurm` | Yes | `SLURM_JOB_ID`, or `sbatch` in `PATH` |
+| Kubernetes | `--k8s` | Yes | `KUBERNETES_SERVICE_HOST`, or `kubectl cluster-info` succeeds |
+| Slurm on Kubernetes (e.g. Slinky) | `--slurm` or `--k8s` | Yes | Login pods with `sbatch` and reachable `scontrol ping` default to Slurm; when both Slurm and `kubectl` are reachable, the CLI prompts to choose unless `--slurm`, `--k8s`, or `-y` is passed |
+| Standalone bare-metal host | `--standalone` | Yes | Fallback on Linux when no orchestrator, VM, or container is detected |
+| Virtual machine | `--vm` | Yes | Linux VM hypervisor markers when no orchestrator is detected |
+| Container | `--container` | Yes | `/.dockerenv`, `/run/.containerenv`, or container cgroup markers when no orchestrator is detected |
+| Local machine (macOS) | `--local` | Yes | `Darwin` when no orchestrator is detected (Linux GPU checks report unavailable) |
+
 ## Directory structure
 
 ```text
