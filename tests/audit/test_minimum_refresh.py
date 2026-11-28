@@ -102,8 +102,22 @@ class StubFetcher(fr.Fetcher):
                     f"UBUNTU_PACKAGES asks the generator to fetch"
                 )
             self.json_by_url[f"{fr.UBUNTU_CVE_URL}{cve}.json"] = ubuntu[cve]
-        for notice_id, notice in ubuntu_fixture["notices"].items():
-            self.json_by_url[fr.ubuntu_notice_url(notice_id)] = notice
+        # The USN database, in the shape Fetcher.ubuntu_usns returns.
+        self.usns: dict[str, dict] = {}
+        for notice in [
+            *fixture("ubuntu-notices-linux.json")["notices"],
+            *fixture("ubuntu-notices-qemu.json")["notices"],
+            *ubuntu_fixture["notices"].values(),
+        ]:
+            self.usns.setdefault(notice["id"], {"cves": []}).update(
+                {key: value for key, value in notice.items() if key != "cves"}
+            )
+            self.usns[notice["id"]]["cves"] += notice.get("cves", [])
+        # The database lists only USNs and, per release, source packages.
+        self.usns = {key: value for key, value in self.usns.items() if key.startswith("USN-")}
+        for notice in self.usns.values():
+            for entries in notice["release_packages"].values():
+                entries[:] = [entry for entry in entries if entry.get("is_source")]
         # The API supplies pending fixes that OSV cannot represent.
         ubuntu_osv = fixture("ubuntu-osv.json")
         for spec in fr.UBUNTU_PACKAGES:
@@ -116,12 +130,6 @@ class StubFetcher(fr.Fetcher):
             self.json_by_url[fr.ubuntu_osv_urls(cve)[0]] = ubuntu_osv["cves"][cve]
         for notice_id, notice in ubuntu_osv["notices"].items():
             self.json_by_url[f"{fr.UBUNTU_OSV_VULN_URL}{notice_id}"] = notice
-        self.json_by_url[
-            fr.ubuntu_notices_query_url("linux", fr.UBUNTU_RELEASE)
-        ] = fixture("ubuntu-notices-linux.json")
-        self.json_by_url[
-            fr.ubuntu_notices_query_url("qemu", fr.UBUNTU_RELEASE)
-        ] = fixture("ubuntu-notices-qemu.json")
         # The Ubuntu CVE tracker repository lists one CVE from before the
         # discovery floor unless a test adds files. None makes the read fail.
         self.tracker_files: dict[str, str] | None = {
@@ -186,6 +194,10 @@ class StubFetcher(fr.Fetcher):
         if url not in self.json_by_url:
             raise fr.MinimumRefreshError(f"cannot read {url}: no fixture")
         return copy.deepcopy(self.json_by_url[url])
+
+    def ubuntu_usns(self) -> dict[str, dict]:
+        self.calls.append(fr.UBUNTU_USN_DB_URL)
+        return self.usns
 
     def get_optional_json(self, url: str):
         self.calls.append(url)
@@ -1224,28 +1236,22 @@ class ExtractorTest(unittest.TestCase):
         self.add_tracker_cve(cve, "critical", None, "2026-10-20",
                              {"noble": "released (6.8.0-999.999)"})
 
-        def page(offset: int, notices: list) -> None:
-            url = fr.UBUNTU_NOTICES_URL + "?" + fr.urllib.parse.urlencode(
-                {"cve_id": cve, "limit": fr.UBUNTU_NOTICE_PAGE_LIMIT, "offset": offset}
-            )
-            self.stub.json_by_url[url] = {"notices": notices, "total_results": 21}
+        def usn(notice_id: str, published: str, listed: str) -> None:
+            self.stub.usns[notice_id] = {
+                "id": notice_id, "published": published,
+                "release_packages": {}, "cves": [{"id": listed}],
+            }
 
-        first = [{"id": f"USN-9{n:03d}-1", "published": f"2026-10-{n % 28 + 1:02d}T00:00:00",
-                  "cves_ids": [cve]} for n in range(20)]
+        for n in range(19):
+            usn(f"USN-9{n:03d}-1", f"2026-10-{n % 28 + 1:02d}T00:00:00", cve)
         # A notice that does not list the CVE is dropped.
-        page(0, first[:19] + [{"id": "USN-1-1", "published": "2026-10-01T00:00:00",
-                               "cves_ids": ["CVE-2026-1"]}])
-        page(20, [{"id": "USN-8999-1", "published": "2026-09-30T00:00:00",
-                   "cves": [{"id": cve}]}])
+        usn("USN-1-1", "2026-10-01T00:00:00", "CVE-2026-1")
+        usn("USN-8999-1", "2026-09-30T00:00:00", cve)
         doc = fr.ubuntu_cve_doc(cve, fetch=self.stub)
         ids = [notice["id"] for notice in doc["notices"]]
         self.assertEqual(len(ids), 20)
         self.assertEqual(ids[0], "USN-8999-1")
         self.assertNotIn("USN-1-1", ids)
-        # A short list fails closed.
-        page(20, [])
-        with self.assertRaisesRegex(fr.MinimumRefreshError, "incomplete notice list"):
-            fr.ubuntu_cve_notices(cve, fetch=self.stub)
 
     def test_cvss3_base_scores(self) -> None:
         for score, vector in self.CVSS3_VECTORS.items():
@@ -1456,7 +1462,8 @@ class ExtractorTest(unittest.TestCase):
         self.assertEqual(linux["fixed"], "6.8.0-147.147")
         self.assertEqual(linux["abi"], 147)
         self.assertEqual(linux["source"]["id"], "USN-8917-1")
-        self.assertEqual(linux["coverage"]["matchedNotices"], 2)
+        # USN-7861-1, USN-8373-1, and USN-8917-1. The LSN is not a USN.
+        self.assertEqual(linux["coverage"]["matchedNotices"], 3)
         self.assertEqual(linux["cveCount"], 2)
         self.assertEqual(qemu["cve"], "CVE-2024-3446")
         self.assertEqual(block["packages"]["linuxVmscape"]["source"]["id"], "USN-7861-1")
@@ -1481,27 +1488,13 @@ class ExtractorTest(unittest.TestCase):
             f"{fr.UBUNTU_CVE_URL}CVE-2026-98432.json",
         ])
 
-    def test_ubuntu_notice_discovery_fails_closed_on_incomplete_pagination(self) -> None:
-        first_url = fr.ubuntu_notices_query_url("qemu", fr.UBUNTU_RELEASE)
-        second_url = fr.ubuntu_notices_query_url(
-            "qemu", fr.UBUNTU_RELEASE, fr.UBUNTU_NOTICE_PAGE_LIMIT
-        )
-        self.stub.json_by_url[first_url]["total_results"] = 21
-        self.stub.json_by_url[second_url] = {
-            "limit": fr.UBUNTU_NOTICE_PAGE_LIMIT,
-            "offset": fr.UBUNTU_NOTICE_PAGE_LIMIT,
-            "total_results": 21,
-            "notices": [],
-        }
-        with self.assertRaisesRegex(fr.MinimumRefreshError, "unique candidates"):
-            fr.ubuntu_package_notices("qemu", "qemu", fetch=self.stub)
-
     def test_ubuntu_notice_discovery_requires_an_exact_source_package(self) -> None:
-        url = fr.ubuntu_notices_query_url("qemu", fr.UBUNTU_RELEASE)
-        for notice in self.stub.json_by_url[url]["notices"]:
-            notice["release_packages"]["noble"][0]["name"] = "qemu-utils"
+        for notice in self.stub.usns.values():
+            for entry in notice["release_packages"].get("noble", []):
+                if entry["name"] == "qemu":
+                    entry["name"] = "qemu-utils"
         with self.assertRaisesRegex(fr.MinimumRefreshError, "no qemu source-package"):
-            fr.ubuntu_package_notices("qemu", "qemu", fetch=self.stub)
+            fr.ubuntu_package_notices("qemu", fetch=self.stub)
 
     def test_ubuntu_reads_the_github_mirror_when_osv_dev_fails(self) -> None:
         api_url, mirror_url = fr.ubuntu_osv_urls("CVE-2024-3446")
@@ -1521,10 +1514,10 @@ class ExtractorTest(unittest.TestCase):
         self.assertEqual(entry["fixed"], "1:8.2.2+ds-0ubuntu1.10")
         self.assertEqual(entry["source"]["id"], "USN-7744-1")
 
-    def test_ubuntu_fix_is_dated_from_osv_when_ubuntu_com_is_unreachable(
+    def test_ubuntu_fix_is_dated_from_osv_when_the_usn_database_lacks_it(
         self,
     ) -> None:
-        del self.stub.json_by_url[fr.ubuntu_notice_url("USN-7744-1")]
+        del self.stub.usns["USN-7744-1"]
         entry = fr.ubuntu_entry("CVE-2024-3446", "qemu", fetch=self.stub)
         self.assertEqual(entry["fixed"], "1:8.2.2+ds-0ubuntu1.10")
         self.assertEqual(entry["released"], "2025-09-11T12:41:28Z")
@@ -3121,3 +3114,87 @@ class BulletinShellTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FetcherDiskCacheTest(unittest.TestCase):
+    def test_a_later_attempt_reuses_successful_reads(self) -> None:
+        reads = []
+
+        def read(url):
+            reads.append(url)
+            return None if url.endswith("missing") else {"url": url}
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(
+            os.environ, {"CMAX_REFRESH_CACHE": tmp}
+        ):
+            for _attempt in range(2):
+                fetcher = fr.Fetcher()
+                fetcher._read_json = read
+                fetcher._read_optional_json = read
+                self.assertEqual(fetcher.get_json("https://x/a"), {"url": "https://x/a"})
+                self.assertIsNone(fetcher.get_optional_json("https://x/missing"))
+        self.assertEqual(reads, ["https://x/a", "https://x/missing"])
+
+    def test_a_failed_read_is_not_kept(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(
+            os.environ, {"CMAX_REFRESH_CACHE": tmp}
+        ):
+            fetcher = fr.Fetcher()
+            fetcher._read_json = mock.Mock(side_effect=fr.MinimumRefreshError("down"))
+            with self.assertRaises(fr.MinimumRefreshError):
+                fetcher.get_json("https://x/a")
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
+
+class UbuntuUsnIndexTest(unittest.TestCase):
+    def test_the_database_maps_onto_the_notice_api_shape(self) -> None:
+        raw = {
+            "9173-1": {
+                "id": "9173-1",
+                "timestamp": 1795101184.2340386,
+                "cves": ["CVE-2026-1", "https://launchpad.net/bugs/1"],
+                "releases": {"noble": {"sources": {"linux": {"version": "6.8.0-151.151"}}}},
+            },
+            "5185-1": {"id": "USN-5185-1", "timestamp": 1660115229, "releases": {}},
+        }
+        usns = fr.ubuntu_usn_index(raw)
+        self.assertEqual(usns["USN-9173-1"], {
+            "id": "USN-9173-1",
+            # The ISO time USN-9173-1 carries on ubuntu.com.
+            "published": "2026-11-19T15:13:04.234039",
+            "release_packages": {
+                "noble": [{"name": "linux", "version": "6.8.0-151.151", "is_source": True}]
+            },
+            "cves": [{"id": "CVE-2026-1"}, {"id": "https://launchpad.net/bugs/1"}],
+        })
+        self.assertEqual(usns["USN-5185-1"]["published"], "2022-08-10T07:07:09")
+        with self.assertRaises(fr.MinimumRefreshError):
+            fr.ubuntu_usn_index({})
+
+    def test_newer_api_notices_fill_a_stale_database(self) -> None:
+        def notice(n: int, **extra) -> dict:
+            return {"id": f"USN-{n}-1", "published": f"2026-11-{n:02}T00:00:00", **extra}
+
+        pages = {
+            0: [notice(30, release_packages={"noble": [
+                {"name": "linux", "version": "6.8.0-160.160", "is_source": True},
+                {"name": "linux-image-generic", "version": "6.8.0-160.160", "is_source": False},
+            ]}, cves=[{"id": "CVE-2026-9"}]), {"id": "LSN-0200-1"}, notice(29, is_hidden=True)],
+            1: [notice(28), notice(10)],
+        }
+        urls: list[str] = []
+
+        def get_json(url: str) -> dict:
+            urls.append(url)
+            return {"notices": pages[int(url.rsplit("offset=", 1)[1]) // 20]}
+
+        usns = fr.ubuntu_usn_catch_up({"USN-10-1": notice(10)}, get_json)
+        self.assertEqual(sorted(usns), ["USN-10-1", "USN-28-1", "USN-30-1"])
+        self.assertEqual(usns["USN-30-1"]["release_packages"]["noble"], pages[0][0]["release_packages"]["noble"][:1])
+        self.assertEqual(usns["USN-30-1"]["cves"], [{"id": "CVE-2026-9"}])
+        self.assertEqual(len(urls), 2)
+        # A current database overlaps the first page: one request, nothing added.
+        self.assertEqual(len(fr.ubuntu_usn_catch_up(dict(usns), get_json)), 3)
+        self.assertEqual(len(urls), 3)
+        with self.assertRaises(fr.MinimumRefreshError):
+            fr.ubuntu_usn_catch_up({}, lambda url: {"notices": [notice(int(url.rsplit("=", 1)[1]))]})

@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -42,6 +43,9 @@ from pathlib import Path
 # argv fields, record separator between invocations; neither appears in the
 # tool arguments these workloads pass.
 _FS = "\x1f"
+# Serializes concurrent stub call-log appends. Absent on macOS, where the
+# single printf per record is the only guard.
+_FLOCK = shutil.which("flock")
 _RS = "\x1e"
 
 
@@ -178,12 +182,22 @@ def run_bash(
             # `#!/usr/bin/env bash` shebang would find the stub dir first, so
             # a stub named `bash` (used to intercept `exec bash <script>`
             # harness dispatches) would recurse into itself.
+            # Fan-out launchers start one stub per node at once, so calls
+            # append to the same log concurrently. The record is built first
+            # and written by one printf under an exclusive flock. Two separate
+            # writes (args, then the separator) let a second call land between
+            # them and merge two calls into one record. flock is resolved
+            # once, from the real PATH, so a test that stubs flock itself
+            # does not make the logger call its own stub recursively.
+            log = f"{calls_dir}/{name}.calls"
             stub.write_text(
                 "#!/bin/bash\n"
+                f"printf -v __bashtest_rec '%s{_FS}' \"$#\" \"$@\"\n"
                 "{\n"
-                f"  printf '%s{_FS}' \"$#\" \"$@\"\n"
-                f"  printf '{_RS}'\n"
-                f'}} >> "{calls_dir}/{name}.calls"\n' + body + "\n"
+                + (f"  {shlex.quote(_FLOCK)} -x 9\n" if _FLOCK else "")
+                + f"  printf '%s{_RS}' \"$__bashtest_rec\" >&8\n"
+                + f'}} 9>>"{log}.lock" 8>>"{log}"\n'
+                "unset __bashtest_rec\n" + body + "\n"
             )
             stub.chmod(0o755)
         merged_env = {
