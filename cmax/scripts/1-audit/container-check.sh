@@ -73,8 +73,9 @@ if [[ -n "$DOCKER_PATH" ]]; then
             for dir in $(docker info --format '{{json .CDISpecDirs}}' 2>/dev/null | tr -d '[]"' | tr ',' ' '); do
                 grep -qsF "$GPU_VENDOR.com/gpu" "$dir"/* && CDI_SPEC=true
             done
+            # AMD GPUs still work with --device=/dev/kfd --device=/dev/dri.
             if ! grep -q "\"$GPU_VENDOR\"" <<< "$DOCKER_RUNTIMES" && [[ "$CDI_SPEC" == false ]]; then
-                DOCKER_USABLE=no-gpu-runtime
+                [[ "$GPU_VENDOR" == amd ]] && DOCKER_USABLE=no-amd-runtime || DOCKER_USABLE=no-gpu-runtime
             fi
         fi
     else

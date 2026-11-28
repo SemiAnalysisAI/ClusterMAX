@@ -1641,9 +1641,17 @@ RULES: tuple[Rule, ...] = (
     ),
     Rule(
         "containers.dockerUsable",
-        "Docker on the GPU worker has no NVIDIA or AMD container runtime or CDI spec",
+        "Docker on the NVIDIA GPU worker has no NVIDIA container runtime or CDI spec",
         MISSING,
         _status_is("no-gpu-runtime"),
+        guard=lambda audit: not _container_check_unavailable(audit),
+        harnesses=frozenset({"slurm"}),
+    ),
+    Rule(
+        "containers.dockerUsable",
+        "Docker on the AMD GPU worker has no AMD container runtime or CDI spec",
+        CONFIG,
+        _status_is("no-amd-runtime"),
         guard=lambda audit: not _container_check_unavailable(audit),
         harnesses=frozenset({"slurm"}),
     ),
@@ -2799,14 +2807,23 @@ def _finding_guidance(
     elif rule.key == "containers.dockerUsable" and value == "daemon-down":
         detected = "The Docker CLI is installed, but the Docker daemon does not answer."
         recommendation = "Start and enable the Docker daemon on every worker, or remove Docker."
-    elif rule.key == "containers.dockerUsable":
+    elif rule.key == "containers.dockerUsable" and value == "no-amd-runtime":
         detected = (
-            "Docker runs on a GPU worker, but Docker has no NVIDIA or AMD "
-            "runtime and no GPU CDI spec."
+            "Docker runs on an AMD GPU worker, but Docker has no amd runtime "
+            "and no amd.com/gpu CDI spec. GPU containers need --device=/dev/kfd --device=/dev/dri."
         )
         recommendation = (
-            "Configure the NVIDIA Container Toolkit or the AMD Container Toolkit "
-            "for Docker with nvidia-ctk or amd-ctk, restart Docker, and run the audit again."
+            "Configure the AMD Container Toolkit for Docker with amd-ctk runtime "
+            "configure, restart Docker, and run the audit again."
+        )
+    elif rule.key == "containers.dockerUsable":
+        detected = (
+            "Docker runs on an NVIDIA GPU worker, but Docker has no nvidia "
+            "runtime and no nvidia.com/gpu CDI spec."
+        )
+        recommendation = (
+            "Configure the NVIDIA Container Toolkit for Docker with nvidia-ctk "
+            "runtime configure, restart Docker, and run the audit again."
         )
     elif rule.key == "containers.singularityUsable":
         detected = "The Singularity or Apptainer binary is installed, but it does not run."

@@ -1366,7 +1366,7 @@ class ContainerWorkerCheckTests(unittest.TestCase):
             ("nvidia-smi", '{"nvidia":{}}', "pass"),
             ("nvidia-smi", '{"runc":{}}', "no-gpu-runtime"),
             ("amd-smi", '{"amd":{}}', "pass"),
-            ("amd-smi", '{"nvidia":{}}', "no-gpu-runtime"),
+            ("amd-smi", '{"nvidia":{}}', "no-amd-runtime"),
             (None, '{"runc":{}}', "pass"),
         )
         for tool, runtimes, expected in cases:

@@ -1645,6 +1645,12 @@ class ContainerRuleTests(unittest.TestCase):
                 ))
                 self.assertEqual(found[key].severity, audit_findings.MISSING)
 
+    def test_amd_docker_without_toolkit_only_warns(self) -> None:
+        found = by_key(audit_findings.detect_findings(
+            {"containers": {"workerCheckOk": True, "dockerUsable": "no-amd-runtime"}}
+        ))
+        self.assertEqual(found["containers.dockerUsable"].severity, audit_findings.CONFIG)
+
     def test_worker_vantage_failure_suppresses_runtime_findings(self) -> None:
         found = by_key(
             audit_findings.detect_findings(

@@ -1983,7 +1983,8 @@ if [[ -n "$GPU_PARTITION" && -f "$WORKLOAD_DIR/container-check.sh" ]]; then
             print_warn "Docker: not installed on worker"
         fi
         [[ "$DOCKER_USABLE" == daemon-down ]] && print_error "Docker: installed but its daemon does not answer"
-        [[ "$DOCKER_USABLE" == no-gpu-runtime ]] && print_error "Docker: no NVIDIA or AMD container runtime or CDI spec is configured"
+        [[ "$DOCKER_USABLE" == no-gpu-runtime ]] && print_error "Docker: no NVIDIA container runtime or CDI spec is configured"
+        [[ "$DOCKER_USABLE" == no-amd-runtime ]] && print_warn "Docker: no AMD container runtime or CDI spec is configured"
         [[ "$SINGULARITY_USABLE" == broken ]] && print_error "Singularity/Apptainer: installed but does not run"
         [[ "$NVIDIA_CONTAINER_TOOLKIT" == "true" ]] && print_info "NVIDIA Container Toolkit: ${NVIDIA_CT_VERSION}" || print_warn "NVIDIA Container Toolkit: not found on worker"
         [[ "$ENROOT_INSTALLED" == "true" ]] && print_info "Enroot: ${ENROOT_VERSION}; import=${WORKER_CONTAINER_ENROOT_IMPORT}" || print_warn "Enroot: not found on worker"
