@@ -33,3 +33,15 @@ networking check flags (such as `--skip-scale-out` and `--skip-rdma-iommu` in
 Unit tests in `tests/audit/` execute extracted shell collector blocks with stub
 commands via `bashtest.py` and verify command construction, scope parity, and
 driver, kernel, and NVLink regressions offline.
+
+## Container runtimes
+
+Docker and Singularity or Apptainer are optional on Slurm workers, so a missing
+runtime is a WARNING. An installed runtime that does not work is a FAIL.
+`containers.dockerUsable` fails when the Docker daemon does not answer
+(`daemon-down`), or when Docker on an NVIDIA GPU worker has no `nvidia` runtime
+and no `nvidia.com/gpu` CDI spec (`no-gpu-runtime`). On an AMD GPU worker the
+same gap is a WARNING (`no-amd-runtime`), because AMD GPUs also work with
+`--device=/dev/kfd --device=/dev/dri`. A denied Docker socket is not
+applicable. `containers.singularityUsable` fails when `singularity --version`
+or `apptainer --version` does not run (`broken`).
