@@ -3170,3 +3170,31 @@ class UbuntuUsnIndexTest(unittest.TestCase):
         self.assertEqual(usns["USN-5185-1"]["published"], "2022-08-10T07:07:09")
         with self.assertRaises(fr.MinimumRefreshError):
             fr.ubuntu_usn_index({})
+
+    def test_newer_api_notices_fill_a_stale_database(self) -> None:
+        def notice(n: int, **extra) -> dict:
+            return {"id": f"USN-{n}-1", "published": f"2026-11-{n:02}T00:00:00", **extra}
+
+        pages = {
+            0: [notice(30, release_packages={"noble": [
+                {"name": "linux", "version": "6.8.0-160.160", "is_source": True},
+                {"name": "linux-image-generic", "version": "6.8.0-160.160", "is_source": False},
+            ]}, cves=[{"id": "CVE-2026-9"}]), {"id": "LSN-0200-1"}, notice(29, is_hidden=True)],
+            1: [notice(28), notice(10)],
+        }
+        urls: list[str] = []
+
+        def get_json(url: str) -> dict:
+            urls.append(url)
+            return {"notices": pages[int(url.rsplit("offset=", 1)[1]) // 20]}
+
+        usns = fr.ubuntu_usn_catch_up({"USN-10-1": notice(10)}, get_json)
+        self.assertEqual(sorted(usns), ["USN-10-1", "USN-28-1", "USN-30-1"])
+        self.assertEqual(usns["USN-30-1"]["release_packages"]["noble"], pages[0][0]["release_packages"]["noble"][:1])
+        self.assertEqual(usns["USN-30-1"]["cves"], [{"id": "CVE-2026-9"}])
+        self.assertEqual(len(urls), 2)
+        # A current database overlaps the first page: one request, nothing added.
+        self.assertEqual(len(fr.ubuntu_usn_catch_up(dict(usns), get_json)), 3)
+        self.assertEqual(len(urls), 3)
+        with self.assertRaises(fr.MinimumRefreshError):
+            fr.ubuntu_usn_catch_up({}, lambda url: {"notices": [notice(int(url.rsplit("=", 1)[1]))]})

@@ -122,6 +122,8 @@ UBUNTU_NOTICES_URL = "https://ubuntu.com/security/notices.json"
 # Every USN in one file, served by usn.ubuntu.com. ubuntu.com answers some
 # notice requests in 20 to 120 seconds, and the refresh read about a hundred.
 UBUNTU_USN_DB_URL = "https://usn.ubuntu.com/usn-db/database.json.bz2"
+# Newest notice-list pages read to fill a gap if the database falls behind.
+UBUNTU_USN_GAP_PAGES = 10
 # Source packages whose floor is the newest version any Noble USN released.
 UBUNTU_PACKAGE_POLICY: tuple[str, ...] = ("linux", "qemu")
 DOCKER_RELEASE_NOTES_RAW = (
@@ -810,7 +812,8 @@ class Fetcher:
         with lock:
             state = self._state("_ubuntu_usns")
             if "value" not in state:
-                state["value"] = self._disk("usn-db", UBUNTU_USN_DB_URL, self._read_usn_db)
+                usns = self._disk("usn-db", UBUNTU_USN_DB_URL, self._read_usn_db)
+                state["value"] = ubuntu_usn_catch_up(usns, self.get_json)
             return state["value"]
 
     def _read_usn_db(self, url: str) -> dict[str, dict]:
@@ -2054,6 +2057,37 @@ def ubuntu_usn_index(raw: Any) -> dict[str, dict]:
             "cves": [{"id": cve} for cve in usn.get("cves") or [] if isinstance(cve, str)],
         }
     return notices
+
+
+def ubuntu_usn_catch_up(usns: dict[str, dict], get_json) -> dict[str, dict]:
+    """Add the newest notice-API USNs that the database lacks.
+
+    Canonical rebuilds the database on each publish, so the first page
+    normally overlaps it and nothing is added. If the file goes stale, newer
+    pages fill the gap; a gap past UBUNTU_USN_GAP_PAGES stops the refresh.
+    """
+    for page in range(UBUNTU_USN_GAP_PAGES):
+        query = urllib.parse.urlencode({"limit": 20, "offset": page * 20})
+        notices = get_json(f"{UBUNTU_NOTICES_URL}?{query}").get("notices") or []
+        found = [n for n in notices if str(n.get("id", "")).startswith("USN-")]
+        overlap = not notices or any(n["id"] in usns for n in found)
+        for n in found:
+            if n.get("is_hidden") or n["id"] in usns:
+                continue
+            usns[n["id"]] = {
+                "id": n["id"],
+                "published": n.get("published"),
+                "release_packages": {
+                    codename: [p for p in packages if p.get("is_source")]
+                    for codename, packages in (n.get("release_packages") or {}).items()
+                },
+                "cves": [{"id": c["id"]} for c in n.get("cves") or [] if c.get("id")],
+            }
+        if overlap:
+            return usns
+    raise MinimumRefreshError(
+        f"ubuntu: {UBUNTU_USN_DB_URL} is more than {UBUNTU_USN_GAP_PAGES * 20} notices behind"
+    )
 
 
 def ubuntu_package_notices(
