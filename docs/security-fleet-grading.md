@@ -1,0 +1,132 @@
+# Security fleet collection and grading
+
+This document describes how ClusterMAX collects multi-host security evidence, grades host-level software and firmware versions, and evaluates cluster and tenant isolation checks.
+
+## Single-collector architecture
+
+Each supported harness uses one collector script:
+
+- `cmax/scripts/1-audit/cluster-audit-k8s.sh`
+- `cmax/scripts/1-audit/cluster-audit-slurm.sh`
+- `cmax/scripts/1-audit/cluster-audit-standalone.sh`
+
+Every collector inspects the sampled GPU worker, sources `cmax/scripts/1-audit/security-fleet.sh`, and runs `merge_security_fleet <harness> <sampled_host_output>` before writing the final audit JSON. Both `cmax audit` and `cmax audit security` execute this same collector pipeline so both commands grade identical evidence. Audit profiles in `cmax/scripts/1-audit/run_checks.py` (`full`, `security`, `versions`, `isolation`, and others) filter which check scripts run and which findings appear in the report.
+
+On standalone targets, `merge_security_fleet` records the sampled host's `security.pciePassthrough` summary and returns without multi-host fan-out.
+
+## Fleet host grading
+
+`cmax/scripts/1-audit/security_fleet.py` merges per-host verdicts from all GPU hosts over the sampled worker's baseline blocks.
+
+Host-scoped keys merged across GPU hosts:
+
+- `securityVersions`: `nvidiaDriver`, `amdDriver`, `nvidiaContainerToolkit`, `runc`, `containerd`, `docker`, `connectxFirmware`, `dcgm`
+- `security`: `badEpoll`, `fragnesia`, `ubuntuNobleKernelMinimum`, `januscape`
+
+Cluster-scoped checks (`dcgmExporter`, CUDA runtime pods, BlueField Virtio-Net, SNAP-4, and DPU host isolation) retain their own collector scope.
+
+### Worst-host reporting and coverage rules
+
+`security_fleet.py` ranks host statuses worst-first:
+
+| Rank | Status values |
+| --- | --- |
+| 4 (worst) | `fail`, `host-patch-required`, `vulnerable`, `exposed` |
+| 3 | `unknown`, `coverage-incomplete`, `provider_attestation_required`, unrecognized strings |
+| 2 | `warning` |
+| 1 | `pass`, `patched`, `not-exposed` |
+| 0 | `not_applicable`, `not-applicable`, `not-installed` |
+
+Key merge rules:
+
+- The worst-ranked host supplies the fleet verdict and attaches a `fleet` metadata block (`scope: "every-gpu-host"`, `hostsTotal`, `hostsChecked`, `coverageComplete`, `unassessedHosts`, `worstHost`, and per-host summaries).
+- When any GPU host is unread or missing (`hostsChecked < hostsTotal`), any clean verdict (rank 1 or lower) is downgraded to `unknown` and any active `gracePeriod` is removed. Confirmed failures stay `fail`.
+- If `security_fleet.py` fails to run, `apply_security_host_fleet` sets non-failing host-scoped version checks to `unknown`.
+- For `connectxFirmware`, device entries from all read hosts are combined and prefixed with `<node>/` on multi-host clusters.
+- For `nvidiaDriver`, per-CVE findings in `cveFindings` are merged with `require_coverage=True` so missing CVE evidence blocks a clean driver rollup.
+
+### Host limits and execution paths
+
+- Default GPU host cap: `CLUSTERMAX_AUDIT_SECURITY_HOST_LIMIT` defaults to `32` (invalid or non-positive values reset to `32`). GPU hosts above the cap are recorded as unchecked, which marks otherwise passing host-level checks `unknown` due to incomplete coverage.
+- Slurm fan-out: `collect_slurm_security_host_fleet` reads GPU nodes in concurrent batches (`CLUSTERMAX_AUDIT_SECURITY_CONCURRENCY`, default `8`; host-kernel fleet checks use `CLUSTERMAX_AUDIT_PWNESCAPE_CONCURRENCY`, default `16`). Nodes inside the active `SLURM_JOB_ID` allocation run as overlapping `srun` steps. Nodes outside the allocation run short allocations with `srun --gres=gpu:1 --immediate=30` (`--time=5:00` for `host-check.sh`, `--time=2:00` for `container-check.sh`) so busy or unavailable nodes time out quickly without stalling the audit.
+- Kubernetes host-root pod reuse: `collect_k8s_host_fleet` creates one privileged pod per registered node (`hostPID: true`, `hostNetwork: true`, `/` mounted at `/host`, commands run under `chroot /host`) and deletes the prior pod before moving to the next node. That single pod visit collects host-kernel advisory facts, runs `host-check.sh` and `container-check.sh` on GPU nodes within `CLUSTERMAX_AUDIT_SECURITY_HOST_LIMIT`, and runs the BMC/IPMI probe on worker nodes within `CLUSTERMAX_AUDIT_K8S_BMC_NODE_LIMIT`.
+
+## Component version grading rules
+
+`cmax/scripts/1-audit/security_version_audit.py` reads all thresholds, advisory URLs, and CVE lists from `minimum-versions.json` via `minimum_versions.py`. When the minimum table is missing or unreadable, every component grades `unknown`.
+
+### `containerd` per-branch minimums and kubelet fallback
+
+- `_containerd_release` extracts the `major.minor.patch` version from `containerd --version` output (skipping Go module path tokens such as `/v2`) or from `containerd://X.Y.Z`. Non-containerd runtimes such as `cri-o://...` return `unknown`.
+- `containerd_verdict` grades against the `major.minor` branch ladder with `enforce_ranges=True`. A release must meet its branch minimum and fall outside every `advisoryRanges` entry, so retired branches whose last fix remains affected by newer advisories fail and report the nearest unaffected branch minimum.
+- On Kubernetes, `resolve_containerd_version` falls back to the node's `.status.nodeInfo.containerRuntimeVersion` (`containerd://...`) whenever the host read returns `unknown` or `not-installed` (for example on K3s or RKE2 where `containerd` lives outside `PATH`).
+
+### BlueField SNAP-4 per-release-train grading
+
+- `snap4_verdict` maps each observed version to its `major.minor` release train in `snap4Container.lines`.
+- Versions on a listed train must meet that train's fixed release. Versions newer than the highest listed fix pass. Versions below or between listed trains fail with the next higher fixed release as the target.
+- `snap4_container_result` selects the worst observed DPU reading. Any `fail` stands regardless of coverage. A `pass` requires a complete scan state (`version`, `not_installed`, `not_running`, or `not_applicable`). Absent BlueField-3 (`not_applicable`), absent SNAP-4 (`not_installed`), and NIC mode (`not_running`) grade `not_applicable`.
+
+### ConnectX firmware ranges
+
+- `connectx_firmware_verdict` parses `<family>.<train>.<patch>`.
+- When `<train>` appears in `connectxFirmware.trains`, `<patch>` must meet that train's fixed patch.
+- When `<train>` is unlisted, the version passes only when the first field maps to a known hardware family (`22` ConnectX-6 DX/DE, `24` BlueField-2, `26` ConnectX-6 LX, `28` ConnectX-7, `32` BlueField-3, `40` ConnectX-8) and satisfies an explicit `"or-newer"` entry in `gaRanges` that covers every product for that family. All other unlisted trains grade `unknown`.
+- `aggregate_connectx` requires `inventory_complete=True` to emit `pass` or `not_applicable`.
+
+### Virtio-Net and DPU host policy (RShim)
+
+- `virtio_net_verdict` evaluates BlueField Virtio-Net controller firmware against release-line minimums (`virtioNetBluefield`) and tracks `exposure` (`live`, `latent`, `none`, `unknown`) separately from `status`.
+- Absent BlueField hardware grades `not_applicable`. Verified `nic` mode disables the active controller, so current exposure grades `pass` (`assessmentBasis: "current-nic-mode"`). Below-minimum or ungraded stored firmware on a NIC-mode card carries `latent` exposure (`WARNING` in `cmax/security.py`), while below-minimum firmware in DPU mode carries `live` exposure (`CRITICAL`). Incomplete coverage converts clean verdicts to `unknown` while keeping proven failures intact with a coverage caveat.
+- `dpu_host_isolation_verdict` grades configured host-to-BlueField RShim isolation (`INTERNAL_CPU_RSHIM=1`, no `/dev/rshim0`, no `tmfifo_net0`) without attempting DPU login.
+- Presence of `/dev/rshim0` or `tmfifo_net0` fails immediately even when the PCI inventory scan is incomplete.
+- On a completed scan with BlueField-3 present, `INTERNAL_CPU_RSHIM=0` (`rshimRestricted=False`) fails in both modes. DPU mode remediation uses `mlxprivhost -d <device> r --disable_rshim --disable_tracer --disable_counter_rd --disable_port_owner`. NIC mode remediation uses `mlxconfig -d <device> s INTERNAL_CPU_RSHIM=1` followed by a cold reboot, or keeping tenant host root off the BlueField and re-imaging from a known-good BFB between tenants. Passing requires `rshimRestricted=True` with both interface paths absent; unreadable `mlxconfig` state grades `unknown`.
+
+### Absent tools versus unreadable tools
+
+| Component | Absent tool value | Absent grade | Unreadable value | Unreadable grade |
+| --- | --- | --- | --- | --- |
+| Docker Engine (`docker_verdict`) | `not-installed` (binary absent in host scope) | `not_applicable` | `unknown`, `not-found`, `none`, `n/a`, empty (for example daemon unreachable) | `unknown` |
+| CUDA Toolkit (`cuda_toolkit_verdict`) | `not-installed`, `not-found` (`nvcc` absent) | `not_applicable` | `unknown`, `none`, `n/a`, empty (version parse failed) | `unknown` |
+
+In `container-check.sh`, the Docker client binary version never substitutes for an unreachable Docker daemon; an installed binary with an unreachable daemon emits `unknown`.
+
+## Cluster and tenant isolation checks
+
+`cmax/security.py` grades cluster-level isolation and runtime exposure evidence into `PASS`, `WARNING`, `CRITICAL`, or `NOT_APPLICABLE`.
+
+### BMC and IPMI (`bmc-ipmi`)
+
+- Kubernetes: `collect_k8s_host_fleet` probes `/dev/ipmi*` and local `ipmitool` commands inside the privileged host-root pod across worker nodes up to `CLUSTERMAX_AUDIT_K8S_BMC_NODE_LIMIT` (default `32`). Because root on a bare-metal node is expected to reach the in-band BMC and ordinary workload pods are untested (`accessMode: "administrative-privileged-host-root-pod"`, `ordinaryPodExposureTested: false`), reachable IPMI grades `WARNING` and defers to privileged-pod admission control. Blocked local reads with complete worker coverage grade `PASS`; incomplete node coverage grades `WARNING`.
+- Slurm and standalone: the probe runs as the tenant user (`ipmitool mc info` and non-interactive `sudo ipmitool chassis status`), so reachable BMC/IPMI grades `CRITICAL`.
+
+### NVLink boundary (`nvlink-boundary`)
+
+`security.nvlinkBoundary` records `nvlinkExposed`, `topologyChecked`, `topologyCoverageComplete`, `targetIsVm`, `domainExclusive`, and `allHostGpusVisible`:
+
+- Completed inventories with no NVIDIA GPUs, or bare-metal targets with complete coverage and no NVLink path, grade `NOT_APPLICABLE`.
+- `domainExclusive=false` with `nvlinkExposed=true` grades `CRITICAL`.
+- Setting `CLUSTERMAX_NVLINK_DOMAIN_EXCLUSIVE_ATTESTED=true` records operator attestation of physical domain exclusivity. This grades `PASS` when `topologyChecked` and `topologyCoverageComplete` are both true, or `WARNING` when topology coverage is incomplete.
+- Visible NVLink without exclusive attestation, partial GPU visibility on a shared host, VM targets (where cross-VM physical NVLink cannot be ruled out from inside the guest), and incomplete topology scans grade `WARNING`.
+
+### Kubernetes `nodes/proxy` RBAC (`kubernetes-nodes-proxy`)
+
+- `checks/system/kubernetes_nodes_proxy.py` inventories `ClusterRoleBinding` grants allowing `GET` on core `nodes/proxy` (matching `nodes/proxy`, `*/proxy`, or `*`).
+- Any valid matching grant grades `CRITICAL`. A complete inventory with no matching grants and no errors grades `PASS`. Missing or incomplete RBAC evidence grades `WARNING`.
+
+### `ingress-nginx` CVE-2025-1974 (`ingress-nginx-cve-2025-1974`)
+
+- `checks/system/ingress_nginx_cve_2025_1974.py` inspects declared pod image tags for `ingress-nginx` controllers without active webhook probes.
+- Any controller carrying an affected image tag grades `CRITICAL`. A complete inventory with no identified controllers grades `NOT_APPLICABLE`. A complete inventory where every controller meets the fixed release grades `PASS`. Incomplete inventory or unidentifiable tags grade `WARNING`.
+
+### Stealthium passive checks
+
+`checks/system/gpu_runtime_exposure.py` collects passive host and Kubernetes evidence for five checks graded in `cmax/security.py`:
+
+| Check ID | Scope | `CRITICAL` | `WARNING` | `PASS` | `NOT_APPLICABLE` |
+| --- | --- | --- | --- | --- | --- |
+| `mig-side-channel` | Multi-instance MIG (`>= 2` instances per GPU) | None | Shared MIG on non-Ampere (Hopper/Blackwell) GPUs, or incomplete GPU reads | Shared MIG on Ampere GPUs only | No GPU has more than one MIG instance |
+| `gpu-ecc-rowhammer` | GDDR GPU ECC (GPUBreach Rowhammer mitigation) | None | Any GDDR GPU with ECC disabled, or incomplete GPU reads | ECC enabled on every read GDDR GPU | No GDDR GPU present (HBM-only) |
+| `nvidia-cdi-hook-monitoring` | `nvidia-cdi-hook` CDI specs and exec monitors | Hook sets `LD_PRELOAD`, `LD_AUDIT`, or `LD_LIBRARY_PATH` | Active CDI hook or GPU Operator CDI with no Falco, Tetragon, Tracee, or matching `auditd` execve rule; or unreadable specs | Exec monitor covers every host with `nvidia-cdi-hook` specs (or cluster CDI) | No CDI spec invokes `nvidia-cdi-hook` |
+| `ray-dashboard-exposure` | Ray dashboard / Jobs API port `8265` (CVE-2023-48022) | Non-loopback listener or exposed Kubernetes Service without `RAY_AUTH_MODE=token` | Ray head without recorded token auth and unread bind address, or Ray older than `2.52.0` | Loopback-only or `RAY_AUTH_MODE=token` on Ray `>= 2.52.0` | No Ray dashboard found |
+| `aistore` | AIStore processes and pods against `minimum-versions.json` (CVE-2026-65162) | Any deployment below the published minimum version | Running deployment with unreadable version, or missing check data | Every deployment meets the published minimum version | No AIStore node found |

@@ -2,22 +2,25 @@
 
 Kubernetes collects tool output for failed InfiniBand ports even when sysfs
 reports a low or zero link rate. Active fabric ports retain priority within
-the existing six-port tool budget. Peer recovery can then retain measured
-failed-rail evidence instead of recording an unattempted probe.
+the eight-port tool budget. Peer recovery then retains measured failed-rail
+evidence.
 
 Workload and inventory detection both require an explicit `nvidia.com` prefix
 and a boolean `isRdma: true` selector for `nvidia.com/hostdev`. An omitted prefix
-defaults to `intel.com` in the upstream plugin, so it cannot establish this
+defaults to `intel.com` in the upstream plugin, so it cannot establish the
 identity of this resource ([SR-IOV device-plugin configuration](https://github.com/k8snetworkplumbingwg/sriov-network-device-plugin/blob/master/README.md)).
 
-The full, networking, and security profiles retain per-host NIC topology and add
-`nic_plane_evidence`. Read-only queries collect port width, rate, physical
-presentation, and available neighbor evidence. Missing tools, permission denials,
+The full, networking, security, versions, and isolation profiles retain per-host
+NIC topology and add `nic_plane_evidence`. Read-only queries collect port width,
+rate, physical presentation, available neighbor evidence, and InfiniBand sysfs
+fabric facts (LID, SM LID, and PKey table). Missing tools, permission denials,
 and timeouts remain explicit. They do not prove a single-plane topology.
 
 GPU Operator access supports privileged AMD system pods as well as NVIDIA pods.
 The public host-root and container-selection behavior is retained.
-NVIDIA-only vBoost and virtio checks remain scoped to NVIDIA nodes.
+The NVIDIA-only vBoost check remains scoped to NVIDIA nodes, while the BlueField
+VIRTIO-Net check runs on both NVIDIA and AMD Kubernetes GPU nodes via privileged
+operator system pods.
 Namespace discovery also checks custom GPU Operator namespace names.
 Mixed-vendor collection selects a compatible system pod per node across all
 discovered operator namespaces. An explicit namespace override remains scoped

@@ -22,18 +22,28 @@ Automatic grading currently supports Debian/Ubuntu vendor packages:
   Candidate versions and installer package versions are not evidence.
 - The loaded and installed module versions and source fingerprints must match.
 
-The evaluator compares that vendor release with the minimum for the affected GPU.
+The evaluator compares that vendor release with the minimum for the affected GPU
+and writes the result under `securityVersions.amdDriver`. When `rocm-smi` and
+`amd-smi` are unavailable or return unusable values, the host check identifies
+Instinct models from `/sys/bus/pci/devices/*/product_name` and `lspci`. On mixed
+inventories, an unassessed or unidentified GPU prevents a pass while any proven
+below-minimum GPU still fails. Grace periods are enforced per Instinct model
+from each model's bulletin release date.
+
 Missing or conflicting evidence reports `unknown`, with a provider-evidence
 finding. This includes RPM installations, inaccessible host package metadata,
 custom builds, unlisted hardware, and distribution backports. A provider must
 supply evidence that identifies the affected host, loaded build, and applicable
-vendor or distribution fix. This change adds no automatic attestation override.
+vendor or distribution fix. The check has no automatic attestation override.
 
 The audit does not compare raw 6.x module versions or ROCm versions against
-31.40. It does not run exploit code, install packages, or reload modules.
-The result covers the inspected host, not every worker in a cluster.
-Package metadata and source fingerprints are operational evidence, not
-cryptographic attestation against a compromised host.
+31.40. It does not run exploit code, install packages, or reload modules. The
+single-host evaluator grades the inspected host; Slurm and Kubernetes cluster
+audits merge per-host `amdDriver` verdicts across every GPU host via
+`security_fleet.py`, reporting the worst host and marking the fleet `unknown` if
+any GPU host is unread or the fleet grader fails. Package metadata and source
+fingerprints provide operational evidence and do not constitute cryptographic
+attestation against a compromised host.
 
 ## Validation limits
 

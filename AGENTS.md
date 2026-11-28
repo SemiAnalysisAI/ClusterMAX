@@ -9,8 +9,9 @@ This repository contains the ClusterMAX command-line interface.
 
 ## Repository layout
 
-- `cmax/` contains the Python runtime code.
-- `cmax/scripts/1-audit/` contains the audit scripts.
+- `cmax/` contains the Python runtime code. Keep `cmax/audit_cli.py` identical to `SemiAnalysisAI/ClusterMAX-internal`.
+- `cmax/scripts/1-audit/` contains the audit collectors, grading scripts, and bundled `minimum-versions.json`. Each harness has one collector (`cluster-audit-{k8s,slurm,standalone}.sh`) that sources `security-fleet.sh`; `cmax audit`, `cmax audit security`, and named profiles run that same collector and filter the report.
+- `cmax/scripts/1-audit/checks/` contains modular fabric, GPU, and system checks.
 - `tests/audit/` contains the automated audit tests, fixtures, and test helpers.
 
 ## New and ported commands
@@ -43,7 +44,7 @@ directory; they get the same isolation.
 
 Put audit tests, fixtures, and test helpers in `tests/audit/`.
 
-Install `pytest` and `pytest-xdist`; `pyproject.toml` runs pytest with `-n auto`.
+Install `pytest` and `pytest-xdist`; `pyproject.toml` runs pytest with `-n auto --maxprocesses=8`. Keep code compatible with Python 3.10 (CI runs the full suite on 3.10).
 
 Run the full suite with:
 
@@ -59,6 +60,9 @@ python3 .github/scripts/select_tests.py --base origin/master
 
 Pull requests run only the selected tests. Pushes to `master`, the nightly run,
 and pull requests with the `full-tests` label run the full suite.
-Run `git diff --check` before submitting changes.
+When changing `.github/requirements/*.in`, recompile from inside `.github/requirements/`
+with `uv pip compile` (using the flags in the lockfile header) and keep `setuptools`
+pins aligned across `pyproject.toml`, `release.in`, and `release.txt`.
+Run `python3 tools/check_public_data.py` and `git diff --check` before submitting changes.
 
 After you complete all work, write the final user summary in accordance with [ASD-STE100 Simplified Technical English](https://www.asd-ste100.org/assets/files/ASD-STE100_ISSUE9.pdf).
