@@ -1,5 +1,7 @@
 # ClusterMAX
 
+**English** | [中文](README_zh.md)
+
 `cmax` is a CLI for auditing GPU cluster configuration, health, and security.
 
 ## Quick start
@@ -28,13 +30,13 @@ cmax audit
 
 | Orchestrator / target | Flag | Auto-detected | Detection signal |
 |---|---|---|---|
-| Slurm | `--slurm` | Yes | `SLURM_JOB_ID`, or `sbatch` in `PATH` |
-| Kubernetes | `--k8s` | Yes | `KUBERNETES_SERVICE_HOST`, or `kubectl cluster-info` succeeds |
-| Slurm on Kubernetes (e.g. Slinky) | `--slurm` or `--k8s` | Yes | Login pods with `sbatch` and reachable `scontrol ping` default to Slurm; when both Slurm and `kubectl` are reachable, the CLI prompts to choose unless `--slurm`, `--k8s`, or `-y` is passed |
-| Standalone bare-metal host | `--standalone` | Yes | Fallback on Linux when no orchestrator, VM, or container is detected |
-| Virtual machine | `--vm` | Yes | Linux VM hypervisor markers when no orchestrator is detected |
-| Container | `--container` | Yes | `/.dockerenv`, `/run/.containerenv`, or container cgroup markers when no orchestrator is detected |
-| Local machine (macOS) | `--local` | Yes | `Darwin` when no orchestrator is detected (Linux GPU checks report unavailable) |
+| Slurm | `--slurm` | ✅ | `SLURM_JOB_ID`, or `sbatch` in `PATH` |
+| Kubernetes | `--k8s` | ✅ | `KUBERNETES_SERVICE_HOST`, or `kubectl cluster-info` succeeds |
+| Slurm on Kubernetes (e.g. Slinky) | `--slurm` or `--k8s` | ✅ | Login pods with `sbatch` and reachable `scontrol ping` default to Slurm; when both Slurm and `kubectl` are reachable, the CLI prompts to choose unless `--slurm`, `--k8s`, or `-y` is passed |
+| Standalone bare-metal host | `--standalone` | ✅ | Fallback on Linux when no orchestrator, VM, or container is detected |
+| Virtual machine | `--vm` | ✅ | Linux VM hypervisor markers when no orchestrator is detected |
+| Container | `--container` | ✅ | `/.dockerenv`, `/run/.containerenv`, or container cgroup markers when no orchestrator is detected |
+| Local machine (macOS) | `--local` | ✅ | `Darwin` when no orchestrator is detected (Linux GPU checks report unavailable) |
 
 ## Directory structure
 
