@@ -12,7 +12,7 @@ pip install clustermax
 pip install --pre -U clustermax
 
 # Run
-cmax audit security
+cmax audit
 ```
 
 ## Where to run
