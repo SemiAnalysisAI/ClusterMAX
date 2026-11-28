@@ -5,9 +5,13 @@
 ## Quick start
 
 ```bash
-uv venv
-source .venv/bin/activate
-uv pip install clustermax
+# Stable
+pip install clustermax
+
+# Nightly
+pip install --pre -U clustermax
+
+# Run
 cmax audit security
 ```
 
