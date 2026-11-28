@@ -108,3 +108,75 @@ tools/                       Public-data check script
 Grading minimums and vendor advisories are published in the [ClusterMAX minimum-versions table](https://www.clustermax.ai/minimum-versions).
 
 At launch, every live `cmax audit` run fetches the latest machine-readable table from [minimum-versions.json](https://semianalysisai.github.io/ClusterMAX/minimum-versions.json) and caches it in `~/.cache/clustermax/` (or `$XDG_CACHE_HOME/clustermax/`). When offline or when `--no-fetch-minimums` is passed, the CLI grades against the cached or bundled table.
+
+## Example YAML plan
+
+```console
+$ cmax audit security --vm --dry-run -o yaml
+# Resolved dry-run plan for cmax audit security.
+# Only the core audit manifest is enabled; unrelated tests are summarized.
+version: 4
+manifest_selection:
+  enabled:
+  - audit.audit
+  disabled_count: 0
+  disabled_by_phase:
+    audit: 0
+audit_profile:
+  name: security
+  dry_run: true
+  command: cmax audit security
+  target:
+    selection: explicit
+    environment: vm
+    harness: standalone
+  scope:
+    core_collector: true
+    checks:
+      fabric: true
+      gpu: false
+      system: false
+    general_findings_report: false
+    standard_report: true
+  artifacts:
+  - audit.out
+  - audit.values.json
+  checks:
+  - securityVersions.amdDriver.status
+  - securityVersions.nvidiaDriver.status
+  - securityVersions.nvidiaContainerToolkit.status
+  - securityVersions.cudaToolkit.status
+  - securityVersions.runc.status
+  - securityVersions.containerd.status
+  - securityVersions.docker.status
+  - securityVersions.connectxFirmware.status
+  - securityVersions.dcgm.status
+  - securityVersions.dcgmExporter.status
+  - securityVersions.snap4Container.status
+  - securityVersions.virtioNetBluefield.status
+  - securityVersions.virtioNetBluefield.exposure
+  - securityVersions.dpuHostIsolation.status
+  - security.januscape.status
+  - security.kvmSvm.status
+  - security.guestKernel.newerInstalled
+  - security.ubuntuNobleKernelMinimum.status
+  - security.guestKernel.ubuntuCveStatus
+  - security.fragnesia.status
+  - security.badEpoll.status
+  - security.sctpSendall.status
+  - security.pwnescape.status
+  - qemu-virtio-serial
+  - vmscape
+  - observability-isolation
+  - bmc-ipmi
+  - kubernetes-nodes-proxy
+  - ingress-nginx-cve-2025-1974
+  - ufm-profile
+  - pcie-passthrough
+  - nvlink-boundary
+  - mig-side-channel
+  - gpu-ecc-rowhammer
+  - nvidia-cdi-hook-monitoring
+  - ray-dashboard-exposure
+  - aistore
+```
