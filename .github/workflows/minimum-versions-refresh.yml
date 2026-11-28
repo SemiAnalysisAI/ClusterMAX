@@ -19,7 +19,7 @@ name: minimum-versions-refresh
 #
 # The generator is stdlib only, plus git for one shallow clone. It needs
 # outbound HTTPS to raw.githubusercontent.com, api.github.com, api.osv.dev,
-# ubuntu.com, git.launchpad.net, and www.amd.com.
+# ubuntu.com, usn.ubuntu.com, git.launchpad.net, and www.amd.com.
 
 on:
   schedule:
@@ -106,7 +106,8 @@ jobs:
         # The Ubuntu kernel CVE discovery clones the ubuntu-cve-tracker
         # repository (about 250 MB, up to 2 minutes per attempt) and reads one
         # tracker record per discovered CVE. ubuntu.com answers some records in
-        # 20 to 60 seconds, so one attempt can take several minutes. Each
+        # 20 to 120 seconds, so the USNs come from one usn.ubuntu.com database
+        # download and only the CVE records are read from ubuntu.com. Each
         # attempt gets `attempt_minutes`, so a hung attempt is retried instead of
         # using the whole step. Successful reads persist in
         # CMAX_REFRESH_CACHE, so a retry resumes instead of re-reading every

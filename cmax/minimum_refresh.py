@@ -58,6 +58,7 @@ not produce exit 3.
 from __future__ import annotations
 
 import argparse
+import bz2
 import copy
 import difflib
 import hashlib
@@ -118,17 +119,11 @@ UBUNTU_OSV_ECOSYSTEMS = {
 }
 UBUNTU_NOTICE_URL = "https://ubuntu.com/security/notices/"
 UBUNTU_NOTICES_URL = "https://ubuntu.com/security/notices.json"
-UBUNTU_NOTICE_PAGE_LIMIT = 20
-UBUNTU_NOTICE_MAX_PAGES = 100
-# The API has no source-package filter. `details` is only a bounded candidate
-# search; every returned notice is then matched against its structured
-# release_packages entries. These terms have been checked against Canonical's
-# complete USN repository for Noble and cover every USN for the two graded
-# source packages.
-UBUNTU_PACKAGE_POLICY: tuple[tuple[str, str], ...] = (
-    ("linux", "linux"),
-    ("qemu", "qemu"),
-)
+# Every USN in one file, served by usn.ubuntu.com. ubuntu.com answers some
+# notice requests in 20 to 120 seconds, and the refresh read about a hundred.
+UBUNTU_USN_DB_URL = "https://usn.ubuntu.com/usn-db/database.json.bz2"
+# Source packages whose floor is the newest version any Noble USN released.
+UBUNTU_PACKAGE_POLICY: tuple[str, ...] = ("linux", "qemu")
 DOCKER_RELEASE_NOTES_RAW = (
     "https://raw.githubusercontent.com/docker/docs/main"
     "/content/manuals/engine/release-notes/{major}.md"
@@ -807,6 +802,25 @@ class Fetcher:
                 return response.read(max_bytes).decode("utf-8", "replace")
         except (urllib.error.URLError, OSError):
             return None
+
+    def ubuntu_usns(self) -> dict[str, dict]:
+        """Every USN in the notice API shape, keyed by ID. Read once; do not modify."""
+        with Fetcher._shared_lock:
+            lock = self._state("_memo_locks").setdefault("ubuntu-usns", threading.Lock())
+        with lock:
+            state = self._state("_ubuntu_usns")
+            if "value" not in state:
+                state["value"] = self._disk("usn-db", UBUNTU_USN_DB_URL, self._read_usn_db)
+            return state["value"]
+
+    def _read_usn_db(self, url: str) -> dict[str, dict]:
+        request = urllib.request.Request(url, headers=self._headers(url))
+        try:
+            with self._open(request) as response:
+                raw = json.loads(bz2.decompress(response.read()))
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            raise MinimumRefreshError(f"cannot read {url}: {exc}") from exc
+        return ubuntu_usn_index(raw)
 
     def get_text(self, url: str) -> str:
         """Return the whole text of a page, or stop the refresh.
@@ -2004,105 +2018,58 @@ def ubuntu_notice_url(notice_id: str) -> str:
     return f"{UBUNTU_NOTICE_URL}{notice_id}.json"
 
 
-def ubuntu_notices_query_url(
-    package_term: str,
-    codename: str,
-    offset: int = 0,
-) -> str:
-    """Canonical notice-list URL used to discover package fixes."""
+def ubuntu_usn_index(raw: Any) -> dict[str, dict]:
+    """Canonical's USN database in the ubuntu.com notice API shape.
 
-    return UBUNTU_NOTICES_URL + "?" + urllib.parse.urlencode(
-        {
-            "release": codename,
-            "details": package_term,
-            "limit": UBUNTU_NOTICE_PAGE_LIMIT,
-            "offset": offset,
+    Keeps only what the refresh reads: the publication time, the source
+    packages of each release, and the CVEs. The database dates a USN with a
+    Unix timestamp, which as UTC ISO text equals the API's `published`.
+    """
+    if not isinstance(raw, dict) or not raw:
+        raise MinimumRefreshError("ubuntu: the USN database is empty")
+    notices: dict[str, dict] = {}
+    for key, usn in raw.items():
+        if not isinstance(usn, dict):
+            continue
+        notice_id = str(usn.get("id") or key)
+        notice_id = notice_id if notice_id.startswith("USN-") else f"USN-{notice_id}"
+        try:
+            published = datetime.fromtimestamp(
+                float(usn["timestamp"]), timezone.utc
+            ).replace(tzinfo=None).isoformat()
+        except (KeyError, TypeError, ValueError, OverflowError):
+            published = None
+        notices[notice_id] = {
+            "id": notice_id,
+            "published": published,
+            "release_packages": {
+                codename: [
+                    {"name": name, "version": source.get("version"), "is_source": True}
+                    for name, source in (release.get("sources") or {}).items()
+                    if isinstance(source, dict)
+                ]
+                for codename, release in (usn.get("releases") or {}).items()
+                if isinstance(release, dict)
+            },
+            "cves": [{"id": cve} for cve in usn.get("cves") or [] if isinstance(cve, str)],
         }
-    )
+    return notices
 
 
 def ubuntu_package_notices(
     package: str,
-    package_term: str,
     codename: str = UBUNTU_RELEASE,
     fetch: Fetcher | None = None,
 ) -> list[dict]:
-    """Return every USN that released one source package for one Ubuntu release.
-
-    Canonical's notice API cannot filter on source package. It can bound the
-    result set with a title/details search, so the policy records a search term
-    and this function then requires an exact structured source-package match.
-    Pagination is complete or the refresh fails; a source outage or a changing
-    result set cannot silently look like no new advisory.
-    """
-
-    client = _fetcher(fetch)
-    first = client.get_json(ubuntu_notices_query_url(package_term, codename))
-    total = first.get("total_results")
-    notices = first.get("notices")
-    if not isinstance(total, int) or total < 1 or not isinstance(notices, list):
-        raise MinimumRefreshError(
-            f"Ubuntu notice discovery returned malformed metadata for {package} on "
-            f"{codename}"
-        )
-    pages = (total + UBUNTU_NOTICE_PAGE_LIMIT - 1) // UBUNTU_NOTICE_PAGE_LIMIT
-    if pages > UBUNTU_NOTICE_MAX_PAGES:
-        raise MinimumRefreshError(
-            f"Ubuntu notice discovery returned {total} candidates for {package}; "
-            f"more than the {UBUNTU_NOTICE_MAX_PAGES}-page safety bound"
-        )
-
-    responses: list[dict] = [first]
-    offsets = range(UBUNTU_NOTICE_PAGE_LIMIT, total, UBUNTU_NOTICE_PAGE_LIMIT)
-    if offsets:
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            responses.extend(
-                pool.map(
-                    lambda offset: client.get_json(
-                        ubuntu_notices_query_url(package_term, codename, offset)
-                    ),
-                    offsets,
-                )
-            )
-
-    candidates: dict[str, dict] = {}
-    for response in responses:
-        if response.get("total_results") != total:
-            raise MinimumRefreshError(
-                f"Ubuntu notice discovery changed while reading {package} on {codename}"
-            )
-        page = response.get("notices")
-        if not isinstance(page, list):
-            raise MinimumRefreshError(
-                f"Ubuntu notice discovery returned a malformed page for {package}"
-            )
-        for notice in page:
-            notice_id = notice.get("id") if isinstance(notice, dict) else None
-            if not isinstance(notice_id, str) or not notice_id:
-                raise MinimumRefreshError(
-                    f"Ubuntu notice discovery returned an entry without an ID for {package}"
-                )
-            candidates[notice_id] = notice
-    if len(candidates) != total:
-        raise MinimumRefreshError(
-            f"Ubuntu notice discovery returned {len(candidates)} unique candidates for "
-            f"{package}, expected {total}"
-        )
+    """Return every USN that released one source package for one Ubuntu release."""
 
     matched: list[dict] = []
-    for notice_id, notice in candidates.items():
-        # LSNs describe Canonical Livepatch delivery rather than the package
-        # version available from Noble's security pocket.
-        if not notice_id.startswith("USN-"):
-            continue
-        entries = (notice.get("release_packages") or {}).get(codename, [])
+    for notice_id, notice in _fetcher(fetch).ubuntu_usns().items():
         source = next(
             (
                 entry
-                for entry in entries
-                if isinstance(entry, dict)
-                and entry.get("name") == package
-                and entry.get("is_source") is True
+                for entry in notice["release_packages"].get(codename, [])
+                if entry.get("name") == package
                 and isinstance(entry.get("version"), str)
                 and entry["version"].strip()
             ),
@@ -2113,16 +2080,10 @@ def ubuntu_package_notices(
         matched.append(
             {
                 "id": notice_id,
-                "published": notice.get("published"),
+                "published": notice["published"],
                 "version": source["version"],
                 "cves": sorted(
-                    {
-                        item.get("id")
-                        for item in notice.get("cves", [])
-                        if isinstance(item, dict)
-                        and isinstance(item.get("id"), str)
-                        and item["id"].startswith("CVE-")
-                    }
+                    {item["id"] for item in notice["cves"] if item["id"].startswith("CVE-")}
                 ),
             }
         )
@@ -2135,15 +2096,12 @@ def ubuntu_package_notices(
 
 def ubuntu_package_minimum(
     package: str,
-    package_term: str,
     codename: str = UBUNTU_RELEASE,
     fetch: Fetcher | None = None,
 ) -> dict:
     """Latest security-pocket source version published by an applicable USN."""
 
-    notices = ubuntu_package_notices(
-        package, package_term, codename=codename, fetch=fetch
-    )
+    notices = ubuntu_package_notices(package, codename=codename, fetch=fetch)
     minimum = max((notice["version"] for notice in notices), key=version_key)
     forcing = sorted(
         (notice for notice in notices if notice["version"] == minimum),
@@ -2167,9 +2125,8 @@ def ubuntu_package_minimum(
             "url": url,
         },
         "coverage": {
-            "feed": UBUNTU_NOTICES_URL,
+            "feed": UBUNTU_USN_DB_URL,
             "matchedNotices": len(notices),
-            "query": package_term,
         },
         "fixAvailability": {
             "status": "confirmed",
@@ -2311,8 +2268,8 @@ def ubuntu_fix_notice(
     The CVE publication date can precede the package fix. The grace period must
     start from the USN that made the exact fixed version available. `notices`
     holds {"id", "published"} pairs; they are read in publication order. An
-    unreadable or malformed notice is skipped because a later matching notice
-    still gives a conservative availability date.
+    notice missing from the USN database is skipped because a later matching
+    notice still gives a conservative availability date.
     """
     candidates = sorted(
         (
@@ -2324,13 +2281,11 @@ def ubuntu_fix_notice(
         ),
         key=lambda notice: notice["published"],
     )
+    usns = _fetcher(fetch).ubuntu_usns()
     for notice in candidates:
         notice_id = notice["id"]
-        try:
-            detail = _fetcher(fetch).get_json(ubuntu_notice_url(notice_id))
-        except MinimumRefreshError:
-            continue
-        if not isinstance(detail, dict):
+        detail = usns.get(notice_id)
+        if detail is None:
             continue
         release_packages = detail.get("release_packages") or {}
         if not isinstance(release_packages, dict):
@@ -2502,9 +2457,9 @@ def ubuntu_entry(
             [notice["id"] for notice in notices], package, ecosystem, entry["fixed"],
             fetch=fetch,
         )
-        # Confirm the earliest notice on ubuntu.com, one request at a time, so
-        # the table keeps the USN's own URL and timestamp. When ubuntu.com
-        # cannot confirm any of them, OSV's own USN record still dates the fix.
+        # Confirm the earliest notice in the USN database, so the table keeps
+        # the USN's own URL and timestamp. When the database has none of
+        # them, OSV's own USN record still dates the fix.
         notice = ubuntu_fix_notice(
             osv_notices, package, codename, entry["fixed"], fetch=fetch
         )
@@ -2844,47 +2799,14 @@ def ubuntu_tracker_file(cve: str, fetch: Fetcher | None = None) -> str | None:
     return next(iter(files.values()), None)
 
 
-UBUNTU_CVE_NOTICES_MAX_PAGES = 50
-
-
 def ubuntu_cve_notices(cve: str, fetch: Fetcher | None = None) -> list[dict]:
-    """The {"id", "published"} USNs that list one CVE, from notices.json.
-
-    The notice list stays reachable when the CVE record times out. Any failed
-    or incomplete page fails the whole read, so a caller never dates a fix
-    from part of the list.
-    """
-    client = _fetcher(fetch)
-    found: dict[str, str] = {}
-    offset, total = 0, None
-    for _ in range(UBUNTU_CVE_NOTICES_MAX_PAGES):
-        url = UBUNTU_NOTICES_URL + "?" + urllib.parse.urlencode(
-            {"cve_id": cve, "limit": UBUNTU_NOTICE_PAGE_LIMIT, "offset": offset}
-        )
-        page = client.get_json(url)
-        notices = page.get("notices") if isinstance(page, dict) else None
-        total = page.get("total_results") if isinstance(page, dict) else None
-        if not isinstance(notices, list) or not isinstance(total, int):
-            raise MinimumRefreshError(f"ubuntu: malformed notice list for {cve}: {url}")
-        for notice in notices:
-            if not isinstance(notice, dict):
-                continue
-            notice_id, published = notice.get("id"), notice.get("published")
-            cves = notice.get("cves_ids") or notice.get("cves") or []
-            listed = cve in cves or any(
-                isinstance(item, dict) and item.get("id") == cve for item in cves
-            )
-            if isinstance(notice_id, str) and isinstance(published, str) and listed:
-                found[notice_id] = published
-        offset += len(notices)
-        if not notices or offset >= total:
-            break
-    else:
-        raise MinimumRefreshError(f"ubuntu: the notice list for {cve} did not end")
-    if total is not None and offset < total:
-        raise MinimumRefreshError(f"ubuntu: incomplete notice list for {cve}")
-    return [{"id": notice_id, "published": published}
-            for notice_id, published in sorted(found.items(), key=lambda item: item[1])]
+    """The {"id", "published"} USNs that list one CVE, oldest first."""
+    found = [
+        {"id": notice_id, "published": notice["published"]}
+        for notice_id, notice in _fetcher(fetch).ubuntu_usns().items()
+        if notice["published"] and any(item["id"] == cve for item in notice["cves"])
+    ]
+    return sorted(found, key=lambda notice: (notice["published"], notice["id"]))
 
 
 def ubuntu_cve_doc(cve: str, fetch: Fetcher | None = None) -> dict:
@@ -3030,7 +2952,7 @@ def ubuntu_kernel_cve_listed(cve: str, codename: str, fetch: Fetcher | None = No
 def ubuntu_minimums(
     codename: str = UBUNTU_RELEASE,
     specs: Sequence[dict] = UBUNTU_PACKAGES,
-    package_policy: Sequence[tuple[str, str]] = UBUNTU_PACKAGE_POLICY,
+    package_policy: Sequence[str] = UBUNTU_PACKAGE_POLICY,
     fetch: Fetcher | None = None,
 ) -> dict:
     def resolve(spec: dict) -> tuple[str, dict]:
@@ -3070,17 +2992,14 @@ def ubuntu_minimums(
     kernel_specs = [spec for spec in specs if spec.get("allKernels")]
     # Named CVE entries remain because the audit reports those findings
     # separately. Package-wide floors are discovered from every matching Noble
-    # USN, so a new kernel or QEMU advisory cannot wait for a code edit. They
-    # read other ubuntu.com pages than the kernel rows, so they start at the
-    # same time instead of after the last kernel row.
+    # USN, so a new kernel or QEMU advisory cannot wait for a code edit.
     dynamic: dict[str, dict] = {}
     with ThreadPoolExecutor(max_workers=max(1, len(package_policy))) as policy_pool:
         policy_futures = [
             (
-                policy[0],
+                policy,
                 policy_pool.submit(
-                    ubuntu_package_minimum, policy[0], policy[1],
-                    codename=codename, fetch=fetch,
+                    ubuntu_package_minimum, policy, codename=codename, fetch=fetch,
                 ),
             )
             for policy in package_policy
