@@ -60,6 +60,7 @@ from __future__ import annotations
 import argparse
 import copy
 import difflib
+import hashlib
 import json
 import logging
 import os
@@ -603,7 +604,7 @@ class Fetcher:
         keeps those repeats off the slow upstreams. A failed read is not kept,
         so a later caller retries it.
         """
-        return self.memo(f"json:{url}", lambda: self._read_json(url))
+        return self.memo(f"json:{url}", lambda: self._disk("json", url, self._read_json))
 
     def _read_json(self, url: str) -> Any:
         request = urllib.request.Request(url, headers=self._headers(url))
@@ -621,7 +622,32 @@ class Fetcher:
         an unavailable feed as an unavailable fix would grant an indefinite
         audit pass. Read once per fetcher, like `get_json`.
         """
-        return self.memo(f"optional-json:{url}", lambda: self._read_optional_json(url))
+        return self.memo(
+            f"optional-json:{url}",
+            lambda: self._disk("optional-json", url, self._read_optional_json),
+        )
+
+    def _disk(self, kind: str, url: str, read) -> Any:
+        """Keep a successful read in CMAX_REFRESH_CACHE for the next attempt.
+
+        The workflow kills an attempt that runs out of time and starts over.
+        Without this, every attempt re-read the same slow ubuntu.com records
+        and none finished. Unset outside the workflow step.
+        """
+        root = os.environ.get("CMAX_REFRESH_CACHE")
+        if not root:
+            return read(url)
+        path = Path(root) / f"{hashlib.sha256(f'{kind}:{url}'.encode()).hexdigest()}.json"
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))["value"]
+        except (OSError, ValueError, KeyError):
+            pass
+        value = read(url)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+        tmp.write_text(json.dumps({"url": url, "value": value}), encoding="utf-8")
+        os.replace(tmp, path)
+        return value
 
     def _read_optional_json(self, url: str) -> Any | None:
         request = urllib.request.Request(url, headers=self._headers(url))

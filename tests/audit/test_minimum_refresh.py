@@ -3121,3 +3121,33 @@ class BulletinShellTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FetcherDiskCacheTest(unittest.TestCase):
+    def test_a_later_attempt_reuses_successful_reads(self) -> None:
+        reads = []
+
+        def read(url):
+            reads.append(url)
+            return None if url.endswith("missing") else {"url": url}
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(
+            os.environ, {"CMAX_REFRESH_CACHE": tmp}
+        ):
+            for _attempt in range(2):
+                fetcher = fr.Fetcher()
+                fetcher._read_json = read
+                fetcher._read_optional_json = read
+                self.assertEqual(fetcher.get_json("https://x/a"), {"url": "https://x/a"})
+                self.assertIsNone(fetcher.get_optional_json("https://x/missing"))
+        self.assertEqual(reads, ["https://x/a", "https://x/missing"])
+
+    def test_a_failed_read_is_not_kept(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(
+            os.environ, {"CMAX_REFRESH_CACHE": tmp}
+        ):
+            fetcher = fr.Fetcher()
+            fetcher._read_json = mock.Mock(side_effect=fr.MinimumRefreshError("down"))
+            with self.assertRaises(fr.MinimumRefreshError):
+                fetcher.get_json("https://x/a")
+            self.assertEqual(list(Path(tmp).iterdir()), [])

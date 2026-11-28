@@ -29,7 +29,8 @@ on:
     #   - 07:17 UTC is 00:17 US Pacific. The upstream vendors publish during
     #     their working day, so an overnight run collects the full previous day,
     #     and a minimum change waits for review at the start of the next workday.
-    - cron: '17 7 * * *'
+    # GitHub notifies the last person to edit this cron line of failed runs.
+    - cron: '17 7 * * 0-6'
   workflow_dispatch:
 
 # Least privilege at the workflow level. Only the refresh job gets write access.
@@ -107,12 +108,15 @@ jobs:
         # tracker record per discovered CVE. ubuntu.com answers some records in
         # 20 to 60 seconds, so one attempt can take several minutes. Each
         # attempt gets `attempt_minutes`, so a hung attempt is retried instead of
-        # using the whole step. The step limit is three attempts plus the
+        # using the whole step. Successful reads persist in
+        # CMAX_REFRESH_CACHE, so a retry resumes instead of re-reading every
+        # slow record. The step limit is three attempts plus the
         # retry sleeps, and it stays under the job limit so that a timeout
         # fails this step and the run is red.
         timeout-minutes: 36
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CMAX_REFRESH_CACHE: ${{ runner.temp }}/minimum-refresh-cache
         run: |
           set -uo pipefail
           generated="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
