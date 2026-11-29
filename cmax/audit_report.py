@@ -84,6 +84,7 @@ _PASS_ASSESSMENTS = {
         "The Slinky slurmctld controller runs on a different Kubernetes node "
         "from every slurmd worker."
     ),
+    "operators.mpiOperator": "An MPIJob API (Kubeflow or provider-managed) is served, so MPIJob launches are available.",
     "tenant_pod_defaults.status": "The tenant pod check completed.",
     "tenant_pod_defaults.checks.memlock.status": "The tenant pod has sufficient locked memory.",
     "tenant_pod_defaults.checks.shm.status": "The tenant pod has sufficient shared memory.",
@@ -167,6 +168,9 @@ _PASS_ASSESSMENTS = {
     "containers.singularity": "Singularity or Apptainer is installed on the worker.",
     "software.nccl.installed": "NCCL is installed.",
     "software.perf.installed": "perf (Linux performance counters) is installed.",
+    "computeNodeCpu.governors": (
+        "No CPU on the inspected compute node uses the powersave governor."
+    ),
     "software.perf.perfEventParanoid": (
         "perf_event_paranoid permits unprivileged perf profiling."
     ),
@@ -194,6 +198,11 @@ _PASS_ASSESSMENTS = {
     "access.slurmCommandsOk": (
         "Core Slurm commands (sinfo / squeue / scontrol / sbatch / srun) are functional."
     ),
+    "access.rbac.summary": (
+        "kubectl auth can-i allows every core workload action (list nodes and pods; "
+        "create pods, jobs, PVCs and services)."
+    ),
+    "access.helm.status": "helm lists releases with the audited kubeconfig.",
     "slurm.accounting.sacctAvailable": "Slurm job accounting (sacct) is available.",
     "software.nvhpc.status": (
         "The NVIDIA HPC SDK release is supported and its compiler, communication, "
@@ -240,10 +249,20 @@ _PASS_ASSESSMENTS = {
     "networking.hcaNamingValid": (
         "The HCA and NIC device names use the expected naming convention."
     ),
+    "networking.ingress.controller": (
+        "An ingress controller or Gateway API implementation serves HTTP(S) routing."
+    ),
+    "networking.loadBalancer.type": (
+        "A Service load balancer (cloud LB, MetalLB or similar) provisions external IPs."
+    ),
     "storage.rwxStatus": (
         "The Kubernetes cluster has working storage and ReadWriteMany capability."
     ),
+    "storage.defaultClassStatus": (
+        "A default StorageClass is set and a test PVC provisioned on it."
+    ),
     "healthChecks.nhcInstalled": "Node Health Check is installed.",
+    "healthChecks.prologFast": "A GPU-node srun returned in under 30 seconds.",
     "healthChecks.monitoringStack.dcgmExporter": "DCGM Exporter is installed.",
 }
 
@@ -333,6 +352,7 @@ def _title(key: str) -> str:
         "Vboost": "vBoost",
         "Bmc": "BMC",
         "Ipmi": "IPMI",
+        "Mpi": "MPI",
         "Check": "Check",
     }.items():
         title = re.sub(rf"\b{source}\b", replacement, title, flags=re.IGNORECASE)
@@ -345,6 +365,9 @@ _VERSION_SOURCE_KEYS: dict[str, str] = {
 }
 
 _REPRODUCTION_COMMANDS = {
+    "computeNodeCpu.governors": (
+        "on a compute node: `cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor | sort -u`"
+    ),
     "securityVersions.amdDriver.status": (
         "on the audited worker: compare `/sys/module/amdgpu/{version,srcversion}` "
         "with `modinfo amdgpu`; verify the owning package and its installed-version "
@@ -487,6 +510,11 @@ _REPRODUCTION_COMMANDS = {
 }
 
 _UNVERIFIED_RECOMMENDATIONS = {
+    "computeNodeCpu.governors": (
+        "The compute node exposes no cpufreq governor. Ask the provider to "
+        "attest the governor and package power limit, or run the audit on a "
+        "node with /sys/devices/system/cpu/cpu*/cpufreq readable."
+    ),
     "securityVersions.virtioNetBluefield.exposure": (
         "Complete the BlueField inventory on every GPU host. For each BlueField "
         "device, record whether it uses NIC or DPU mode and record the controller "
@@ -506,6 +534,7 @@ _UNVERIFIED_RECOMMENDATIONS = {
 _CONTEXT_OBSERVATION_KEYS = frozenset(
     {
         "containers.workerCheckOk",
+        "operators.mpiOperator",
         "containers.nvidiaContainerToolkit",
         "containers.pyxisRuntimeWorks",
         "gpu_controls.vboost.allowed",
@@ -608,6 +637,10 @@ def _version_observation(audit: dict[str, Any], key: str, value: Any) -> Any:
             return installed
         version = _nested(audit, "containers.nvidiaContainerToolkitVersion")
         return f"{installed}; version={version if version is not None else 'unknown'}"
+    if key == "operators.mpiOperator" and value is True:
+        api = _nested(audit, "operators.mpiOperatorApi")
+        if isinstance(api, str) and api not in ("", "none"):
+            return f"true; API group {api}"
     if key == "gpu_controls.vboost.allowed":
         vboost = _nested(audit, "gpu_controls.vboost")
         if isinstance(vboost, dict):
@@ -831,6 +864,15 @@ def _version_observation(audit: dict[str, Any], key: str, value: Any) -> Any:
             )
         else:
             observation += "; measured from the installed toolkit with nvcc"
+    findings = source.get("cveFindings")
+    failing = [
+        f"{cve} ({f.get('name', cve)}, minimum {f.get('minimum', 'unknown')})"
+        for cve, f in (findings.items() if isinstance(findings, dict) else ())
+        if isinstance(f, dict) and f.get("auditStatus") == "fail" and f.get("minimum") != minimum
+    ]
+    if failing:
+        # A CVE with a higher fix than the branch floor fails an at-floor version.
+        observation += "; fails " + ", ".join(failing)
     return observation
 
 
