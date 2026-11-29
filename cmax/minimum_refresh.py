@@ -238,6 +238,12 @@ CONTAINERD_PACKAGES = (
 CONTAINERD_ADVISORY = "https://github.com/containerd/containerd/security/advisories"
 
 NVIDIA_DRIVER_RELEASE_REPO = "NVIDIA/open-gpu-kernel-modules"
+# Stealthium exploited ForgePtr on 610.43.02 and 610.57.04, which bulletin 5861
+# lists as fixed. Only the R615 fix is confirmed, so the earlier 5861 branches
+# have no ForgePtr fix. CVE -> (bulletin, fixed branch, evidence).
+NVIDIA_UNCONFIRMED_FIXES = {
+    "CVE-2026-47501": (5861, "615", "https://stealthium.io/blog/forgeptr"),
+}
 NVIDIA_CONTAINER_TOOLKIT_RELEASE_REPO = "NVIDIA/nvidia-container-toolkit"
 RUNC_RELEASE_REPO = "opencontainers/runc"
 CONTAINERD_RELEASE_REPO = "containerd/containerd"
@@ -1239,6 +1245,13 @@ def nvidia_driver_minimums(
         if skipped_by:
             retired[branch] = min(skipped_by)[1]
             del branches[branch], branch_sources[branch]
+    unfixed = {
+        branch: {"cve": cve, "upgradeTo": target, "source": url}
+        for cve, (a_id, target, url) in NVIDIA_UNCONFIRMED_FIXES.items()
+        if branch_sources.get(target) == a_id
+        for branch in branches
+        if int(branch) < int(target) and branch_sources[branch] == a_id
+    }
     # `source` stays the newest bulletin so the block keeps the single-source
     # shape every other component uses; `sources` and `branchSources` carry the
     # merge detail.
@@ -1260,6 +1273,7 @@ def nvidia_driver_minimums(
         "branches": dict(by_branch),
         "branchSources": {branch: branch_sources[branch] for branch, _ in by_branch},
         "retiredBranches": dict(sorted(retired.items(), key=lambda kv: int(kv[0]))),
+        "unfixedBranches": dict(sorted(unfixed.items(), key=lambda kv: int(kv[0]))),
         "floorAvailability": minimum_availability,
         "advisory": NVIDIA_ADVISORY.format(a_id=newest.get("aId", "")),
         "source": newest,

@@ -299,6 +299,15 @@ class ExtractorTest(unittest.TestCase):
         self.assertEqual(sorted(pair["branches"]), ["535", "580", "595"])
         self.assertEqual(pair["retiredBranches"], {"570": 5821, "590": 5821})
 
+    def test_forgeptr_leaves_the_earlier_5861_branches_without_a_fix(self) -> None:
+        block = fr.nvidia_driver_minimums(fetch=self.stub)
+        forgeptr = {"cve": "CVE-2026-47501", "upgradeTo": "615", "source": "https://stealthium.io/blog/forgeptr"}
+        self.assertEqual(block["unfixedBranches"], {b: forgeptr for b in ("580", "595", "610")})
+        pair = fr.nvidia_driver_minimums(
+            refs=[{"year": 2026, "aId": 5747}, {"year": 2026, "aId": 5821}], fetch=self.stub
+        )
+        self.assertEqual(pair["unfixedBranches"], {})
+
     def test_driver_merge_does_not_depend_on_bulletin_order(self) -> None:
         newest_first = fr.nvidia_driver_minimums(
             refs=[{"year": 2026, "aId": 5821}, {"year": 2026, "aId": 5747}],
