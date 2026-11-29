@@ -547,3 +547,14 @@ def test_slurm_node_check_in_an_allocation_requests_the_job_gpus(tmp_path):
     assert run.returncode == 0, run.stderr
     [call] = run.calls("srun")
     assert "--gres=gpu:8" in call and "--jobid=7" in call
+
+
+def test_k8s_security_exec_is_bounded_after_the_pod_exits() -> None:
+    import bashtest
+
+    snippet = "minimum_version() { :; }\nnvidia_driver_floors() { :; }\n" + bashtest.extract_function(
+        WORKLOAD / "security-fleet.sh", "run_k8s_security_script") + "\nrun_k8s_security_script </dev/null"
+    timeout_bin = subprocess.run(["bash", "-c", "command -v timeout"], capture_output=True, text=True).stdout.strip()
+    run = bashtest.run_bash(snippet, stubs={"kubectl": "sleep 60", "timeout": f'shift; exec {timeout_bin} 1 "$@"'})
+    assert run.returncode == 124
+    assert run.calls("timeout")[0][0] == "300"
