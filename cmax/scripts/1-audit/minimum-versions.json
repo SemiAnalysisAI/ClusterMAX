@@ -33844,9 +33844,8 @@
         "linux": {
           "abi": 151,
           "coverage": {
-            "feed": "https://ubuntu.com/security/notices.json",
-            "matchedNotices": 53,
-            "query": "linux"
+            "feed": "https://usn.ubuntu.com/usn-db/database.json.bz2",
+            "matchedNotices": 53
           },
           "cveCount": 592,
           "fixAvailability": {
@@ -44527,10 +44526,20 @@
           "trackerNote": "end of life, was needed"
         },
         "linuxCve2026_99153Hwe7_0": {
+          "abi": 44,
           "allowUnfixed": true,
           "cve": "CVE-2026-99153",
           "discovered": true,
-          "fixed": "",
+          "fixAvailability": {
+            "available": "2026-11-26T13:20:06.093848",
+            "bulletinReleased": "2026-11-26T13:20:06.093848",
+            "feed": "ubuntu-security-notice",
+            "id": "USN-9190-2",
+            "status": "confirmed",
+            "url": "https://ubuntu.com/security/notices/USN-9190-2.json",
+            "version": "7.0.0-44.44~24.04.1"
+          },
+          "fixed": "7.0.0-44.44~24.04.1",
           "kernelFamily": "7.0",
           "kernelFlavors": [
             "generic",
@@ -44539,8 +44548,13 @@
           "kernelGroup": "linuxCve2026_99153",
           "package": "linux-hwe-7.0",
           "priority": "high",
-          "status": "pending",
-          "trackerNote": "7.0.0-44.44~24.04.1"
+          "released": "2026-11-26T13:20:06.093848",
+          "source": {
+            "feed": "ubuntu-security-notice",
+            "id": "USN-9190-2",
+            "url": "https://ubuntu.com/security/notices/USN-9190-2.json"
+          },
+          "status": "released"
         },
         "linuxCve2026_99153Ibm": {
           "abi": 1070,
@@ -45631,10 +45645,20 @@
           "trackerNote": "end of life, was needed"
         },
         "linuxCve2026_99154Hwe7_0": {
+          "abi": 44,
           "allowUnfixed": true,
           "cve": "CVE-2026-99154",
           "discovered": true,
-          "fixed": "",
+          "fixAvailability": {
+            "available": "2026-11-26T13:20:06.093848",
+            "bulletinReleased": "2026-11-26T13:20:06.093848",
+            "feed": "ubuntu-security-notice",
+            "id": "USN-9190-2",
+            "status": "confirmed",
+            "url": "https://ubuntu.com/security/notices/USN-9190-2.json",
+            "version": "7.0.0-44.44~24.04.1"
+          },
+          "fixed": "7.0.0-44.44~24.04.1",
           "kernelFamily": "7.0",
           "kernelFlavors": [
             "generic",
@@ -45643,8 +45667,13 @@
           "kernelGroup": "linuxCve2026_99154",
           "package": "linux-hwe-7.0",
           "priority": "high",
-          "status": "pending",
-          "trackerNote": "7.0.0-44.44~24.04.1"
+          "released": "2026-11-26T13:20:06.093848",
+          "source": {
+            "feed": "ubuntu-security-notice",
+            "id": "USN-9190-2",
+            "url": "https://ubuntu.com/security/notices/USN-9190-2.json"
+          },
+          "status": "released"
         },
         "linuxCve2026_99154Ibm": {
           "abi": 1070,
@@ -63176,9 +63205,8 @@
         },
         "qemu": {
           "coverage": {
-            "feed": "https://ubuntu.com/security/notices.json",
-            "matchedNotices": 5,
-            "query": "qemu"
+            "feed": "https://usn.ubuntu.com/usn-db/database.json.bz2",
+            "matchedNotices": 5
           },
           "cve": "CVE-2024-3446",
           "cveCount": 5,
@@ -71642,7 +71670,7 @@
       }
     }
   },
-  "generated": "2026-11-26T03:52:38Z",
+  "generated": "2026-11-28T23:54:24Z",
   "gracePeriodDays": 3,
   "maxAgeDays": 10,
   "schemaVersion": 1
