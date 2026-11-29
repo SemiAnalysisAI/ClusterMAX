@@ -72,7 +72,7 @@ def test_rule_is_k8s_only() -> None:
     assert _findings(values) == []
 
 
-def _run_detection(namespaces: set[str], deployments: dict | None, crd: bool) -> dict:
+def _run_detection(namespaces: set[str], deployments: dict | None, crd: bool, empty: str = "") -> dict:
     snippet = "\n".join([
         bashtest.extract_block(
             SCRIPT, "# Network Operator detection", "# RDMA / EFA detection"
@@ -81,7 +81,8 @@ def _run_detection(namespaces: set[str], deployments: dict | None, crd: bool) ->
     ])
     kubectl = (
         'case "$1 $2" in\n'
-        '  "get pods") [[ " $CMAX_NS " == *" $4 "* ]] && echo pod/x ;;\n'
+        '  "get namespace") [[ " $CMAX_NS $CMAX_EMPTY " == *" $3 "* ]] ;;\n'
+        '  "get pods") [[ " $CMAX_NS " == *" $4 "* ]] && echo pod/x; true ;;\n'
         '  "get deployments") [[ -n "$CMAX_DEPLOYS" ]] && printf "%s" "$CMAX_DEPLOYS" ;;\n'
         '  "api-resources "*) [[ "$CMAX_CRD" == 1 ]] && echo nicclusterpolicies ;;\n'
         '  *) true ;;\n'
@@ -95,6 +96,7 @@ def _run_detection(namespaces: set[str], deployments: dict | None, crd: bool) ->
             "CMAX_NS": " ".join(sorted(namespaces)),
             "CMAX_DEPLOYS": json.dumps(deployments) if deployments is not None else "",
             "CMAX_CRD": "1" if crd else "0",
+            "CMAX_EMPTY": empty,
         },
     )
     assert run.returncode == 0, run.stderr
@@ -112,7 +114,7 @@ def test_detects_operator_in_known_namespace() -> None:
 
 
 def test_empty_leftover_namespace_is_false() -> None:
-    assert _run_detection(set(), {"items": []}, False)["INSTALLED"] == "false"
+    assert _run_detection(set(), {"items": []}, False, "nvidia-network-operator")["INSTALLED"] == "false"
 
 
 def test_detects_operator_deployment_in_custom_namespace() -> None:

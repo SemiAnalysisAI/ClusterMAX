@@ -1724,9 +1724,11 @@ print_header "5. NETWORK OPERATOR & RDMA CONFIGURATION"
 NETWORK_NS=""
 NETWORK_OPERATOR_VERSION=""
 NET_OP_DEPLOY_READ="true"
-# A namespace left behind by helm uninstall has no pods and is not evidence.
+# helm uninstall leaves an empty namespace, so it counts only with pods or unreadable pods.
 for ns in network-operator nvidia-network-operator mellanox; do
-    if [[ -n "$(kubectl get pods -n "$ns" -o name 2>/dev/null)" ]]; then
+    kubectl get namespace "$ns" &>/dev/null || continue
+    NET_OP_PODS=$(kubectl get pods -n "$ns" -o name 2>/dev/null) || NET_OP_PODS=unreadable
+    if [[ -n "$NET_OP_PODS" ]]; then
         NETWORK_NS="$ns"
         break
     fi
