@@ -404,7 +404,8 @@ run_k8s_security_script() {
     ubuntu_kernel_abi_minimum=$(minimum_version \
         components.ubuntuNoble.packages.linux.abi)
     nvidia_branch_floors=$(nvidia_driver_floors)
-    kubectl exec -i -n "$K8S_SECURITY_CHECK_NS" \
+    # --request-timeout does not bound an exec stream; a stream can outlive the pod's sleep.
+    timeout 300 kubectl exec -i -n "$K8S_SECURITY_CHECK_NS" \
         --request-timeout=300s "$K8S_SECURITY_CHECK_POD" -- \
         chroot /host env CLUSTERMAX_AUDIT_SCOPE=security \
         CLUSTERMAX_AUDIT_HARNESS=k8s \
