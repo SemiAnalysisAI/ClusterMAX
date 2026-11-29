@@ -217,11 +217,19 @@ class NvidiaDriverPolicyTests(unittest.TestCase):
         self.assertEqual(result["dcgm"]["status"], "not_applicable")
         self.assertEqual(result["dcgmExporter"]["status"], "not_applicable")
 
-    def test_r570_fleet_below_the_newly_tracked_minimum_grades_fail(self) -> None:
-        minimum = read_minimum("components.nvidiaDriver.branches.570")
-        verdict = security.nvidia_driver_verdict("570.133.20")
-        self.assertEqual(verdict.status, "fail")
-        self.assertEqual(verdict.minimum, minimum)
+    def test_a_retired_branch_fails_at_every_release(self) -> None:
+        # 5821 skips R570 and R590, and 5861 skips R535: no release passes.
+        branches = read_minimum("components.nvidiaDriver.branches")
+        retired = read_minimum("components.nvidiaDriver.retiredBranches")
+        for version in ("535.309.01", "570.211.01", "590.48.01", "590.99.01"):
+            with self.subTest(version=version):
+                branch = version.split(".")[0]
+                self.assertIn(branch, retired)
+                newer = min(int(key) for key in branches if int(key) > int(branch))
+                verdict = security.nvidia_driver_verdict(version)
+                self.assertEqual(verdict.status, "fail")
+                self.assertEqual(verdict.minimum, branches[str(newer)])
+                self.assertIn(f"bulletin {retired[branch]}", verdict.detail)
 
 class ContainerToolkitPolicyTests(unittest.TestCase):
     def test_minimum_and_cves_come_from_the_generated_table(self) -> None:
@@ -336,12 +344,53 @@ class RuncLadderPolicyTests(unittest.TestCase):
             tuple(int(part) for part in key.split(".")) for key in self.ladder
         )
 
-    def test_every_ladder_rung_passes_at_its_own_minimum(self) -> None:
-        for branch, minimum in self.ladder.items():
+    def test_the_published_table_has_a_release_that_passes(self) -> None:
+        verdicts = {
+            branch: security.runc_verdict(minimum)
+            for branch, minimum in self.ladder.items()
+        }
+        major, minor = self.branches[-1]
+        self.assertEqual(verdicts[f"{major}.{minor}"].status, "pass")
+        for branch, verdict in verdicts.items():
             with self.subTest(branch=branch):
-                verdict = security.runc_verdict(minimum)
-                self.assertEqual(verdict.status, "pass")
-                self.assertEqual(verdict.minimum, minimum)
+                if verdict.status == "pass":
+                    self.assertEqual(verdict.minimum, self.ladder[branch])
+                    continue
+                # A retired branch: the verdict names an advisory and a
+                # minimum on a different branch, and that minimum passes.
+                self.assertEqual(verdict.status, "fail")
+                self.assertIn("GHSA-", verdict.detail)
+                self.assertNotEqual(verdict.minimum, self.ladder[branch])
+                self.assertEqual(security.runc_verdict(verdict.minimum).status, "pass")
+
+    def test_the_last_release_of_a_retired_branch_fails(self) -> None:
+        # 1.2.8 is the last fix on the 1.2 branch. GHSA-xjvp-4fhw-gc47 has a
+        # fix only on 1.3 and newer, so no 1.2 release is clear of it.
+        for version in (self.ladder["1.2"], "1.2.9", "1.2.9-0ubuntu1~24.04.1"):
+            with self.subTest(version=version):
+                verdict = security.runc_verdict(version)
+                self.assertEqual(verdict.status, "fail")
+                self.assertEqual(verdict.minimum, self.ladder["1.3"])
+                self.assertIn(
+                    f"GHSA-xjvp-4fhw-gc47 (fixed in {self.ladder['1.3']})",
+                    verdict.detail,
+                )
+                self.assertIn(
+                    f"nearest maintained runc branch minimum {self.ladder['1.3']}",
+                    verdict.detail,
+                )
+                # Fixed at exactly 1.2.8, so it does not affect these releases.
+                self.assertNotIn("GHSA-9493-h29p-rfm2", verdict.detail)
+
+    def test_a_table_without_ranges_grades_the_branch_minimum_only(self) -> None:
+        block = json.loads(json.dumps(minimums.component("runc")))
+        block["advisoryRanges"] = {}
+        with pinned_minimum_table(runc=block):
+            at_minimum = security.runc_verdict(block["ladder"]["1.2"])
+            below = security.runc_verdict("1.2.7")
+        self.assertEqual(at_minimum.status, "pass")
+        self.assertEqual(below.status, "fail")
+        self.assertEqual(below.minimum, block["ladder"]["1.2"])
 
     def test_branch_above_the_ladder_passes(self) -> None:
         major, minor = self.branches[-1]
@@ -351,8 +400,9 @@ class RuncLadderPolicyTests(unittest.TestCase):
         major, minor = self.branches[0]
         verdict = security.runc_verdict(f"{major}.{minor - 1}.15")
         self.assertEqual(verdict.status, "fail")
-        next_major, next_minor = self.branches[0]
-        self.assertEqual(verdict.minimum, self.ladder[f"{next_major}.{next_minor}"])
+        # The verdict names the nearest minimum that no advisory range holds.
+        self.assertIn(verdict.minimum, self.ladder.values())
+        self.assertEqual(security.runc_verdict(verdict.minimum).status, "pass")
 
     def test_a_failing_release_names_only_the_advisories_that_affect_it(self) -> None:
         verdict = security.runc_verdict("1.3.3")
@@ -368,7 +418,7 @@ class RuncLadderPolicyTests(unittest.TestCase):
     def test_each_advisory_names_its_own_fix_not_the_branch_minimum(self) -> None:
         verdict = security.runc_verdict("1.2.7")
         self.assertEqual(verdict.status, "fail")
-        self.assertEqual(verdict.minimum, self.ladder["1.2"])
+        self.assertEqual(verdict.minimum, self.ladder["1.3"])
         self.assertIn("GHSA-xjvp-4fhw-gc47 (fixed in 1.3.6)", verdict.detail)
         self.assertIn("GHSA-9493-h29p-rfm2 (fixed in 1.2.8)", verdict.detail)
         self.assertNotIn("GHSA-xjvp-4fhw-gc47 (fixed in 1.2.8)", verdict.detail)
@@ -387,8 +437,7 @@ class RuncLadderPolicyTests(unittest.TestCase):
         self.assertIn("Meets", verdict.detail)
 
     def test_debian_epoch_is_stripped_before_the_ladder_lookup(self) -> None:
-        branch = ".".join(str(part) for part in self.branches[1])
-        minimum = self.ladder[branch]
+        minimum = self.ladder["1.3"]
         self.assertEqual(security.runc_verdict(f"2:{minimum}-0ubuntu1").status, "pass")
 
     def test_release_candidate_rule_is_generic_over_the_ladder(self) -> None:
@@ -462,10 +511,17 @@ def pinned_containerd_table(**changes):
     """Grade against the synthetic containerd block, with optional changes."""
     block = json.loads(json.dumps(CONTAINERD_BLOCK))
     block.update(changes)
+    with pinned_minimum_table(containerd=block):
+        yield
+
+
+@contextmanager
+def pinned_minimum_table(**components):
+    """Grade against a table that holds only the given component blocks."""
     table = {
         "schemaVersion": 1,
         "generated": "2026-01-01T00:00:00Z",
-        "components": {"containerd": block},
+        "components": components,
     }
     previous = os.environ.get(minimums.MINIMUMS_ENV)
     with TemporaryDirectory() as directory:
@@ -677,14 +733,6 @@ class ContainerdLadderPolicyTests(unittest.TestCase):
                 self.assertEqual(
                     security.containerd_verdict(verdict.minimum).status, "pass"
                 )
-
-    def test_runc_keeps_the_branch_minimum_rule(self) -> None:
-        # runc has the same retired-branch condition. This change does not
-        # change the runc verdict: the branch minimum stays its only rule.
-        ladder = read_minimum("components.runc.ladder")
-        for branch, minimum in ladder.items():
-            with self.subTest(branch=branch):
-                self.assertEqual(security.runc_verdict(minimum).status, "pass")
 
 
 class ConnectxFirmwarePolicyTests(unittest.TestCase):

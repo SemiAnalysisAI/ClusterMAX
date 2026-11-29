@@ -1141,7 +1141,13 @@ def collect_snap4(
 
 
 def decide_snap4(record: dict[str, Any], read: dict[str, Any]) -> dict[str, Any]:
-    """Per-host SNAP-4 state, from the host record and the DPU-side read."""
+    """Per-host SNAP-4 state, from the host record and the DPU-side read.
+
+    A kubelet manifest supplies the version that will start after crictl lists
+    the containers and finds no SNAP-4 container. A failed list keeps the host
+    state unknown, and a below-minimum manifest still fails. A running container
+    whose tag has no version stays unknown.
+    """
     via = read.get("via")
     if read.get("running"):
         return {
@@ -1150,7 +1156,14 @@ def decide_snap4(record: dict[str, Any], read: dict[str, Any]) -> dict[str, Any]
             "source": f"{via}/crictl",
             "reason": "SNAP-4 image tag read from the running container",
         }
-    if read.get("configured"):
+    base = {"versions": [], "source": None}
+    if read.get("runningWithoutVersion"):
+        return {
+            **base,
+            "state": STATE_UNKNOWN,
+            "reason": "a SNAP-4 container runs on the DPU but its image reference carries no version tag",
+        }
+    if read.get("configured") and read.get("listed"):
         return {
             "state": STATE_VERSION,
             "versions": list(read["configured"]),
@@ -1160,12 +1173,17 @@ def decide_snap4(record: dict[str, Any], read: dict[str, Any]) -> dict[str, Any]
                 "container was listed, and kubelet starts this version on restart"
             ),
         }
-    base = {"versions": [], "source": None}
-    if read.get("runningWithoutVersion"):
+    if read.get("configured"):
         return {
             **base,
+            "versions": list(read["configured"]),
+            "source": f"{via}/kubelet-manifest",
             "state": STATE_UNKNOWN,
-            "reason": "a SNAP-4 container runs on the DPU but its image reference carries no version tag",
+            "reason": (
+                "crictl did not list the running containers, so a kubelet "
+                "manifest that names a SNAP-4 image cannot confirm the running version"
+                + (f" ({read['error']})" if read.get("error") else "")
+            ),
         }
     if not record.get("scanComplete"):
         return {**base, "state": STATE_INCOMPLETE, "reason": str(record.get("scanError") or "PCI scan could not run")}

@@ -104,6 +104,53 @@ slurm_conf_get() {
     grep -m1 "^${1}=" "$SLURM_CONF_FILE" 2>/dev/null | cut -d= -f2- | tr -d ' ' || echo ""
 }
 
+# slurm_constrain_devices - print the ConstrainDevices value: yes, no, or unknown.
+# ConstrainDevices is a cgroup.conf option. With "yes", the task/cgroup plugin
+# lets a job open only the GPU device files in its allocation. `scontrol show
+# config` prints the cgroup.conf values. When that output has no value, read
+# cgroup.conf beside slurm.conf. Slurm documents "no" as the default, so a
+# readable cgroup.conf that does not set the option gives "no".
+slurm_constrain_devices() {
+    local value file
+    value=$(awk '$1 == "ConstrainDevices" && $2 == "=" { print tolower($3); exit }' \
+        <<< "${SLURM_CONFIG_FULL:-}")
+    if [[ -z "$value" ]]; then
+        file="$(dirname "${SLURM_CONF_FILE:-/etc/slurm/slurm.conf}")/cgroup.conf"
+        if [[ -r "$file" ]]; then
+            value=$(awk -F= 'tolower($1) ~ /^[[:space:]]*constraindevices[[:space:]]*$/ {
+                v = tolower($2); sub(/#.*/, "", v); gsub(/[[:space:]]/, "", v); print v; exit
+            }' "$file")
+            if [[ -z "$value" ]]; then
+                value="no"
+            fi
+        fi
+    fi
+    case "$value" in
+        yes|no) echo "$value" ;;
+        *) echo "unknown" ;;
+    esac
+}
+
+# slurm_gpu_device_isolation_status TASK_PLUGIN CONSTRAIN_DEVICES - print pass,
+# fail, or unknown. Slurm restricts a job to its allocated GPU devices only when
+# TaskPlugin includes task/cgroup and ConstrainDevices is "yes". Without both,
+# CUDA_VISIBLE_DEVICES is advisory and a job can open every GPU on its node.
+slurm_gpu_device_isolation_status() {
+    local task_plugin="${1:-}" constrain_devices="${2:-unknown}"
+    case "$task_plugin" in
+        ""|"(null)"|unknown) task_plugin="" ;;
+    esac
+    if [[ "$constrain_devices" == "no" ]]; then
+        echo "fail"
+    elif [[ -n "$task_plugin" && "$task_plugin" != *task/cgroup* ]]; then
+        echo "fail"
+    elif [[ -n "$task_plugin" && "$constrain_devices" == "yes" ]]; then
+        echo "pass"
+    else
+        echo "unknown"
+    fi
+}
+
 # Wrapper: sinfo that falls back to sudo snodes / slurm.conf parsing
 run_sinfo() {
     if [[ "$SINFO_OK" == "true" ]]; then
@@ -3412,6 +3459,7 @@ CPU_FREQ_DEF=$(echo "$SLURM_CONFIG_FULL" | grep "CpuFreqDef\b" | awk '{print $3}
 CPU_FREQ_GOV=$(echo "$SLURM_CONFIG_FULL" | grep "CpuFreqGovernors\b" | awk '{print $3}' | head -1 || echo "")
 TASK_PLUGIN=$(echo "$SLURM_CONFIG_FULL" | grep "^TaskPlugin\b" | awk '{print $3}' | head -1 || echo "")
 PROCTRACK_TYPE=$(echo "$SLURM_CONFIG_FULL" | grep "^ProctrackType\b" | awk '{print $3}' | head -1 || echo "")
+SLURM_CONSTRAIN_DEVICES=$(slurm_constrain_devices)
 
 # DefCPUsPerTask
 if [[ -n "$DEF_CPUS_PER_TASK" && "$DEF_CPUS_PER_TASK" != "(null)" ]]; then
@@ -3489,7 +3537,7 @@ print_section "Process Management"
 if [[ -n "$TASK_PLUGIN" && "$TASK_PLUGIN" != "(null)" ]]; then
     print_info "TaskPlugin: ${TASK_PLUGIN}"
     if echo "$TASK_PLUGIN" | grep -q "cgroup"; then
-        print_info "cgroup-based task management: Configured (proper isolation)"
+        print_info "cgroup-based task management: Configured"
     else
         print_warn "TaskPlugin does not include task/cgroup - job isolation may be limited"
     fi
@@ -3508,6 +3556,25 @@ if [[ -n "$PROCTRACK_TYPE" && "$PROCTRACK_TYPE" != "(null)" ]]; then
 else
     print_warn "ProctrackType: Not set"
     PROCTRACK_TYPE="unknown"
+fi
+
+# GPU device isolation between jobs
+SLURM_GPU_DEVICE_ISOLATION_STATUS="not_applicable"
+if [[ -n "$GPU_PARTITION" && "$GPU_PARTITION" != "none" ]]; then
+    SLURM_GPU_DEVICE_ISOLATION_STATUS=$(slurm_gpu_device_isolation_status "$TASK_PLUGIN" "$SLURM_CONSTRAIN_DEVICES")
+    case "$SLURM_GPU_DEVICE_ISOLATION_STATUS" in
+        pass)
+            print_info "GPU device isolation: Enforced (task/cgroup with ConstrainDevices=yes)"
+            ;;
+        fail)
+            print_error "GPU device isolation: Not enforced (TaskPlugin=${TASK_PLUGIN}, ConstrainDevices=${SLURM_CONSTRAIN_DEVICES})"
+            print_detail "A job can open GPUs that Slurm allocated to another job on the same node"
+            print_detail "Set TaskPlugin to include task/cgroup in slurm.conf and ConstrainDevices=yes in cgroup.conf"
+            ;;
+        *)
+            print_warn "GPU device isolation: Not verified (TaskPlugin=${TASK_PLUGIN}, ConstrainDevices=${SLURM_CONSTRAIN_DEVICES})"
+            ;;
+    esac
 fi
 
 # GPU Partition-specific limits

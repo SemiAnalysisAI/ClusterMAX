@@ -1307,44 +1307,18 @@
     "nvidiaDriver": {
       "advisory": "https://nvidia.custhelp.com/app/answers/detail/a_id/5861/",
       "branchSources": {
-        "535": 5821,
-        "570": 5747,
         "580": 5861,
-        "590": 5747,
         "595": 5861,
         "610": 5861,
         "615": 5861
       },
       "branches": {
-        "535": "535.309.01",
-        "570": "570.211.01",
         "580": "580.178.04",
-        "590": "590.48.01",
         "595": "595.91.07",
         "610": "610.57.04",
         "615": "615.71.09"
       },
       "floorAvailability": {
-        "535": {
-          "available": "2026-04-28T18:29:13Z",
-          "bulletinReleased": "2026-05-19T00:00:00Z",
-          "feed": "github-release",
-          "repo": "NVIDIA/open-gpu-kernel-modules",
-          "status": "confirmed",
-          "tag": "535.309.01",
-          "url": "https://github.com/NVIDIA/open-gpu-kernel-modules/releases/tag/535.309.01",
-          "version": "535.309.01"
-        },
-        "570": {
-          "available": "2026-01-13T17:18:44Z",
-          "bulletinReleased": "2026-01-28T00:00:00Z",
-          "feed": "github-release",
-          "repo": "NVIDIA/open-gpu-kernel-modules",
-          "status": "confirmed",
-          "tag": "570.211.01",
-          "url": "https://github.com/NVIDIA/open-gpu-kernel-modules/releases/tag/570.211.01",
-          "version": "570.211.01"
-        },
         "580": {
           "available": "2026-08-03T21:26:50Z",
           "bulletinReleased": "2026-09-30T00:00:00Z",
@@ -1354,16 +1328,6 @@
           "tag": "580.178.04",
           "url": "https://github.com/NVIDIA/open-gpu-kernel-modules/releases/tag/580.178.04",
           "version": "580.178.04"
-        },
-        "590": {
-          "available": "2025-12-18T17:17:52Z",
-          "bulletinReleased": "2026-01-28T00:00:00Z",
-          "feed": "github-release",
-          "repo": "NVIDIA/open-gpu-kernel-modules",
-          "status": "confirmed",
-          "tag": "590.48.01",
-          "url": "https://github.com/NVIDIA/open-gpu-kernel-modules/releases/tag/590.48.01",
-          "version": "590.48.01"
         },
         "595": {
           "available": "2026-08-03T21:39:37Z",
@@ -1397,6 +1361,11 @@
         }
       },
       "kind": "branchMap",
+      "retiredBranches": {
+        "535": 5861,
+        "570": 5821,
+        "590": 5821
+      },
       "source": {
         "aId": 5861,
         "feed": "nvidia-csaf",

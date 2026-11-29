@@ -1192,12 +1192,14 @@ def nvidia_driver_minimums(
     """Merge every applicable driver bulletin into one minimum per branch.
 
     A branch keeps the highest fixed version any applicable bulletin publishes for
-    it, compared numerically. NVIDIA issues one bulletin per cycle and each one
-    covers only the branches it patched, so no single bulletin lists every
-    supported branch: 5821 covers R535 / R580 / R595 while R570 and R590 appear
-    only in the earlier 5747. Taking the maximum keeps a branch that an older
-    bulletin contributes without letting that bulletin lower a branch a newer
-    one raised. The result does not depend on the order of `refs`.
+    it, compared numerically. The result does not depend on the order of `refs`.
+
+    A newer bulletin that skips a branch below its newest listed branch retires
+    that branch. NVIDIA tells users of an earlier branch with no listed update to
+    upgrade to the latest branch, so the branch has no fix for that bulletin's
+    CVEs and no release passes. 5821 lists R595 / R580 / R535 and skips R570 and
+    R590, which only the earlier 5747 lists. A CVE record does not say otherwise:
+    its defaultStatus applies only inside each listed product and branch entry.
     """
     if refs is not None and documents is not None:
         raise ValueError("pass refs or documents, not both")
@@ -1212,17 +1214,31 @@ def nvidia_driver_minimums(
     branches: dict[str, str] = {}
     branch_sources: dict[str, int] = {}
     sources: list[dict] = []
+    listed: list[tuple[str, int, set[int]]] = []
     for ref, doc in documents:
         year, a_id = ref["year"], ref["aId"]
         extracted = driver_branches_in(doc)
         if not extracted:
             continue
-        sources.append(nvidia_source(a_id, year, doc))
+        source = nvidia_source(a_id, year, doc)
+        sources.append(source)
+        listed.append((str(source["released"])[:10], a_id, {int(b) for b in extracted}))
         for branch, fixed in extracted.items():
             current = branches.get(branch)
             if current is None or version_key(fixed) > version_key(current):
                 branches[branch] = fixed
                 branch_sources[branch] = a_id
+    released = {a_id: day for day, a_id, _ in listed}
+    retired: dict[str, int] = {}
+    for branch in list(branches):
+        skipped_by = [
+            (day, a_id) for day, a_id, names in listed
+            if day > released[branch_sources[branch]]
+            and int(branch) not in names and int(branch) < max(names)
+        ]
+        if skipped_by:
+            retired[branch] = min(skipped_by)[1]
+            del branches[branch], branch_sources[branch]
     # `source` stays the newest bulletin so the block keeps the single-source
     # shape every other component uses; `sources` and `branchSources` carry the
     # merge detail.
@@ -1243,6 +1259,7 @@ def nvidia_driver_minimums(
         "kind": "branchMap",
         "branches": dict(by_branch),
         "branchSources": {branch: branch_sources[branch] for branch, _ in by_branch},
+        "retiredBranches": dict(sorted(retired.items(), key=lambda kv: int(kv[0]))),
         "floorAvailability": minimum_availability,
         "advisory": NVIDIA_ADVISORY.format(a_id=newest.get("aId", "")),
         "source": newest,

@@ -106,6 +106,7 @@ _CHECK_ANCHORS = {
     "security.fragnesia.status": _SECURITY_PATCHING,
     "security.badEpoll.status": _SECURITY_PATCHING,
     "security.pwnescape.status": _SECURITY_PATCHING,
+    "security.slurmGpuDeviceIsolation.status": _SECURITY_ISOLATION,
     "security.sctpSendall.status": _SECURITY_PATCHING,
     "gpu_controls.vboost.status": "lifecycle",
     "networking.rdmaType": "networking",

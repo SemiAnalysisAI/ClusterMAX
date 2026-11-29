@@ -278,6 +278,20 @@ def nvidia_driver_verdict(version: str) -> Verdict:
         return _unknown(version, "branch-specific", advisory, "GPU driver version is unavailable")
 
     branch = parsed[0]
+    retired = (block.get("retiredBranches") or {}).get(str(branch))
+    newer = [item for item in minimums if item > branch]
+    if retired is not None and branch not in minimums and newer:
+        # A newer bulletin skipped this branch. NVIDIA tells users of an
+        # earlier branch with no listed update to upgrade, so no release passes.
+        target = minimums[min(newer)]
+        return Verdict(
+            version,
+            "fail",
+            target,
+            advisory,
+            f"NVIDIA bulletin {retired} lists no update for R{branch}, so no R{branch} "
+            f"release has the fix; upgrade to R{min(newer)} {target} or newer",
+        )
     if branch not in minimums:
         lowest_branch = min(minimums)
         # A value that does not look like an NVIDIA driver branch must never
@@ -956,7 +970,14 @@ def _ladder_verdict(
 
 
 def runc_verdict(version: str) -> Verdict:
-    return _ladder_verdict(version, "runc")
+    """Grade runc against its branch ladder and every advisory range.
+
+    runc keeps the last fixed release of a retired branch in the ladder. For
+    example, 1.2.8 is the highest fix on the 1.2 branch, and a later advisory
+    has a fix only on 1.3 and newer. The branch minimum alone would pass
+    1.2.8, so a release must also be outside every advisory range.
+    """
+    return _ladder_verdict(version, "runc", enforce_ranges=True)
 
 
 _CONTAINERD_RELEASE_RE = re.compile(r"v?(\d+\.\d+\.\d+\S*)")
