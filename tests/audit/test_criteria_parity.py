@@ -39,7 +39,6 @@ KNOWN_GAPS = frozenset(
         "vcluster-tenancy",
         "workload-schedulers",
         "ingress-controller",
-        "load-balancer",
         "rbac-access",
     }
 )

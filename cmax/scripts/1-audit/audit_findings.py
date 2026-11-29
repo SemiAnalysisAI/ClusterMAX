@@ -1332,6 +1332,16 @@ RULES: tuple[Rule, ...] = (
         _is_false,
         harnesses=frozenset({"slurm"}),
     ),
+    # Pass when MetalLB or another LB controller runs, or any LoadBalancer
+    # Service holds an address. Absence is a warning: a managed cloud LB can
+    # be invisible until a Service asks for one.
+    Rule(
+        "networking.loadBalancer.type",
+        "No Service load balancer provisions external IPs",
+        CONFIG,
+        lambda value: str(value).strip().lower() in {"none", "pending"},
+        harnesses=frozenset({"k8s"}),
+    ),
     # --- Storage ----------------------------------------------------------
     Rule(
         "storage.rwxStatus",
@@ -1915,6 +1925,7 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "nccl_ib_qps.status": "nccl-ib-qps-entropy",
     "networking.topologyConfigured": "topology-conf",
     "networking.hcaNamingValid": "hca-naming",
+    "networking.loadBalancer.type": "load-balancer",
     "networking.ncclAutoConfig": "nccl-autoconfig",
     "networking.ibTenantIsolation": "ib-tenant-isolation",
     "storage.rwxStatus": "csi-rwx",
@@ -2441,6 +2452,18 @@ def _finding_guidance(
         recommendation = (
             "Add provider-defined block, rack, and host topology labels, then "
             "configure the workload scheduler to use them for distributed GPU jobs."
+        )
+    elif rule.key == "networking.loadBalancer.type":
+        total = nested_get(audit, "networking", "loadBalancer", "totalLBServices")
+        detected = (
+            f"{total} LoadBalancer Service(s) have no external address."
+            if str(value).strip().lower() == "pending"
+            else "No MetalLB, LB controller, or LoadBalancer Service with an address was found."
+        )
+        recommendation = (
+            "Ask the provider for a Service load balancer (cloud LB or MetalLB) "
+            "that assigns external IPs, or create a test LoadBalancer Service and "
+            "confirm it gets an address."
         )
     elif rule.key == "computeNodeCpu.governors":
         limit = nested_get(audit, "computeNodeCpu", "packagePowerLimitW")

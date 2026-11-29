@@ -136,6 +136,7 @@ _CHECK_ANCHORS = {
     "nccl_ib_qps.status": "networking",
     "networking.topologyConfigured": _ORCHESTRATION_TOPOLOGY,
     "networking.hcaNamingValid": "networking",
+    "networking.loadBalancer.type": "networking",
     "networking.ncclAutoConfig": _NETWORKING_NCCL_AUTOCONFIG,
     "networking.ibTenantIsolation": "security-pkeys-set-for-infiniband-tenants",
     "storage.rwxStatus": _STORAGE_RWX,

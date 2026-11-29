@@ -244,6 +244,9 @@ _PASS_ASSESSMENTS = {
     "networking.hcaNamingValid": (
         "The HCA and NIC device names use the expected naming convention."
     ),
+    "networking.loadBalancer.type": (
+        "A Service load balancer (cloud LB, MetalLB or similar) provisions external IPs."
+    ),
     "storage.rwxStatus": (
         "The Kubernetes cluster has working storage and ReadWriteMany capability."
     ),
