@@ -145,6 +145,7 @@ _CHECK_ANCHORS = {
     "access.sshToComputeNodes": _ORCHESTRATION_SSH,
     "access.externalIdp.detected": _ORCHESTRATION_RBAC,
     "access.slurmCommandsOk": "orchestration",
+    "access.helm.status": "orchestration",
     "slurm.accounting.sacctAvailable": _MONITORING_SACCT,
     "bmc-ipmi": _SECURITY_ISOLATION,
     "kubernetes-nodes-proxy": _SECURITY_ISOLATION,

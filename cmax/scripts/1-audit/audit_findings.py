@@ -647,6 +647,25 @@ def _tenant_pod_guidance(
     )
     return detected, recommendation
 
+_HELM_GUIDANCE = {
+    "fail": (
+        "helm is installed, but `helm list` failed both cluster-wide and in "
+        "the current namespace with the kubeconfig that kubectl used",
+        "Ask the provider to let the kubeconfig they issue work with helm "
+        "directly, with RBAC to read release secrets in the tenant namespace.",
+    ),
+    "timeout": (
+        "`helm list` did not finish within 60 seconds, which usually means "
+        "the kubeconfig waits on an interactive login",
+        "Run `helm list -A` by hand. If it needs a custom login step, ask the "
+        "provider for a kubeconfig that works without one.",
+    ),
+    "not-installed": (
+        "helm is not installed on the audit host, so helm access was not checked",
+        "Install helm on the audit host, and run the audit again.",
+    ),
+}
+
 _TENANT_POD_RECOMMENDATIONS = {
     "memlock": (
         "Ask the provider to set LimitMEMLOCK=infinity on the container "
@@ -1400,6 +1419,20 @@ RULES: tuple[Rule, ...] = (
         _is_false,
         harnesses=frozenset({"slurm"}),
     ),
+    Rule(
+        "access.helm.status",
+        "helm cannot list releases with the audited kubeconfig",
+        MISSING,
+        _status_is("fail"),
+        harnesses=frozenset({"k8s"}),
+    ),
+    Rule(
+        "access.helm.status",
+        "helm access could not be verified",
+        CONFIG,
+        lambda value: str(value).strip().lower() in {"timeout", "not-installed"},
+        harnesses=frozenset({"k8s"}),
+    ),
     # --- Scheduler accounting ----------------------------------------------
     Rule(
         "slurm.accounting.sacctAvailable",
@@ -1878,6 +1911,7 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "access.sshToComputeNodes": "ssh-between-nodes",
     "access.externalIdp.detected": "external-idp",
     "access.slurmCommandsOk": "slurm-commands",
+    "access.helm.status": "helm-access",
     "slurm.accounting.sacctAvailable": "sacct-accounting",
     # Security extension checks merged by audit_report._security_extension_checks.
     "bmc-ipmi": "security-bmc-ipmi",
@@ -2100,6 +2134,11 @@ def _finding_guidance(
             "Check the recorded policy against the intended workload. A placement restriction does not establish a provider defect.",
             (), (),
         )
+    if rule.key == "access.helm.status":
+        detected, recommendation = _HELM_GUIDANCE.get(
+            str(value).strip().lower(), _HELM_GUIDANCE["fail"]
+        )
+        return detected, recommendation, (), ()
     if rule.key.startswith("tenant_pod_defaults.") or rule.key == "networking.rdmaType":
         detected, recommendation = _tenant_pod_guidance(audit, rule, value)
         return detected, recommendation, (), ()

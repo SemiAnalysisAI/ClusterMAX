@@ -31,7 +31,6 @@ KNOWN_GAPS = frozenset(
         "idle-thermals",
         "ib-tenant-isolation",
         "fabric-class",
-        "helm-access",
         "gpu-drivers",
         "cpu-power-governor",
         "gang-scheduling",
