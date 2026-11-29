@@ -2116,8 +2116,8 @@ METALLB_INSTALLED="false"
 
 # Check for MetalLB
 if kubectl get namespace metallb-system &>/dev/null 2>&1; then
-    METALLB_PODS=$(kubectl get pods -n metallb-system --no-headers 2>/dev/null | grep -c Running || echo "0")
-    if [[ "$METALLB_PODS" -gt 0 ]]; then
+    METALLB_PODS=$(kubectl get pods -n metallb-system --no-headers 2>/dev/null | grep -c Running || true)
+    if [[ "${METALLB_PODS:-0}" -gt 0 ]]; then
         METALLB_INSTALLED="true"
         LOADBALANCER_TYPE="metallb"
         # Check for IP address pools
@@ -2128,9 +2128,25 @@ if kubectl get namespace metallb-system &>/dev/null 2>&1; then
     fi
 fi
 
+# Other in-cluster LB controllers (running pods matched by name)
+if [[ "$LOADBALANCER_TYPE" == "none" ]]; then
+    LB_CONTROLLER=$(kubectl get pods -A --no-headers 2>/dev/null | awk '$4=="Running"{print $2}' \
+        | grep -oE 'kube-vip-cloud-provider|kube-vip|purelb|openelb|aws-load-balancer-controller|cloud-controller-manager' | head -1 || true)
+    if [[ -z "$LB_CONTROLLER" ]] && [[ "$(kubectl get ciliumloadbalancerippools --no-headers 2>/dev/null | wc -l | tr -d ' ')" -gt 0 ]]; then
+        LB_CONTROLLER="cilium-lb-ipam"
+    fi
+    if [[ -n "$LB_CONTROLLER" ]]; then
+        LOADBALANCER_TYPE="$LB_CONTROLLER"
+        print_info "LoadBalancer controller: ${LB_CONTROLLER}"
+    fi
+fi
+
 # Check for cloud load balancer capability (via existing LoadBalancer services)
-LB_SERVICES=$(kubectl get svc --all-namespaces -o json 2>/dev/null | jq '[.items[] | select(.spec.type=="LoadBalancer")] | length')
-LB_WITH_IP=$(kubectl get svc --all-namespaces -o json 2>/dev/null | jq '[.items[] | select(.spec.type=="LoadBalancer" and .status.loadBalancer.ingress != null and (.status.loadBalancer.ingress | length > 0))] | length')
+LB_SVC_JSON=$(kubectl get svc --all-namespaces -o json 2>/dev/null || true)
+LB_SERVICES=$(jq '[.items[] | select(.spec.type=="LoadBalancer")] | length' <<<"$LB_SVC_JSON" 2>/dev/null || true)
+LB_WITH_IP=$(jq '[.items[] | select(.spec.type=="LoadBalancer" and ((.status.loadBalancer.ingress // []) | length > 0))] | length' <<<"$LB_SVC_JSON" 2>/dev/null || true)
+[[ "$LB_SERVICES" =~ ^[0-9]+$ ]] || LB_SERVICES=0
+[[ "$LB_WITH_IP" =~ ^[0-9]+$ ]] || LB_WITH_IP=0
 
 if [[ "$LB_SERVICES" -gt 0 ]]; then
     if [[ "$LOADBALANCER_TYPE" == "none" ]]; then
@@ -2146,7 +2162,12 @@ if [[ "$LB_SERVICES" -gt 0 ]]; then
     fi
 else
     if [[ "$LOADBALANCER_TYPE" == "none" ]]; then
-        print_warn "No LoadBalancer: MetalLB not installed, no cloud LB detected"
+        if [[ -z "$LB_SVC_JSON" ]]; then
+            LOADBALANCER_TYPE="unknown"
+            print_warn "LoadBalancer: could not list Services"
+        else
+            print_warn "No LoadBalancer: MetalLB not installed, no cloud LB detected"
+        fi
     fi
 fi
 

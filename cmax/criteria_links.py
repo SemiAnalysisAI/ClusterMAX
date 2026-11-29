@@ -134,6 +134,7 @@ _CHECK_ANCHORS = {
     "nccl_ib_qps.status": "networking",
     "networking.topologyConfigured": _ORCHESTRATION_TOPOLOGY,
     "networking.hcaNamingValid": "networking",
+    "networking.loadBalancer.type": "networking",
     "networking.ncclAutoConfig": _NETWORKING_NCCL_AUTOCONFIG,
     "storage.rwxStatus": _STORAGE_RWX,
     "healthChecks.nhcInstalled": _MONITORING_HEALTH,
