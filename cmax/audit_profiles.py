@@ -69,6 +69,7 @@ AUDIT_CATEGORIES = (
         "Show GPU, memory, and input-output virtualization checks.",
         prefixes=(
             "gpus.",
+            "computeNodeCpu.",
             "gpu_controls.",
             "hbm_memory_exposure.",
             "thp_madvise.",
