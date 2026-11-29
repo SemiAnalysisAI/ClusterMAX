@@ -136,6 +136,7 @@ _CHECK_ANCHORS = {
     "networking.hcaNamingValid": "networking",
     "networking.ncclAutoConfig": _NETWORKING_NCCL_AUTOCONFIG,
     "storage.rwxStatus": _STORAGE_RWX,
+    "storage.defaultClassStatus": _STORAGE_RWX,
     "healthChecks.nhcInstalled": _MONITORING_HEALTH,
     "healthChecks.monitoringStack.dcgmExporter": _MONITORING_GRAFANA,
     "healthChecks.dcgmInstalled": _MONITORING_DCGM,

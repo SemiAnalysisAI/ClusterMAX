@@ -243,6 +243,9 @@ _PASS_ASSESSMENTS = {
     "storage.rwxStatus": (
         "The Kubernetes cluster has working storage and ReadWriteMany capability."
     ),
+    "storage.defaultClassStatus": (
+        "A default StorageClass is set and a test PVC provisioned on it."
+    ),
     "healthChecks.nhcInstalled": "Node Health Check is installed.",
     "healthChecks.monitoringStack.dcgmExporter": "DCGM Exporter is installed.",
 }

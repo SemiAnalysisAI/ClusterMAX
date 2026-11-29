@@ -1335,6 +1335,20 @@ RULES: tuple[Rule, ...] = (
         _status_is("fail"),
         harnesses=frozenset({"k8s"}),
     ),
+    Rule(
+        "storage.defaultClassStatus",
+        "Kubernetes has no default StorageClass, or its test PVC failed to provision",
+        MISSING,
+        _status_is("fail"),
+        harnesses=frozenset({"k8s"}),
+    ),
+    Rule(
+        "storage.defaultClassStatus",
+        "Default StorageClass is set but its test PVC did not bind; verify PVCs provision",
+        CONFIG,
+        _status_is("warning"),
+        harnesses=frozenset({"k8s"}),
+    ),
     # --- Health / monitoring ---------------------------------------------
     Rule(
         "healthChecks.nhcInstalled",
@@ -1869,6 +1883,7 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "networking.hcaNamingValid": "hca-naming",
     "networking.ncclAutoConfig": "nccl-autoconfig",
     "storage.rwxStatus": "csi-rwx",
+    "storage.defaultClassStatus": "default-storage-class",
     "healthChecks.nhcInstalled": "healthcheck-program",
     "healthChecks.monitoringStack.dcgmExporter": "monitoring-stack",
     "healthChecks.dcgmInstalled": "dcgm-healthchecks",
