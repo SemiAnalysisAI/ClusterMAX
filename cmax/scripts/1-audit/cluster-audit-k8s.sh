@@ -2728,6 +2728,21 @@ esac
 [[ "$KUEUE" == "true" ]] && print_info "Kueue: Installed" || print_warn "Kueue: Not installed"
 [[ "$VOLCANO" == "true" ]] && print_info "Volcano: Installed" || print_warn "Volcano: Not installed"
 [[ "$TRAINING_OPERATOR" == "true" ]] && print_info "Training Operator: Installed" || print_warn "Training Operator: Not installed"
+# GPU-aware scheduler: API discovery also works when CRD reads are forbidden.
+WS_API=$(kubectl api-resources -o name 2>/dev/null || true)
+if [[ -n "$WS_API" ]]; then
+    grep -qx 'workloads.kueue.x-k8s.io' <<< "$WS_API" && KUEUE="true"
+    grep -qx 'jobs.batch.volcano.sh' <<< "$WS_API" && VOLCANO="true"
+    grep -Eqx 'pytorchjobs.kubeflow.org|trainjobs.trainer.kubeflow.org' <<< "$WS_API" && TRAINING_OPERATOR="true"
+fi
+WORKLOAD_SCHEDULERS=""
+for ws in "kueue:$KUEUE" "volcano:$VOLCANO" "training-operator:$TRAINING_OPERATOR"; do
+    [[ "${ws#*:}" == "true" ]] && WORKLOAD_SCHEDULERS+="${WORKLOAD_SCHEDULERS:+, }${ws%%:*}"
+done
+if [[ -z "$WORKLOAD_SCHEDULERS" && -z "$WS_API" ]]; then
+    WORKLOAD_SCHEDULERS="unknown"; KUEUE="null"; VOLCANO="null"; TRAINING_OPERATOR="null"
+fi
+print_info "GPU-aware scheduler: ${WORKLOAD_SCHEDULERS:-none}"
 
 # =============================================================================
 # SECTION 8: Summary
@@ -3946,7 +3961,8 @@ JSON_OUTPUT=$(cat <<EOF
     "mpiOperatorApi": "${MPI_OPERATOR_API:-none}",
     "kueue": ${KUEUE},
     "volcano": ${VOLCANO},
-    "trainingOperator": ${TRAINING_OPERATOR}
+    "trainingOperator": ${TRAINING_OPERATOR},
+    "workloadSchedulers": "${WORKLOAD_SCHEDULERS:-none}"
   },
   "networking": {
     "rdmaType": "${RDMA_TYPE}",
