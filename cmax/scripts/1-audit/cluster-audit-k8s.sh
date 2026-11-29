@@ -968,15 +968,20 @@ print_header "4. GPU OPERATOR & GPU INVENTORY"
 # release name. The OPERATOR_POD match below ("gpu-operator") covers both, since
 # the AMD controller pod name also contains "gpu-operator".
 find_gpu_operator_namespace() {
-    local ns
-    for ns in gpu-operator gpu-operator-resources nvidia-gpu-operator nvidia kube-amd-gpu amd-gpu-operator gpu; do
-        if kubectl get namespace "$ns" &>/dev/null 2>&1; then
+    local ns pods
+    for ns in gpu-operator gpu-operator-resources nvidia-gpu-operator nvidia kube-amd-gpu amd-gpu-operator gpu \
+        $(kubectl get namespaces -o json 2>/dev/null | jq -r '.items[].metadata.name | select(test("gpu-operator|nvidia-gpu"; "i"))' 2>/dev/null || true); do
+        # helm uninstall leaves an empty namespace, so it counts only with pods or unreadable pods.
+        kubectl get namespace "$ns" &>/dev/null || continue
+        pods=$(kubectl get pods -n "$ns" -o name 2>/dev/null) || pods=unreadable
+        if [[ -n "$pods" ]]; then
             printf '%s\n' "$ns"
             return 0
         fi
     done
-    ns=$(kubectl get namespaces -o json 2>/dev/null \
-        | jq -r '[.items[].metadata.name | select(test("gpu-operator|nvidia-gpu"; "i"))] | first // empty' 2>/dev/null || true)
+    # Operator deployed under a custom namespace name (helm component label).
+    ns=$(kubectl get deployments -A -l app.kubernetes.io/component=gpu-operator \
+        -o jsonpath='{.items[0].metadata.namespace}' 2>/dev/null || true)
     if [[ -n "$ns" ]]; then
         printf '%s\n' "$ns"
         return 0
@@ -1001,6 +1006,10 @@ if [[ -z "$GPU_NS" ]]; then
     if [[ -n "$AMD_DEVICE_PLUGIN" ]]; then
         GPU_OPERATOR_INSTALLED="true"
         print_info "AMD GPU device plugin detected (${AMD_DEVICE_PLUGIN}; no operator namespace)"
+    elif ! kubectl get namespaces -o name &>/dev/null; then
+        # Namespaces are not listable, so absence is not proven.
+        GPU_OPERATOR_INSTALLED='"unknown"'
+        print_warn "Cannot list namespaces; GPU Operator presence is unverified."
     else
         GPU_OPERATOR_INSTALLED="false"
         print_warn "No AMD or NVIDIA GPU Operator detected."

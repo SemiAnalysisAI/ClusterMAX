@@ -73,6 +73,7 @@ _CHECK_ANCHORS = {
     "hugepage_allocation.status": "lifecycle",
     "storage_config.status": "storage",
     "k8s_scheduling.status": "orchestration",
+    "operators.gpuOperator.installed": _LIFECYCLE_DRIVERS,
     "operators.workloadSchedulers": "orchestration",
     "slurm.slinkyControllerSeparate": "orchestration",
     "operators.mpiOperator": "orchestration",

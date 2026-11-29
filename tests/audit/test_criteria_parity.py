@@ -31,7 +31,6 @@ KNOWN_GAPS = frozenset(
         "fabric-class",
         "gpu-drivers",
         "bin-packing",
-        "gpu-operator",
         "vcluster-tenancy",
     }
 )
