@@ -596,6 +596,15 @@ def _host_gdrdrv_loaded(audit: dict[str, Any]) -> bool:
     return _is_true(nested_get(audit, "gpus", "gdrcopy", "gdrdrvLoaded"))
 
 
+def _vcluster_host_nodes(audit: dict[str, Any]) -> bool:
+    """True when tenant nodes are synced from a vCluster host (older audits: detected)."""
+    tenancy = nested_get(audit, "provider", "vclusterTenancy", default={})
+    if not isinstance(tenancy, dict):
+        return False
+    mode = str(tenancy.get("mode") or "").strip().lower()
+    return mode == "host-nodes" if mode else _is_true(tenancy.get("detected"))
+
+
 def _tenant_pod_guidance(
     audit: dict[str, Any], rule: Rule, value: Any
 ) -> tuple[str, str]:
@@ -1248,6 +1257,29 @@ RULES: tuple[Rule, ...] = (
         _status_is("unknown"),
         harnesses=frozenset({"k8s"}),
     ),
+    Rule(
+        "operators.gpuOperator.installed",
+        "No NVIDIA or AMD GPU Operator (or AMD device plugin) is installed",
+        MISSING,
+        _is_false,
+        guard=lambda audit: not _vcluster_host_nodes(audit),
+        harnesses=frozenset({"k8s"}),
+    ),
+    Rule(
+        "operators.gpuOperator.installed",
+        "GPU Operator not visible from a host-node vCluster tenant",
+        CONFIG,
+        _is_false,
+        guard=_vcluster_host_nodes,
+        harnesses=frozenset({"k8s"}),
+    ),
+    Rule(
+        "operators.gpuOperator.installed",
+        "GPU Operator presence is unverified (namespaces not listable)",
+        CONFIG,
+        _status_is("unknown"),
+        harnesses=frozenset({"k8s"}),
+    ),
     # --- NVIDIA Exemplar Cloud platform checks -----------------------------
     # The platform configuration checks report not_applicable when a check does
     # not cover the platform and unknown when the platform is not readable, so
@@ -1803,6 +1835,7 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "hugepage_allocation.status": "hugepage-allocation",
     "storage_config.status": None,
     "k8s_scheduling.status": None,
+    "operators.gpuOperator.installed": "gpu-operator",
     # CLI-only until the criteria catalog has a Slinky placement criterion.
     "slurm.slinkyControllerSeparate": None,
     # CLI-only until the criteria catalog has a Slurm job isolation criterion.

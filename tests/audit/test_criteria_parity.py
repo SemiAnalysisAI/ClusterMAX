@@ -37,7 +37,6 @@ KNOWN_GAPS = frozenset(
         "gang-scheduling",
         "bin-packing",
         "default-storage-class",
-        "gpu-operator",
         "network-operator",
         "vcluster-tenancy",
         "mpi-operator",

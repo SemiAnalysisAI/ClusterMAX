@@ -955,6 +955,13 @@ find_gpu_operator_namespace() {
         printf '%s\n' "$ns"
         return 0
     fi
+    # Operator deployed under a custom namespace name (helm component label).
+    ns=$(kubectl get deployments -A -l app.kubernetes.io/component=gpu-operator \
+        -o jsonpath='{.items[0].metadata.namespace}' 2>/dev/null || true)
+    if [[ -n "$ns" ]]; then
+        printf '%s\n' "$ns"
+        return 0
+    fi
     return 1
 }
 
@@ -975,6 +982,10 @@ if [[ -z "$GPU_NS" ]]; then
         GPU_OPERATOR_INSTALLED="true"
         print_section "GPU Operator"
         print_info "AMD GPU device plugin detected (${AMD_DEVICE_PLUGIN}; no operator namespace)"
+    elif ! kubectl get namespaces -o name &>/dev/null; then
+        # Namespaces are not listable, so absence is not proven.
+        GPU_OPERATOR_INSTALLED='"unknown"'
+        print_warn "Cannot list namespaces; GPU Operator presence is unverified."
     else
         GPU_OPERATOR_INSTALLED="false"
         print_warn "No AMD or NVIDIA GPU Operator detected."
