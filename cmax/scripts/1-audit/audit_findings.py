@@ -1450,6 +1450,14 @@ RULES: tuple[Rule, ...] = (
         guard=_not_amd_gpu,
     ),
     Rule(
+        "software.mpi.srunPmixAvailable",
+        "srun MPI integration: pmix plugin not available (srun --mpi=list)",
+        MISSING,
+        _is_false,
+        flag_when_missing=True,  # null (srun unusable) reports "not collected"
+        harnesses=frozenset({"slurm"}),
+    ),
+    Rule(
         "software.perf.installed",
         "perf (Linux performance counters) not installed",
         MISSING,
@@ -1851,6 +1859,7 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "software.lmod.modulesStatus": "lmod",
     "software.cudaVisibleDevicesStatus": None,
     "software.nccl.installed": "nccl-installed",
+    "software.mpi.srunPmixAvailable": "mpi-srun-pmix",
     "software.perf.installed": "perf-access",
     "software.perf.perfEventParanoid": "perf-access",
     "software.perf.kptrRestrict": "perf-access",
@@ -2385,6 +2394,12 @@ def _finding_guidance(
         recommendation = (
             "Set `kernel.kptr_restrict=0` on every GPU worker, persist the "
             "setting in the worker sysctl configuration, and run the audit again."
+        )
+    elif rule.key == "software.mpi.srunPmixAvailable":
+        detected = "srun --mpi=list ran but did not list pmix."
+        recommendation = (
+            "Build Slurm with PMIx (or install slurm-pmix) and an MPI such as "
+            "HPC-X, so `srun --mpi=pmix` works, and run the audit again."
         )
     elif rule.severity == VERSION and observed not in (None, ""):
         detected = f"{component_name} {observed}" if component_name else str(observed)
