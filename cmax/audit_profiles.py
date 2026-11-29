@@ -60,6 +60,7 @@ AUDIT_CATEGORIES = (
                 "gpu-ecc-rowhammer",
                 "nvidia-cdi-hook-monitoring",
                 "ray-dashboard-exposure",
+                "provider.vclusterTenancy.mode",
             }
         ),
     ),

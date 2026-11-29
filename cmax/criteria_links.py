@@ -15,8 +15,10 @@ _SECURITY_ESCALATION = (
     "security-protection-against-container-escalation-vulnerabilities"
 )
 _SECURITY_ISOLATION = (
-    "security-strong-isolation-between-tenants-namespace-or-container-only-"
-    "isolation-is-not-enough-and-vcluster-tenancy-is-not-accepted"
+    "security-strong-isolation-between-tenants-with-dedicated-nodes-per-"
+    "tenant-namespace-or-container-only-isolation-is-not-enough-vcluster-"
+    "private-nodes-or-standalone-pass-and-vcluster-on-nodes-synced-from-the-"
+    "host-cluster-fails"
 )
 _SECURITY_UFM = (
     "security-infiniband-csps-enable-the-ufm-secured-bare-metal-cloud-profile-"
@@ -140,6 +142,7 @@ _CHECK_ANCHORS = {
     "gpu_controls.vboost.allowed": "lifecycle",
     "hbm_memory_exposure.status": "lifecycle",
     "kubelet_cpu_manager_policy.status": _SECURITY_ISOLATION,
+    "provider.vclusterTenancy.mode": _SECURITY_ISOLATION,
     "vm_iommu.status": "lifecycle",
     "arm_smmu_virtualization.status": "lifecycle",
     "nccl_topo_file.status": _NETWORKING_TOPOLOGY,
