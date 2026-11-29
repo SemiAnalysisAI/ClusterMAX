@@ -2156,8 +2156,9 @@ INGRESS_CONTROLLER="none"
 INGRESS_CLASS=""
 
 # Check for ingress classes
-INGRESS_CLASSES_JSON=$(kubectl get ingressclass -o json 2>/dev/null || echo '{"items":[]}')
-INGRESS_CLASS_COUNT=$(echo "$INGRESS_CLASSES_JSON" | jq '.items | length')
+INGRESS_QUERY_OK=true
+INGRESS_CLASSES_JSON=$(kubectl get ingressclass -o json 2>/dev/null) || { INGRESS_QUERY_OK=false; INGRESS_CLASSES_JSON='{"items":[]}'; }
+INGRESS_CLASS_COUNT=$(echo "$INGRESS_CLASSES_JSON" | jq '.items | length' 2>/dev/null || echo 0)
 
 if [[ "$INGRESS_CLASS_COUNT" -gt 0 ]]; then
     # Get default ingress class
@@ -2207,6 +2208,13 @@ else
     elif kubectl get namespace traefik &>/dev/null 2>&1; then
         INGRESS_CONTROLLER="traefik"
         print_info "Traefik: Detected (namespace exists)"
+    elif GATEWAY_CLASS=$(kubectl get gatewayclass -o jsonpath='{.items[0].spec.controllerName}' 2>/dev/null) && [[ -n "$GATEWAY_CLASS" ]]; then
+        INGRESS_CONTROLLER="gateway-api:${GATEWAY_CLASS}"
+        print_info "Gateway API: ${GATEWAY_CLASS}"
+    elif [[ "$INGRESS_QUERY_OK" != "true" ]]; then
+        # IngressClass list failed (RBAC or API error), so absence is unproven.
+        INGRESS_CONTROLLER="unknown"
+        print_warn "Ingress Controller: could not list IngressClasses"
     else
         print_warn "No Ingress Controller detected"
     fi

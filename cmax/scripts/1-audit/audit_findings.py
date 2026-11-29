@@ -1327,6 +1327,13 @@ RULES: tuple[Rule, ...] = (
         _is_false,
         harnesses=frozenset({"slurm"}),
     ),
+    Rule(
+        "networking.ingress.controller",
+        "No Kubernetes ingress controller detected for HTTP(S) routing",
+        CONFIG,
+        _missing_string,
+        harnesses=frozenset({"k8s"}),
+    ),
     # --- Storage ----------------------------------------------------------
     Rule(
         "storage.rwxStatus",
@@ -1868,6 +1875,7 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "networking.topologyConfigured": "topology-conf",
     "networking.hcaNamingValid": "hca-naming",
     "networking.ncclAutoConfig": "nccl-autoconfig",
+    "networking.ingress.controller": "ingress-controller",
     "storage.rwxStatus": "csi-rwx",
     "healthChecks.nhcInstalled": "healthcheck-program",
     "healthChecks.monitoringStack.dcgmExporter": "monitoring-stack",
@@ -2372,6 +2380,12 @@ def _finding_guidance(
         recommendation = (
             "Add provider-defined block, rack, and host topology labels, then "
             "configure the workload scheduler to use them for distributed GPU jobs."
+        )
+    elif rule.key == "networking.ingress.controller" and not _status_is("unknown")(value):
+        detected = "No IngressClass, known ingress namespace, or GatewayClass was found."
+        recommendation = (
+            "Install an ingress controller (for example ingress-nginx or Traefik) "
+            "with a default IngressClass, or a Gateway API implementation."
         )
     elif rule.key == "software.perf.perfEventParanoid":
         detected = f"kernel.perf_event_paranoid is {value}; the expected value is 1 or lower."

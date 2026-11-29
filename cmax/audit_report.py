@@ -240,6 +240,9 @@ _PASS_ASSESSMENTS = {
     "networking.hcaNamingValid": (
         "The HCA and NIC device names use the expected naming convention."
     ),
+    "networking.ingress.controller": (
+        "An ingress controller or Gateway API implementation serves HTTP(S) routing."
+    ),
     "storage.rwxStatus": (
         "The Kubernetes cluster has working storage and ReadWriteMany capability."
     ),
