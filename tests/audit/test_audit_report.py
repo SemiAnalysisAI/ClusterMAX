@@ -534,6 +534,27 @@ class AuditReportTests(unittest.TestCase):
                 }
                 self.assertEqual(by_key[key].status, status)
 
+    def test_rbac_summary_maps_to_report_statuses(self) -> None:
+        key = "access.rbac.summary"
+        for summary, status in (
+            ("pass", audit_report.PASS),
+            ("fail", audit_report.FAIL),
+            ("unknown", audit_report.WARNING),
+        ):
+            with self.subTest(summary=summary):
+                values = {
+                    "cluster": {"orchestrator": "k8s"},
+                    "audit_data": {"access": {"rbac": {"summary": summary}}},
+                }
+                by_key = {
+                    check.key: check
+                    for check in audit_report.evaluate(values, RUNTIME_ROOT, harness="k8s")
+                }
+                self.assertEqual(by_key[key].status, status)
+        values = {"cluster": {"orchestrator": "k8s"}, "audit_data": {"access": {}}}
+        by_key = {c.key: c for c in audit_report.evaluate(values, RUNTIME_ROOT, harness="k8s")}
+        self.assertNotEqual(by_key.get(key) and by_key[key].status, audit_report.PASS)
+
     def test_passes_show_collected_context_for_every_harness(self) -> None:
         values = {
             "audit_data": {

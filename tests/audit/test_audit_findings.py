@@ -1556,6 +1556,26 @@ class AccessRuleTests(unittest.TestCase):
         )
         self.assertIn("access.userManagement", found)
 
+    def test_rbac_summary_grading(self) -> None:
+        checks = [
+            {"verb": "list", "resource": "nodes", "result": "yes"},
+            {"verb": "create", "resource": "pods", "result": "no"},
+        ]
+        found = by_key(audit_findings.detect_findings(
+            {"cluster": {"orchestrator": "k8s"}, "access": {"rbac": {"summary": "fail", "checks": checks}}}
+        ))
+        finding = found["access.rbac.summary"]
+        self.assertEqual(finding.severity, audit_findings.MISSING)
+        self.assertIn("create pods", finding.detected)
+        self.assertNotIn("list nodes", finding.detected)
+        for summary in ("pass", "unknown", None):
+            access = {"rbac": {"summary": summary}} if summary else {}
+            found = by_key(audit_findings.detect_findings({"cluster": {"orchestrator": "k8s"}, "access": access}))
+            self.assertNotIn("access.rbac.summary", found, summary)
+        slurm = {"cluster": {"orchestrator": "slurm"}, "access": {"rbac": {"summary": "fail"}}}
+        self.assertNotIn("access.rbac.summary", by_key(audit_findings.detect_findings(slurm)))
+        self.assertEqual(audit_findings.CHECK_CRITERIA["access.rbac.summary"], "rbac-access")
+
     def test_user_management_ignores_uncollected_shapes(self) -> None:
         found = by_key(
             audit_findings.detect_findings({"access": {"userManagement": {}}})

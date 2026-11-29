@@ -194,6 +194,10 @@ _PASS_ASSESSMENTS = {
     "access.slurmCommandsOk": (
         "Core Slurm commands (sinfo / squeue / scontrol / sbatch / srun) are functional."
     ),
+    "access.rbac.summary": (
+        "kubectl auth can-i allows every core workload action (list nodes and pods; "
+        "create pods, jobs, PVCs and services)."
+    ),
     "slurm.accounting.sacctAvailable": "Slurm job accounting (sacct) is available.",
     "software.nvhpc.status": (
         "The NVIDIA HPC SDK release is supported and its compiler, communication, "

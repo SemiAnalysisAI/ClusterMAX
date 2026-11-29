@@ -44,7 +44,6 @@ KNOWN_GAPS = frozenset(
         "workload-schedulers",
         "ingress-controller",
         "load-balancer",
-        "rbac-access",
     }
 )
 
