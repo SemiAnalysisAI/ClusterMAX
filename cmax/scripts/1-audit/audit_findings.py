@@ -169,6 +169,11 @@ def _nvidia_toolkit_confirmed(audit: dict[str, Any]) -> bool:
     return _is_true(nested_get(audit, "containers", "nvidiaContainerToolkit")) or _nvidia_runtime_configured(audit)
 
 
+def _governor_powersave(value: Any) -> bool:
+    """True when any CPU in the comma-joined governor set reports powersave."""
+    return "powersave" in {g.strip().lower() for g in str(value).split(",")}
+
+
 def _numeric_above(threshold: float) -> Callable[[Any], bool]:
     """Failing predicate for numeric sysctl-style fields.
 
@@ -606,6 +611,28 @@ def _slurm_mem_capped(value: Any) -> bool:
     )
 
 
+def _gpu_pci_count(audit: dict[str, Any]) -> int | None:
+    """GPU PCI functions the worker check counted, or None when not read."""
+    if not _is_true(nested_get(audit, "software", "workerCheckOk")):
+        return None
+    value = str(nested_get(audit, "gpus", "pciDeviceCount")).strip()
+    return int(value) if value.isdigit() else None
+
+
+def _no_driver_version(value: Any) -> bool:
+    """True unless the value looks like a driver version (e.g. 570.133.20)."""
+    return re.match(r"^\d+\.\d+", str(value).strip()) is None
+
+
+def _vcluster_host_nodes(audit: dict[str, Any]) -> bool:
+    """True when tenant nodes are synced from a vCluster host (older audits: detected)."""
+    tenancy = nested_get(audit, "provider", "vclusterTenancy", default={})
+    if not isinstance(tenancy, dict):
+        return False
+    mode = str(tenancy.get("mode") or "").strip().lower()
+    return mode == "host-nodes" if mode else _is_true(tenancy.get("detected"))
+
+
 def _tenant_pod_guidance(
     audit: dict[str, Any], rule: Rule, value: Any
 ) -> tuple[str, str]:
@@ -615,6 +642,12 @@ def _tenant_pod_guidance(
     which is exactly the sentence the operator needs to see, so it is carried
     into the finding verbatim.
     """
+    if rule.key == "networking.rdmaType" and rule.severity == MISSING:
+        return (
+            "no InfiniBand, RoCE, EFA or DRA RDMA device is advertised to pods",
+            "Ask the provider to expose the RDMA compute fabric to pods through "
+            "an RDMA device plugin or the NVIDIA Network Operator.",
+        )
     if rule.key == "networking.rdmaType":
         ports = nested_get(audit, "networking", "hostRdma", "activePorts")
         detected = (
@@ -656,6 +689,25 @@ def _tenant_pod_guidance(
         check, "Correct the reported configuration, and run the audit again."
     )
     return detected, recommendation
+
+_HELM_GUIDANCE = {
+    "fail": (
+        "helm is installed, but `helm list` failed both cluster-wide and in "
+        "the current namespace with the kubeconfig that kubectl used",
+        "Ask the provider to let the kubeconfig they issue work with helm "
+        "directly, with RBAC to read release secrets in the tenant namespace.",
+    ),
+    "timeout": (
+        "`helm list` did not finish within 60 seconds, which usually means "
+        "the kubeconfig waits on an interactive login",
+        "Run `helm list -A` by hand. If it needs a custom login step, ask the "
+        "provider for a kubeconfig that works without one.",
+    ),
+    "not-installed": (
+        "helm is not installed on the audit host, so helm access was not checked",
+        "Install helm on the audit host, and run the audit again.",
+    ),
+}
 
 _TENANT_POD_RECOMMENDATIONS = {
     "memlock": (
@@ -705,6 +757,20 @@ RULES: tuple[Rule, ...] = (
         "Kubernetes scheduling policy needs review",
         CONFIG,
         _status_is("warning"),
+        harnesses=frozenset({"k8s"}),
+    ),
+    Rule(
+        "operators.workloadSchedulers",
+        "No GPU-aware scheduler (Kueue, Volcano, or Training Operator) detected",
+        CONFIG,
+        _status_is("none"),
+        harnesses=frozenset({"k8s"}),
+    ),
+    Rule(
+        "operators.workloadSchedulers",
+        "GPU-aware scheduler could not be verified",
+        CONFIG,
+        _status_is("unknown"),
         harnesses=frozenset({"k8s"}),
     ),
     # --- Advisory-backed host security versions -------------------------
@@ -1146,7 +1212,7 @@ RULES: tuple[Rule, ...] = (
         VERSION,
         _status_is("fail"),
         guard=_not_amd_gpu,
-        harnesses=frozenset({"slurm"}),
+        harnesses=frozenset({"slurm", "standalone"}),
     ),
     Rule(
         "software.ncu.installed",
@@ -1176,6 +1242,15 @@ RULES: tuple[Rule, ...] = (
         CONFIG,
         _status_is("fail"),
         harnesses=frozenset({"slurm", "k8s"}),
+    ),
+    # A worker with GPU PCI devices but no readable driver version has no
+    # loaded driver. Without the worker PCI inventory the value is unverified.
+    Rule(
+        "gpus.driverVersion",
+        "No GPU driver loaded on a worker with GPUs",
+        MISSING,
+        _no_driver_version,
+        guard=lambda audit: (_gpu_pci_count(audit) or 0) > 0,
     ),
     # --- GPUDirect / RDMA -------------------------------------------------
     Rule(
@@ -1258,6 +1333,29 @@ RULES: tuple[Rule, ...] = (
         _status_is("unknown"),
         harnesses=frozenset({"k8s"}),
     ),
+    Rule(
+        "operators.gpuOperator.installed",
+        "No NVIDIA or AMD GPU Operator (or AMD device plugin) is installed",
+        MISSING,
+        _is_false,
+        guard=lambda audit: not _vcluster_host_nodes(audit),
+        harnesses=frozenset({"k8s"}),
+    ),
+    Rule(
+        "operators.gpuOperator.installed",
+        "GPU Operator not visible from a host-node vCluster tenant",
+        CONFIG,
+        _is_false,
+        guard=_vcluster_host_nodes,
+        harnesses=frozenset({"k8s"}),
+    ),
+    Rule(
+        "operators.gpuOperator.installed",
+        "GPU Operator presence is unverified (namespaces not listable)",
+        CONFIG,
+        _status_is("unknown"),
+        harnesses=frozenset({"k8s"}),
+    ),
     # --- NVIDIA Exemplar Cloud platform checks -----------------------------
     # The platform configuration checks report not_applicable when a check does
     # not cover the platform and unknown when the platform is not readable, so
@@ -1331,11 +1429,42 @@ RULES: tuple[Rule, ...] = (
         harnesses=SCALE_OUT_HARNESSES,
     ),
     Rule(
+        "networking.binPacking",
+        "No bin packing scheduler policy detected (advisory)",
+        CONFIG,
+        _is_false,
+        harnesses=frozenset({"k8s"}),
+    ),
+    Rule(
+        "networking.gangScheduling",
+        "No gang scheduler detected for all-or-nothing distributed job placement",
+        MISSING,
+        _is_false,
+        harnesses=frozenset({"k8s"}),
+    ),
+    Rule(
         "networking.hcaNamingValid",
         "Non-standard HCA / NIC device naming",
         CONFIG,
         _is_false,
         harnesses=frozenset({"slurm"}),
+    ),
+    Rule(
+        "networking.ingress.controller",
+        "No Kubernetes ingress controller detected for HTTP(S) routing",
+        CONFIG,
+        _missing_string,
+        harnesses=frozenset({"k8s"}),
+    ),
+    # Pass when MetalLB or another LB controller runs, or any LoadBalancer
+    # Service holds an address. Absence is a warning: a managed cloud LB can
+    # be invisible until a Service asks for one.
+    Rule(
+        "networking.loadBalancer.type",
+        "No Service load balancer provisions external IPs",
+        CONFIG,
+        lambda value: str(value).strip().lower() in {"none", "pending"},
+        harnesses=frozenset({"k8s"}),
     ),
     # --- Storage ----------------------------------------------------------
     Rule(
@@ -1343,6 +1472,20 @@ RULES: tuple[Rule, ...] = (
         "Kubernetes has no working ReadWriteMany persistent storage",
         CONFIG,
         _status_is("fail"),
+        harnesses=frozenset({"k8s"}),
+    ),
+    Rule(
+        "storage.defaultClassStatus",
+        "Kubernetes has no default StorageClass, or its test PVC failed to provision",
+        MISSING,
+        _status_is("fail"),
+        harnesses=frozenset({"k8s"}),
+    ),
+    Rule(
+        "storage.defaultClassStatus",
+        "Default StorageClass is set but its test PVC did not bind; verify PVCs provision",
+        CONFIG,
+        _status_is("warning"),
         harnesses=frozenset({"k8s"}),
     ),
     # --- Health / monitoring ---------------------------------------------
@@ -1354,12 +1497,19 @@ RULES: tuple[Rule, ...] = (
         harnesses=frozenset({"slurm"}),
     ),
     Rule(
+        "healthChecks.prologFast",
+        "Slurm prolog is slow: a GPU-node srun took 30 s or longer",
+        CONFIG,
+        _is_false,
+        harnesses=frozenset({"slurm"}),
+    ),
+    Rule(
         "healthChecks.monitoringStack.dcgmExporter",
         "DCGM exporter not installed",
         MISSING,
         _is_false,
         guard=_not_amd_gpu,
-        harnesses=SCALE_OUT_HARNESSES,
+        harnesses=ALL_HARNESSES,
     ),
     Rule(
         "healthChecks.dcgmInstalled",
@@ -1410,6 +1560,27 @@ RULES: tuple[Rule, ...] = (
         _is_false,
         harnesses=frozenset({"slurm"}),
     ),
+    Rule(
+        "access.rbac.summary",
+        "Tenant RBAC denies a core workload action (kubectl auth can-i)",
+        MISSING,
+        _status_is("fail"),
+        harnesses=frozenset({"k8s"}),
+    ),
+    Rule(
+        "access.helm.status",
+        "helm cannot list releases with the audited kubeconfig",
+        MISSING,
+        _status_is("fail"),
+        harnesses=frozenset({"k8s"}),
+    ),
+    Rule(
+        "access.helm.status",
+        "helm access could not be verified",
+        CONFIG,
+        lambda value: str(value).strip().lower() in {"timeout", "not-installed"},
+        harnesses=frozenset({"k8s"}),
+    ),
     # --- Scheduler accounting ----------------------------------------------
     Rule(
         "slurm.accounting.sacctAvailable",
@@ -1456,7 +1627,7 @@ RULES: tuple[Rule, ...] = (
         MISSING,
         _is_false,
         guard=lambda audit: not _container_check_unavailable(audit),
-        harnesses=frozenset({"slurm"}),
+        harnesses=frozenset({"slurm", "standalone"}),
     ),
     Rule(
         "containers.singularity",
@@ -1473,6 +1644,13 @@ RULES: tuple[Rule, ...] = (
         MISSING,
         _is_false,
         guard=_not_amd_gpu,
+    ),
+    Rule(
+        "software.mpi.srunPmixAvailable",
+        "srun MPI integration: pmix plugin not available (srun --mpi=list)",
+        MISSING,
+        _is_false,
+        harnesses=frozenset({"slurm"}),
     ),
     Rule(
         "software.perf.installed",
@@ -1502,22 +1680,70 @@ RULES: tuple[Rule, ...] = (
         _status_is("true"),
         guard=_pcie_acs_path_resolved,
     ),
+    Rule(
+        "gpus.thermals.status",
+        "GPUs run hot or draw extra power at idle for their GPU class",
+        CONFIG,
+        lambda value: str(value).strip().lower() in {"warn", "fail"},
+    ),
+    # --- CPU governor ---------------------------------------------------------
+    Rule(
+        "computeNodeCpu.governors",
+        "CPU frequency governor is powersave on a compute node",
+        CONFIG,
+        _governor_powersave,
+    ),
     # --- Networking / fabric -------------------------------------------------
-    # No idle-thermals, fabric-class, or ib-tenant-isolation rules yet: the
-    # collectors emit only raw thermal readings (per-class idle ceilings such
-    # as Blackwell's 250 W / Grace-Blackwell's 300 W live in the slurm
-    # collector log, not the values JSON), only a real fabric class or
-    # "unknown" (never a "none" fail sentinel), and only "pass"/"unknown" for
-    # ibTenantIsolation (an ibhosts listing, not an isolation verdict). Rules
-    # for those criteria would either false-fail healthy Blackwell parts or
-    # never fail at all; they stay in the parity KNOWN_GAPS allowlist until
-    # the collectors emit graded verdict fields.
+    # fabric-class: "none" means the worker ran and holds no RDMA NIC.
+    Rule(
+        "networking.nicFabric.computeFabricClass",
+        "No RDMA compute fabric (InfiniBand, RoCE or EFA) was found on the worker nodes",
+        MISSING,
+        _status_is("none"),
+        harnesses=frozenset({"slurm"}),
+    ),
+    Rule(
+        "networking.nicFabric.computeFabricClass",
+        "Compute NIC fabric class could not be determined",
+        CONFIG,
+        _status_is("unknown"),
+        harnesses=frozenset({"slurm"}),
+    ),
+    # ibTenantIsolation grades the worker's active IB PKey tables.
+    Rule(
+        "networking.ibTenantIsolation",
+        "InfiniBand ports carry only the default PKey; no tenant partition key isolates traffic",
+        CONFIG,
+        _status_is("fail"),
+        harnesses=frozenset({"slurm"}),
+    ),
+    Rule(
+        "networking.ibTenantIsolation",
+        "InfiniBand tenant PKey isolation could not be verified",
+        CONFIG,
+        _status_is("unknown"),
+        harnesses=frozenset({"slurm"}),
+    ),
     Rule(
         "networking.ncclAutoConfig",
         "NCCL auto-configuration is overridden in /etc/nccl.conf",
         CONFIG,
         _is_false,
         harnesses=frozenset({"slurm"}),
+    ),
+    Rule(
+        "operators.mpiOperator",
+        "MPI Operator not installed: no MPIJob API is served",
+        MISSING,
+        _is_false,
+        harnesses=frozenset({"k8s"}),
+    ),
+    Rule(
+        "operators.mpiOperator",
+        "MPI Operator presence could not be checked: MPIJob CRD and API discovery unreadable",
+        CONFIG,
+        _status_is("unknown"),
+        harnesses=frozenset({"k8s"}),
     ),
     Rule(
         "tenant_pod_defaults.status",
@@ -1572,10 +1798,41 @@ RULES: tuple[Rule, ...] = (
     ),
     Rule(
         "networking.rdmaType",
+        "Kubernetes advertises no RDMA compute fabric (InfiniBand, RoCE, EFA or DRA RDMA devices)",
+        MISSING,
+        _status_is("none"),
+        harnesses=frozenset({"k8s"}),
+    ),
+    Rule(
+        "networking.rdmaType",
         "Kubernetes advertises no rdma extended resource for the active host RDMA fabric",
         CONFIG,
         lambda value: _missing_string(value),
         guard=_host_rdma_active,
+        harnesses=frozenset({"k8s"}),
+    ),
+    Rule(
+        "operators.networkOperator.installed",
+        "NVIDIA Network Operator not detected",
+        MISSING,
+        _is_false,
+        guard=lambda audit: not _vcluster_host_nodes(audit),
+        harnesses=frozenset({"k8s"}),
+    ),
+    # On host-synced vCluster nodes the host operator is not visible to the tenant.
+    Rule(
+        "operators.networkOperator.installed",
+        "NVIDIA Network Operator not visible from a host-node vCluster tenant",
+        CONFIG,
+        _is_false,
+        guard=_vcluster_host_nodes,
+        harnesses=frozenset({"k8s"}),
+    ),
+    Rule(
+        "operators.networkOperator.installed",
+        "NVIDIA Network Operator presence could not be verified",
+        CONFIG,
+        lambda value: _missing_string(value),
         harnesses=frozenset({"k8s"}),
     ),
     Rule(
@@ -1735,6 +1992,20 @@ GUARD_SUPPRESSIONS: dict[str, tuple[GuardReason, ...]] = {
         ),
     ),
     "software.nccl.installed": (_AMD_HARDWARE,),
+    "gpus.driverVersion": (
+        GuardReason(
+            lambda audit: _gpu_pci_count(audit) == 0,
+            NOT_APPLICABLE_KIND,
+            "The audited worker has no NVIDIA or AMD GPU PCI device.",
+        ),
+        GuardReason(
+            lambda audit: True,
+            UNVERIFIED_KIND,
+            "No driver version was read and the worker GPU PCI inventory is "
+            "unavailable, so this value is unverified rather than evidence of "
+            "absence.",
+        ),
+    ),
     "gpus.gdrcopy.installed": (_AMD_HARDWARE,),
     "gpus.gpuDirectRdmaPath": (_AMD_HARDWARE,),
     "gpus.gpuDirectRdmaPath.nvidiaPeermemLegacy": (
@@ -1828,10 +2099,13 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "hugepage_allocation.status": "hugepage-allocation",
     "storage_config.status": None,
     "k8s_scheduling.status": None,
+    "operators.gpuOperator.installed": "gpu-operator",
+    "operators.workloadSchedulers": "workload-schedulers",
     # CLI-only until the criteria catalog has a Slinky placement criterion.
     "slurm.slinkyControllerSeparate": None,
     # CLI-only until the criteria catalog has a Slurm job isolation criterion.
     "security.slurmGpuDeviceIsolation.status": None,
+    "operators.mpiOperator": "mpi-operator",
     "tenant_pod_defaults.status": None,
     "tenant_pod_defaults.checks.memlock.status": None,
     "tenant_pod_defaults.checks.shm.status": None,
@@ -1856,7 +2130,9 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "security.kvmSvm.status": "security-kvm-svm",
     "security.sctpSendall.status": "security-sctp-sendall",
     "gpu_controls.vboost.status": None,
-    "networking.rdmaType": None,
+    "networking.rdmaType": "fabric-class",
+    "networking.nicFabric.computeFabricClass": "fabric-class",
+    "operators.networkOperator.installed": "network-operator",
     "security.guestKernel.newerInstalled": "guest-kernel-current",
     "security.guestKernel.ubuntuCveStatus": "guest-kernel-current",
     "security.ubuntuNobleKernelMinimum.status": "ubuntu-kernel-minimum-version",
@@ -1876,13 +2152,17 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "software.lmod.modulesStatus": "lmod",
     "software.cudaVisibleDevicesStatus": None,
     "software.nccl.installed": "nccl-installed",
+    "software.mpi.srunPmixAvailable": "mpi-srun-pmix",
     "software.perf.installed": "perf-access",
     "software.perf.perfEventParanoid": "perf-access",
     "software.perf.kptrRestrict": "perf-access",
+    "gpus.driverVersion": "gpu-drivers",
     "gpus.gdrcopy.installed": "gdrcopy",
     "gpus.gpuDirectRdmaPath": "gpudirect-rdma",
     "gpus.gpuDirectRdmaPath.nvidiaPeermemLegacy": "gpudirect-rdma",
     "gpus.pcieAcs.enabled": "pcie-acs",
+    "gpus.thermals.status": "idle-thermals",
+    "computeNodeCpu.governors": "cpu-power-governor",
     "gpu_controls.vboost.allowed": "vboost-control",
     "hbm_memory_exposure.status": None,
     "kubelet_cpu_manager_policy.status": None,
@@ -1891,10 +2171,17 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "nccl_topo_file.status": "nccl-topo-file-container",
     "nccl_ib_qps.status": "nccl-ib-qps-entropy",
     "networking.topologyConfigured": "topology-conf",
+    "networking.binPacking": "bin-packing",
+    "networking.gangScheduling": "gang-scheduling",
     "networking.hcaNamingValid": "hca-naming",
+    "networking.loadBalancer.type": "load-balancer",
     "networking.ncclAutoConfig": "nccl-autoconfig",
+    "networking.ingress.controller": "ingress-controller",
+    "networking.ibTenantIsolation": "ib-tenant-isolation",
     "storage.rwxStatus": "csi-rwx",
+    "storage.defaultClassStatus": "default-storage-class",
     "healthChecks.nhcInstalled": "healthcheck-program",
+    "healthChecks.prologFast": "prolog-fast",
     "healthChecks.monitoringStack.dcgmExporter": "monitoring-stack",
     "healthChecks.dcgmInstalled": "dcgm-healthchecks",
     "healthChecks.dcgmSlurm": "dcgm-healthchecks",
@@ -1903,6 +2190,8 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "access.sshToComputeNodes": "ssh-between-nodes",
     "access.externalIdp.detected": "external-idp",
     "access.slurmCommandsOk": "slurm-commands",
+    "access.rbac.summary": "rbac-access",
+    "access.helm.status": "helm-access",
     "slurm.accounting.sacctAvailable": "sacct-accounting",
     "resourceLimits": "resource-limits",
     # Security extension checks merged by audit_report._security_extension_checks.
@@ -2123,6 +2412,13 @@ def _finding_guidance(
             "Set MaxMemPerNode and MaxMemPerCPU to UNLIMITED (or values that do not cap jobs) in slurm.conf.",
             (), (),
         )
+    if rule.key == "gpus.thermals.status":
+        payload = nested_get(audit, "gpus", "thermals", default={})
+        return (
+            str(payload.get("message") or value),
+            "Check the hot or high-power GPUs for a leftover process, clocks pinned high, or poor airflow.",
+            (), (),
+        )
     if rule.key == "storage_config.status":
         payload = nested_get(audit, "storage_config", default={})
         return (
@@ -2137,6 +2433,49 @@ def _finding_guidance(
         return (
             "; ".join(messages) or str(payload.get("message") or value),
             "Check the recorded policy against the intended workload. A placement restriction does not establish a provider defect.",
+            (), (),
+        )
+    if rule.key == "operators.workloadSchedulers":
+        if _status_is("unknown")(value):
+            return (
+                "Kubernetes API discovery returned no resources",
+                "Run the audit with a kubeconfig that can list API resources, or ask the provider which scheduler is installed.",
+                (), (),
+            )
+        return (
+            "No Kueue, Volcano, or Kubeflow training job API is served",
+            "Ask the provider to install a gang or quota scheduler such as Kueue or Volcano for multi-node GPU jobs.",
+            (), (),
+        )
+    if rule.key == "operators.networkOperator.installed":
+        op = nested_get(audit, "operators", "networkOperator", default={})
+        if _is_false(value) and _vcluster_host_nodes(audit):
+            detected = "Tenant nodes are synced from a vCluster host, so a host-cluster Network Operator is not visible to the tenant."
+            recommendation = "Ask the provider for host-cluster evidence of the NVIDIA Network Operator."
+        elif _is_false(value):
+            detected = "No Network Operator, and no ready RDMA device-plugin DaemonSet with allocatable RDMA resources, was found on the cluster."
+            recommendation = "Install the NVIDIA Network Operator to manage IB / RoCE drivers and RDMA device plugins."
+        else:
+            detected = "The audit could not confirm a running Network Operator (no cluster-wide Deployment read access, or a NicClusterPolicy CRD without an operator)."
+            recommendation = "Grant read access to Deployments cluster-wide, or provide evidence of the Network Operator."
+        if isinstance(op, dict) and not _missing_string(op.get("version")):
+            detected = f"{detected} Image: {op['version']}."
+        return detected, recommendation, (), ()
+    if rule.key == "access.helm.status":
+        detected, recommendation = _HELM_GUIDANCE.get(
+            str(value).strip().lower(), _HELM_GUIDANCE["fail"]
+        )
+        return detected, recommendation, (), ()
+    if rule.key == "operators.mpiOperator":
+        if _is_false(value):
+            return (
+                "No MPIJob API is served (mpijobs.kubeflow.org or a provider MPIJob kind)",
+                "Install the Kubeflow MPI Operator so MPIJob launches work: https://github.com/kubeflow/mpi-operator",
+                (), (),
+            )
+        return (
+            "CRD read and API discovery both failed",
+            "Rerun with a kubeconfig that can read CRDs or API discovery, or ask the provider to confirm an MPIJob API is served.",
             (), (),
         )
     if rule.key.startswith("tenant_pod_defaults.") or rule.key == "networking.rdmaType":
@@ -2406,11 +2745,68 @@ def _finding_guidance(
             "example, an end-of-life kernel), move to a supported kernel series "
             "that has the fix."
         )
+    elif rule.key == "networking.nicFabric.computeFabricClass":
+        if rule.severity == MISSING:
+            detected = "The worker node holds no InfiniBand, RoCE or EFA NIC."
+            recommendation = "Provide an RDMA compute fabric (InfiniBand, RoCEv2 or EFA) on the GPU nodes."
+        else:
+            detected = "The compute NICs could not be classified as InfiniBand, RoCE or EFA."
+            recommendation = "Run the audit with a working compute-node check, or check `ibstat` and the NIC link layer and rate."
+    elif rule.key == "networking.gangScheduling":
+        detected = (
+            "No gang scheduler was found (Volcano gang plugin, Kueue, NVIDIA KAI, "
+            "scheduler-plugins coscheduling, or native Kubernetes gang scheduling)."
+        )
+        recommendation = (
+            "Install a gang scheduler so distributed GPU jobs schedule all-or-nothing "
+            "instead of holding partial allocations."
+        )
+    elif rule.key == "healthChecks.prologFast":
+        sec = nested_get(audit, "healthChecks", "prologRuntimeSec")
+        detected = f"A GPU-node srun took {sec}s to return; the limit is 30 s."
+        recommendation = (
+            "Trim the Slurm Prolog and Epilog scripts so a full-node srun "
+            "returns in under 30 seconds."
+        )
     elif rule.key == "networking.topologyConfigured":
         detected = "No topology-aware scheduling configuration was detected."
         recommendation = (
             "Add provider-defined block, rack, and host topology labels, then "
             "configure the workload scheduler to use them for distributed GPU jobs."
+        )
+    elif rule.key == "networking.binPacking":
+        detected = "No Volcano binpack plugin, KAI binpack placement, or MostAllocated scoring was detected."
+        recommendation = (
+            "Enable a least-free-first scheduler policy, such as the Volcano "
+            "binpack plugin, to reduce GPU fragmentation."
+        )
+    elif rule.key == "networking.ingress.controller" and not _status_is("unknown")(value):
+        detected = "No IngressClass, known ingress namespace, or GatewayClass was found."
+        recommendation = (
+            "Install an ingress controller (for example ingress-nginx or Traefik) "
+            "with a default IngressClass, or a Gateway API implementation."
+        )
+    elif rule.key == "networking.loadBalancer.type":
+        total = nested_get(audit, "networking", "loadBalancer", "totalLBServices")
+        detected = (
+            f"{total} LoadBalancer Service(s) have no external address."
+            if str(value).strip().lower() == "pending"
+            else "No MetalLB, LB controller, or LoadBalancer Service with an address was found."
+        )
+        recommendation = (
+            "Ask the provider for a Service load balancer (cloud LB or MetalLB) "
+            "that assigns external IPs, or create a test LoadBalancer Service and "
+            "confirm it gets an address."
+        )
+    elif rule.key == "computeNodeCpu.governors":
+        limit = nested_get(audit, "computeNodeCpu", "packagePowerLimitW")
+        detected = f"CPU frequency governors on the inspected compute node: {value}."
+        if not _missing_string(limit) and str(limit).lower() != "unknown":
+            detected += f" RAPL package power limit: {limit} W."
+        recommendation = (
+            "Set the cpufreq governor to performance on every CPU of every "
+            "compute node, persist it across reboots, and raise the RAPL or "
+            "cTDP package power limit to the CPU's maximum."
         )
     elif rule.key == "software.perf.perfEventParanoid":
         detected = f"kernel.perf_event_paranoid is {value}; the expected value is 1 or lower."
@@ -2424,6 +2820,24 @@ def _finding_guidance(
         recommendation = (
             "Set `kernel.kptr_restrict=0` on every GPU worker, persist the "
             "setting in the worker sysctl configuration, and run the audit again."
+        )
+    elif rule.key == "software.mpi.srunPmixAvailable":
+        detected = "srun --mpi=list ran but did not list pmix."
+        recommendation = (
+            "Build Slurm with PMIx (or install slurm-pmix) and an MPI such as "
+            "HPC-X, so `srun --mpi=pmix` works, and run the audit again."
+        )
+    elif rule.key == "access.rbac.summary":
+        checks = nested_get(audit, "access", "rbac", "checks")
+        denied = [
+            f"{c.get('verb')} {c.get('resource')}"
+            for c in (checks if isinstance(checks, list) else [])
+            if isinstance(c, dict) and c.get("result") == "no"
+        ]
+        detected = "kubectl auth can-i denied: " + (", ".join(denied) or "unknown")
+        recommendation = (
+            "Grant the tenant identity RBAC to list nodes and pods and to create "
+            "pods, jobs, PVCs and services, then run the audit again."
         )
     elif rule.severity == VERSION and observed not in (None, ""):
         detected = f"{component_name} {observed}" if component_name else str(observed)

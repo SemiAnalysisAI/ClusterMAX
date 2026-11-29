@@ -44,6 +44,7 @@ _STORAGE_RWX = (
     "storage-storage-integration-with-kubernetes-for-pvcs-storage-class-"
     "including-readwritemany-rwx-pvcs"
 )
+_NETWORKING_IB_ROCE = "networking-infiniband-or-rocev2-support"
 _NETWORKING_TOPOLOGY = "networking-out-of-the-box-slurm-topology-configuration"
 _NETWORKING_NCCL_AUTOCONFIG = (
     "networking-nccl-min-nchannels-nccl-proto-nccl-algo-not-set-auto-"
@@ -73,7 +74,10 @@ _CHECK_ANCHORS = {
     "hugepage_allocation.status": "lifecycle",
     "storage_config.status": "storage",
     "k8s_scheduling.status": "orchestration",
+    "operators.gpuOperator.installed": _LIFECYCLE_DRIVERS,
+    "operators.workloadSchedulers": "orchestration",
     "slurm.slinkyControllerSeparate": "orchestration",
+    "operators.mpiOperator": "orchestration",
     "tenant_pod_defaults.status": "orchestration",
     "tenant_pod_defaults.checks.memlock.status": "lifecycle",
     "tenant_pod_defaults.checks.shm.status": "lifecycle",
@@ -104,7 +108,9 @@ _CHECK_ANCHORS = {
     "security.slurmGpuDeviceIsolation.status": _SECURITY_ISOLATION,
     "security.sctpSendall.status": _SECURITY_PATCHING,
     "gpu_controls.vboost.status": "lifecycle",
-    "networking.rdmaType": "networking",
+    "networking.rdmaType": _NETWORKING_IB_ROCE,
+    "networking.nicFabric.computeFabricClass": _NETWORKING_IB_ROCE,
+    "operators.networkOperator.installed": _LIFECYCLE_DRIVERS,
     "containers.nvidiaContainerToolkit": _LIFECYCLE_DRIVERS,
     "containers.workerCheckOk": "orchestration",
     "containers.pyxisRuntimeWorks": _ORCHESTRATION_PYXIS,
@@ -118,13 +124,19 @@ _CHECK_ANCHORS = {
     "software.lmod.modulesStatus": _ORCHESTRATION_MODULES,
     "software.cudaVisibleDevicesStatus": _ORCHESTRATION_CUDA,
     "software.nccl.installed": "networking",
+    "software.mpi.srunPmixAvailable": (
+        "networking-mpi-distribution-using-higher-performance-hpc-x-mpirun"
+    ),
     "software.perf.installed": "monitoring",
     "software.perf.perfEventParanoid": "monitoring",
     "software.perf.kptrRestrict": "monitoring",
+    "gpus.driverVersion": _LIFECYCLE_DRIVERS,
     "gpus.gdrcopy.installed": _LIFECYCLE_GPU_DIRECT,
     "gpus.gpuDirectRdmaPath": _LIFECYCLE_GPU_DIRECT,
     "gpus.gpuDirectRdmaPath.nvidiaPeermemLegacy": _LIFECYCLE_GPU_DIRECT,
     "gpus.pcieAcs.enabled": "lifecycle",
+    "gpus.thermals.status": "reliability",
+    "computeNodeCpu.governors": "lifecycle",
     "gpu_controls.vboost.allowed": "lifecycle",
     "hbm_memory_exposure.status": "lifecycle",
     "kubelet_cpu_manager_policy.status": _SECURITY_ISOLATION,
@@ -133,10 +145,17 @@ _CHECK_ANCHORS = {
     "nccl_topo_file.status": _NETWORKING_TOPOLOGY,
     "nccl_ib_qps.status": "networking",
     "networking.topologyConfigured": _ORCHESTRATION_TOPOLOGY,
+    "networking.binPacking": "orchestration",
+    "networking.gangScheduling": "orchestration",
     "networking.hcaNamingValid": "networking",
+    "networking.ingress.controller": "networking",
+    "networking.loadBalancer.type": "networking",
     "networking.ncclAutoConfig": _NETWORKING_NCCL_AUTOCONFIG,
+    "networking.ibTenantIsolation": "security-pkeys-set-for-infiniband-tenants",
     "storage.rwxStatus": _STORAGE_RWX,
+    "storage.defaultClassStatus": _STORAGE_RWX,
     "healthChecks.nhcInstalled": _MONITORING_HEALTH,
+    "healthChecks.prologFast": "orchestration",
     "healthChecks.monitoringStack.dcgmExporter": _MONITORING_GRAFANA,
     "healthChecks.dcgmInstalled": _MONITORING_DCGM,
     "healthChecks.dcgmSlurm": _MONITORING_DCGM,
@@ -144,7 +163,9 @@ _CHECK_ANCHORS = {
     "access.userManagement": _ORCHESTRATION_USERS,
     "access.sshToComputeNodes": _ORCHESTRATION_SSH,
     "access.externalIdp.detected": _ORCHESTRATION_RBAC,
+    "access.rbac.summary": _ORCHESTRATION_RBAC,
     "access.slurmCommandsOk": "orchestration",
+    "access.helm.status": "orchestration",
     "slurm.accounting.sacctAvailable": _MONITORING_SACCT,
     "resourceLimits": "orchestration",
     "bmc-ipmi": _SECURITY_ISOLATION,

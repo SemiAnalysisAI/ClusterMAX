@@ -17,6 +17,46 @@ audit_to_lower() {
     printf '%s' "${1-}" | tr '[:upper:]' '[:lower:]'
 }
 
+# IB tenant isolation from the checked worker's active InfiniBand PKey tables.
+# A tenant PKey has a base other than the default 0x7fff. pass: every port has
+# one and none is a full default member (0xffff). fail: no port has one.
+ib_tenant_isolation_verdict() {
+    local dev v pk ports=0 tenant=0 unread=0 full_default=0 has_tenant
+    local -a pks
+    IB_TENANT_ISOLATION="unknown"
+    IB_TENANT_ISOLATION_DETAIL="worker check unavailable"
+    [[ "${WORKER_CHECK_OK:-false}" == "true" ]] || return 0
+    for dev in "${HCA_DEVICES_LIST[@]}"; do
+        v="WORKER_IB_STATE_${dev}"; [[ "${!v:-}" == "ACTIVE" ]] || continue
+        v="WORKER_IB_LINK_LAYER_${dev}"; [[ "${!v:-}" == "InfiniBand" ]] || continue
+        ports=$((ports + 1))
+        v="WORKER_PKEYS_${dev}"
+        [[ -n "${!v:-}" ]] || { unread=$((unread + 1)); continue; }
+        has_tenant=0
+        IFS=',' read -ra pks <<< "${!v}"
+        for pk in "${pks[@]}"; do
+            pk=$(audit_to_lower "$pk")
+            [[ "$pk" =~ ^0x[0-9a-f]{1,4}$ ]] || continue
+            [[ "$pk" == "0xffff" ]] && full_default=1
+            (( (pk & 0x7fff) != 0x7fff && (pk & 0x7fff) != 0 )) && has_tenant=1
+        done
+        tenant=$((tenant + has_tenant))
+    done
+    IB_TENANT_ISOLATION_DETAIL="${tenant}/${ports} active IB ports have a tenant PKey"
+    [[ "$unread" -gt 0 ]] && IB_TENANT_ISOLATION_DETAIL+=", ${unread} unread"
+    [[ "$full_default" -eq 1 ]] && IB_TENANT_ISOLATION_DETAIL+=", full default member (0xffff)"
+    if [[ "$ports" -eq 0 ]]; then
+        IB_TENANT_ISOLATION="not_applicable"
+        IB_TENANT_ISOLATION_DETAIL="no active InfiniBand port on the checked worker"
+    elif [[ "$unread" -gt 0 ]]; then
+        IB_TENANT_ISOLATION="unknown"
+    elif [[ "$tenant" -eq 0 ]]; then
+        IB_TENANT_ISOLATION="fail"
+    elif [[ "$tenant" -eq "$ports" && "$full_default" -eq 0 ]]; then
+        IB_TENANT_ISOLATION="pass"
+    fi
+}
+
 # host-check.sh is delivered to the worker over stdin (`bash -s`) by the slurm
 # and k8s collectors, and copied to /tmp by the standalone collector, so it
 # cannot find its own siblings. Export the reader path for the collectors whose
@@ -1592,6 +1632,12 @@ build_audit_json() {
     grafana_head_json=$(json_bool_or_unknown "${GRAFANA_HEAD_NODE_DETECTED:-}")
     grafana_worker_json=$(json_bool_or_unknown "${GRAFANA_WORKER_NODE_DETECTED:-}")
     [[ -n "$security_version_audit_json" ]] || security_version_audit_json="{}"
+    # gpus.driverVersion is vendor-neutral; AMD hosts have no NVIDIA reading.
+    local gpu_driver_json="${DRIVER_VERSION:-unknown}"
+    if [[ "$gpu_driver_json" == unknown && "${AMD_GPUS_PRESENT:-false}" == true \
+        && -n "${WORKER_AMD_DRIVER_VERSION:-}" ]]; then
+        gpu_driver_json="$WORKER_AMD_DRIVER_VERSION"
+    fi
     security_advisory_json=$(build_security_advisory_json \
         --host-facts "${WORKER_CHECK_OUTPUT:-}" \
         --bad-epoll-os "${WORKER_OS_ID:-unknown}" \
@@ -1667,7 +1713,8 @@ build_audit_json() {
     "totalMemoryGB": ${GPU_TOTAL_MEMORY_GB:-0},
     "model": "${GPU_MODEL}",
     "memoryMB": "${GPU_MEMORY:-0}",
-    "driverVersion": "${DRIVER_VERSION}",
+    "driverVersion": "${gpu_driver_json}",
+    "pciDeviceCount": "${WORKER_GPU_PCI_COUNT:-unknown}",
     "cudaVersion": "${CUDA_VERSION}",
     "gpuDirectRdma": ${GPUDIRECT_RDMA},
     "gpuDirectRdmaPath": {
@@ -1861,6 +1908,7 @@ build_audit_json() {
     "ibPkeysConfigured": ${IB_PKEYS_CONFIGURED},
     "ibPkeyCount": ${IB_PKEY_COUNT},
     "ibTenantIsolation": "${IB_TENANT_ISOLATION}",
+    "ibTenantIsolationDetail": "${IB_TENANT_ISOLATION_DETAIL:-unknown}",
     "sharpAvailable": ${SHARP_AVAILABLE},
     "roceMode": ${ROCE_MODE},
     "topologyConfigured": $([ -n "$TOPOLOGY_CONF" ] && [ "$TOPOLOGY_CONF" != "(null)" ] && echo "true" || echo "false"),
