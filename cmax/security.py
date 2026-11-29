@@ -263,7 +263,7 @@ def detect_target(explicit: str | None = None) -> SecurityTarget:
             return SecurityTarget("k8s", "k8s")
         if shutil.which("sbatch"):
             return SecurityTarget("slurm", "slurm")
-        if shutil.which("kubectl") and _command_ok(["kubectl", "cluster-info"]):
+        if shutil.which("kubectl") and _command_ok(["kubectl", "get", "--raw", "/version"]):
             return SecurityTarget("k8s", "k8s")
     return _local_target(explicit=standalone_override)
 

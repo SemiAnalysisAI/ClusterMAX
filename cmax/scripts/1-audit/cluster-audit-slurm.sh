@@ -797,10 +797,12 @@ if [[ "$WORKER_CHECK_OK" == "true" ]]; then
         TOTAL_GPUS=$(( DEFAULT_GPUS_PER_NODE * ESTIMATED_GPU_NODES ))
         print_detail "(GPU count defaulted: ${DEFAULT_GPUS_PER_NODE}/node × ${ESTIMATED_GPU_NODES} nodes; single-GPU check has constrained visibility)"
     fi
-    print_section "GPU Inventory (from compute node: ${WORKER_HOSTNAME})"
+    GPU_INVENTORY_SOURCE="from compute node: ${WORKER_HOSTNAME}"
+    print_section "GPU Inventory (${GPU_INVENTORY_SOURCE})"
 else
     # Head-node fallback - warn that this may not reflect compute nodes
-    print_section "GPU Inventory (HEAD NODE FALLBACK - check unavailable)"
+    GPU_INVENTORY_SOURCE="HEAD NODE FALLBACK - check unavailable"
+    print_section "GPU Inventory (${GPU_INVENTORY_SOURCE})"
     if command -v nvidia-smi &> /dev/null; then
         GPU_MODEL=$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1 | tr ' ' '-' || echo "unknown")
         DRIVER_VERSION=$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -1 || echo "unknown")
@@ -1720,9 +1722,15 @@ fi
 # launch. PMIx is the standard interconnect.
 print_section "srun MPI plugins (--mpi=list)"
 SRUN_MPI_LIST=""
-SRUN_MPI_PMIX="false"
-SRUN_MPI_LIST=$(srun --mpi=list 2>&1 | tr -d '\r' | head -50 || true)
-if [[ -n "$SRUN_MPI_LIST" ]]; then
+# null = unknown: srun missing or --mpi=list failed, so no pmix verdict.
+SRUN_MPI_PMIX="null"
+SRUN_MPI_RC=1
+if command -v srun >/dev/null 2>&1; then
+    SRUN_MPI_LIST=$(srun --mpi=list 2>&1) && SRUN_MPI_RC=0
+    SRUN_MPI_LIST=$(printf '%s\n' "$SRUN_MPI_LIST" | tr -d '\r' | head -50)
+fi
+if [[ "$SRUN_MPI_RC" -eq 0 && -n "$SRUN_MPI_LIST" ]]; then
+    SRUN_MPI_PMIX="false"
     print_detail "srun --mpi=list output:"
     while IFS= read -r line; do
         [[ -z "$line" ]] && continue
@@ -1736,7 +1744,8 @@ if [[ -n "$SRUN_MPI_LIST" ]]; then
         print_detail "Install slurm-pmix or build SLURM with PMIx support, then restart slurmd"
     fi
 else
-    print_warn "srun --mpi=list: command produced no output (srun unavailable?)"
+    print_warn "srun --mpi=list: unavailable or failed; pmix support not verified"
+    if [[ -n "$SRUN_MPI_LIST" ]]; then print_detail "  $(head -1 <<< "$SRUN_MPI_LIST")"; fi
 fi
 
 # =============================================================================
@@ -2427,6 +2436,11 @@ elif [[ "${WORKER_EFA_LIBFABRIC:-false}" == "true" ]]; then
     print_detail "libfabric efa provider available (EFA tooling installed)"
 fi
 
+# The worker ran and holds no IB, RoCE or EFA NIC: no RDMA compute fabric.
+if [[ "$WORKER_CHECK_OK" == "true" && ${#HCA_DEVICES_LIST[@]} -eq 0 && "$NIC_HAS_EFA" == "false" ]]; then
+    COMPUTE_FABRIC_CLASS="none"
+fi
+
 # Update RDMA_TYPE if EFA is the only fabric present.
 if [[ "$NIC_HAS_EFA" == "true" && "$NIC_HAS_INFINIBAND" == "false" && "$NIC_HAS_ROCE" == "false" ]]; then
     RDMA_TYPE="efa"
@@ -2468,7 +2482,7 @@ fi
 
 # IB Tenant Isolation - use worker check ibhosts data
 print_section "IB Tenant Isolation"
-IB_TENANT_ISOLATION="unknown"
+ib_tenant_isolation_verdict
 if [[ "$WORKER_CHECK_OK" == "true" ]]; then
     if [[ "${WORKER_IBHOSTS_COUNT:-0}" -gt 0 ]]; then
         print_info "ibhosts on compute node: ${WORKER_IBHOSTS_COUNT} hosts visible on fabric"
@@ -2477,7 +2491,6 @@ if [[ "$WORKER_CHECK_OK" == "true" ]]; then
         for line in "${IBHOSTS_LINES[@]}"; do
             [[ -n "$line" ]] && print_detail "  ${line}"
         done
-        IB_TENANT_ISOLATION="pass"
     else
         print_warn "ibhosts returned 0 results on compute node (ibhosts not installed or fabric unreachable)"
     fi
@@ -2488,11 +2501,16 @@ else
         IBHOSTS_COUNT=$(ibhosts 2>/dev/null | wc -l || echo "0")
         print_warn "ibhosts on HEAD NODE: ${IBHOSTS_COUNT} hosts (may be management fabric, not HPC)"
         echo "$IBHOSTS_OUT" | head -5 | while IFS= read -r line; do print_detail "  ${line}"; done
-        IB_TENANT_ISOLATION="pass"
     else
         print_warn "ibhosts not available; cannot verify tenant isolation"
     fi
 fi
+case "$IB_TENANT_ISOLATION" in
+    pass) print_info "IB tenant isolation: PKey partitioned (${IB_TENANT_ISOLATION_DETAIL})" ;;
+    fail) print_error "IB tenant isolation: only the default PKey (${IB_TENANT_ISOLATION_DETAIL})" ;;
+    not_applicable) print_detail "IB tenant isolation: ${IB_TENANT_ISOLATION_DETAIL}" ;;
+    *) print_warn "IB tenant isolation: unverified (${IB_TENANT_ISOLATION_DETAIL})" ;;
+esac
 
 SAQUERY_OUT="${WORKER_SAQUERY_NODE_RECORDS:-0}"
 case "${WORKER_SAQUERY_STATUS:-not-checked}" in
@@ -3011,10 +3029,20 @@ if [[ -n "$GPU_PARTITION" && "$WORKER_CHECK_OK" == "true" ]]; then
         PROLOG_GRES_COUNT="$GPUS_PER_NODE"
     fi
     print_detail "Timing GPU-node prolog with --gres=gpu:${PROLOG_GRES_COUNT}"
+    # The task echoes the job start time so queue wait is not counted as prolog.
+    PROLOG_CMD=(bash -c 'echo "${SLURM_JOB_START_TIME:-}"')
+    prolog_exclude_queue_wait() {
+        local start="${PROLOG_START##*$'\n'}"
+        if [[ ${#AUDIT_SRUN_FLAGS[@]} -eq 0 && "$start" =~ ^[0-9]+$ ]] \
+            && (( start >= PROLOG_T0 && start <= PROLOG_T1 )); then
+            PROLOG_T0="$start"
+        fi
+    }
     PROLOG_T0=$(date +%s)
-    if srun "${AUDIT_SRUN_FLAGS[@]}" "${GPU_SRUN_SCOPE_ARGS[@]}" \
-        -N1 --gres="gpu:${PROLOG_GRES_COUNT}" --time=1:00 true 2>/dev/null; then
+    if PROLOG_START=$(srun "${AUDIT_SRUN_FLAGS[@]}" "${GPU_SRUN_SCOPE_ARGS[@]}" \
+        -N1 --gres="gpu:${PROLOG_GRES_COUNT}" --time=1:00 "${PROLOG_CMD[@]}" 2>/dev/null); then
         PROLOG_T1=$(date +%s)
+        prolog_exclude_queue_wait
         PROLOG_RUNTIME_SEC=$((PROLOG_T1 - PROLOG_T0))
         if (( PROLOG_RUNTIME_SEC < 30 )); then
             PROLOG_FAST="true"
@@ -3027,9 +3055,10 @@ if [[ -n "$GPU_PARTITION" && "$WORKER_CHECK_OK" == "true" ]]; then
         # Keep the fallback GPU-constrained so a mixed partition cannot place
         # the timing check on a CPU-only node.
         PROLOG_T0=$(date +%s)
-        if srun "${AUDIT_SRUN_FLAGS[@]}" "${GPU_SRUN_SCOPE_ARGS[@]}" \
-            -N1 --gres=gpu:1 --time=1:00 true 2>/dev/null; then
+        if PROLOG_START=$(srun "${AUDIT_SRUN_FLAGS[@]}" "${GPU_SRUN_SCOPE_ARGS[@]}" \
+            -N1 --gres=gpu:1 --time=1:00 "${PROLOG_CMD[@]}" 2>/dev/null); then
             PROLOG_T1=$(date +%s)
+            prolog_exclude_queue_wait
             PROLOG_RUNTIME_SEC=$((PROLOG_T1 - PROLOG_T0))
             if (( PROLOG_RUNTIME_SEC < 30 )); then
                 PROLOG_FAST="true"
