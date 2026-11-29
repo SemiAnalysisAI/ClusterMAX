@@ -66,10 +66,11 @@ jobs:
     # job.
     timeout-minutes: 60
     permissions:
-      # The job pushes one branch and opens or updates one pull request.
-      # It needs nothing more.
+      # The job pushes one branch, opens or updates one pull request, and
+      # starts python-tests on it.
       contents: write
       pull-requests: write
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -767,6 +768,10 @@ jobs:
             echo "Opened ${url}"
           fi
           echo "Pull request: ${url}" >> "$GITHUB_STEP_SUMMARY"
+
+          # A pull_request run from this token waits for approval. A dispatch
+          # does not, and its checks land on the same head commit.
+          gh workflow run python-tests.yml --ref "$BRANCH"
 
       - name: Report untracked upstream bulletins
         # This step runs only for a bulletin that neither list covers. The
