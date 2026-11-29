@@ -113,6 +113,7 @@ AUDIT_CATEGORIES = (
             {
                 "containers.workerCheckOk",
                 "containers.pyxisRuntimeWorks",
+                "resourceLimits",
                 "operators.workloadSchedulers",
             }
         ),

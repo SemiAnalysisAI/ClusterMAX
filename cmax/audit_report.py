@@ -206,6 +206,9 @@ _PASS_ASSESSMENTS = {
     ),
     "access.helm.status": "helm lists releases with the audited kubeconfig.",
     "slurm.accounting.sacctAvailable": "Slurm job accounting (sacct) is available.",
+    "resourceLimits": (
+        "Slurm MaxMemPerNode and MaxMemPerCPU are UNLIMITED, so memory limits do not cap jobs."
+    ),
     "software.nvhpc.status": (
         "The NVIDIA HPC SDK release is supported and its compiler, communication, "
         "math, and profiling payload is complete."

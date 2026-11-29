@@ -1925,3 +1925,26 @@ class UnverifiedGuidanceTest(unittest.TestCase):
         self.assertNotIn("Host-version-required", detected)
         self.assertIn("patch evidence", recommendation)
         self.assertNotIn("Correct the reported configuration", recommendation)
+
+
+class ResourceLimitsRuleTests(unittest.TestCase):
+    def _found(self, limits, orchestrator="slurm"):
+        values = {"cluster": {"orchestrator": orchestrator}, "audit_data": {"resourceLimits": limits}}
+        return [f for f in audit_findings.detect_findings(values) if f.key == "resourceLimits"]
+
+    def test_unlimited_memory_limits_pass(self) -> None:
+        self.assertEqual(self._found({"configRead": True, "maxMemPerNode": 0, "maxMemPerCpu": 0, "defMemPerCpu": 4096}), [])
+
+    def test_global_memory_cap_is_flagged(self) -> None:
+        for field in ("maxMemPerNode", "maxMemPerCpu"):
+            found = self._found({"configRead": True, "maxMemPerNode": 0, "maxMemPerCpu": 0, field: 8192})
+            self.assertEqual([f.title for f in found], ["Slurm MaxMemPerNode / MaxMemPerCPU caps job memory"])
+            self.assertEqual(found[0].severity, audit_findings.CONFIG)
+
+    def test_unreadable_config_is_not_a_pass(self) -> None:
+        found = self._found({"configRead": False, "maxMemPerNode": 0, "maxMemPerCpu": 0})
+        self.assertEqual([f.title for f in found], ["Slurm memory limits could not be read from the scheduler config"])
+
+    def test_missing_block_and_other_harnesses_are_silent(self) -> None:
+        self.assertEqual(self._found(None), [])
+        self.assertEqual(self._found({"configRead": True, "maxMemPerNode": 8192}, "k8s"), [])

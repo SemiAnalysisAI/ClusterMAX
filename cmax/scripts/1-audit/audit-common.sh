@@ -2051,6 +2051,7 @@ ${security_advisory_json}
     }
   },
   "resourceLimits": {
+    "configRead": ${SLURM_CONFIG_READ:-false},
     "defCpusPerTask": "${DEF_CPUS_PER_TASK:-1}",
     "defMemPerCpu": ${DEF_MEM_PER_CPU:-0},
     "defMemPerGpu": ${DEF_MEM_PER_GPU:-0},
