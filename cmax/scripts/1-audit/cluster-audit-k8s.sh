@@ -2586,13 +2586,15 @@ NODE_STORAGE_JSON+="]"
 print_header "7. ADDITIONAL COMPONENTS"
 
 print_section "Workload Orchestration"
-# NotFound proves absence; a denied CRD read falls back to API discovery.
+# Any served MPIJob kind counts (e.g. CoreWeave cw-mpijobs.hpc.coreweave.com).
+# Without discovery, a NotFound Kubeflow CRD still proves absence.
 if MPI_CRD_OUT=$(kubectl get crd mpijobs.kubeflow.org -o name 2>&1); then
-    MPI_OPERATOR="true"
+    MPI_OPERATOR="true" MPI_OPERATOR_API="kubeflow.org"
+elif MPI_API_OUT=$(kubectl api-resources --no-headers 2>/dev/null) || [[ -n "$MPI_API_OUT" ]]; then
+    MPI_OPERATOR_API=$(awk '$NF == "MPIJob" {split($(NF-2), v, "/"); print v[1]; exit}' <<<"$MPI_API_OUT")
+    [[ -n "$MPI_OPERATOR_API" ]] && MPI_OPERATOR="true" || MPI_OPERATOR="false"
 elif grep -qi "NotFound" <<<"$MPI_CRD_OUT"; then
     MPI_OPERATOR="false"
-elif MPI_API_OUT=$(kubectl api-resources --api-group=kubeflow.org -o name 2>/dev/null) || [[ -n "$MPI_API_OUT" ]]; then
-    grep -qx "mpijobs.kubeflow.org" <<<"$MPI_API_OUT" && MPI_OPERATOR="true" || MPI_OPERATOR="false"
 else
     MPI_OPERATOR="unknown"
 fi
@@ -3822,6 +3824,7 @@ JSON_OUTPUT=$(cat <<EOF
       "version": "${NETWORK_OPERATOR_VERSION:-unknown}"
     },
     "mpiOperator": $([[ "$MPI_OPERATOR" == "unknown" ]] && echo '"unknown"' || echo "$MPI_OPERATOR"),
+    "mpiOperatorApi": "${MPI_OPERATOR_API:-none}",
     "kueue": ${KUEUE},
     "volcano": ${VOLCANO},
     "trainingOperator": ${TRAINING_OPERATOR}

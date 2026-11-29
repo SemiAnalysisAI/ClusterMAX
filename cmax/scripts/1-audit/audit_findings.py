@@ -1496,7 +1496,7 @@ RULES: tuple[Rule, ...] = (
     ),
     Rule(
         "operators.mpiOperator",
-        "MPI Operator not installed: MPIJob CRD mpijobs.kubeflow.org not found",
+        "MPI Operator not installed: no MPIJob API is served",
         MISSING,
         _is_false,
         harnesses=frozenset({"k8s"}),
@@ -2118,13 +2118,13 @@ def _finding_guidance(
     if rule.key == "operators.mpiOperator":
         if _is_false(value):
             return (
-                "mpijobs.kubeflow.org is not served",
+                "No MPIJob API is served (mpijobs.kubeflow.org or a provider MPIJob kind)",
                 "Install the Kubeflow MPI Operator so MPIJob launches work: https://github.com/kubeflow/mpi-operator",
                 (), (),
             )
         return (
             "CRD read and API discovery both failed",
-            "Rerun with a kubeconfig that can read CRDs or API discovery, or ask the provider to confirm mpijobs.kubeflow.org is served.",
+            "Rerun with a kubeconfig that can read CRDs or API discovery, or ask the provider to confirm an MPIJob API is served.",
             (), (),
         )
     if rule.key.startswith("tenant_pod_defaults.") or rule.key == "networking.rdmaType":

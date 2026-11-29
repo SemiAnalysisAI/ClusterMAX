@@ -17,24 +17,30 @@ from cmax import audit_report  # noqa: E402
 
 audit_findings = bashtest.load_python_script(SCRIPTS / "audit_findings.py", "audit_findings_mpi_operator")
 BLOCK = bashtest.extract_block(
-    SCRIPTS / "cluster-audit-k8s.sh", "# NotFound proves absence", 'MPI_OPERATOR="unknown"'
+    SCRIPTS / "cluster-audit-k8s.sh", "# Any served MPIJob kind counts", 'MPI_OPERATOR="unknown"'
 ) + "fi\n"
 
 
 def collect(crd: str, discovery: str) -> str:
     stub = f'case "$1" in get) {crd} ;; api-resources) {discovery} ;; esac'
-    run = bashtest.run_bash(BLOCK + 'printf "%s" "$MPI_OPERATOR"', stubs={"kubectl": stub})
+    run = bashtest.run_bash(BLOCK + 'printf "%s %s" "$MPI_OPERATOR" "$MPI_OPERATOR_API"', stubs={"kubectl": stub})
     return run.stdout
+
+
+NOTFOUND = 'echo "Error from server (NotFound): not found" >&2; exit 1'
+FORBIDDEN = 'echo "Error from server (Forbidden)" >&2; exit 1'
 
 
 @pytest.mark.parametrize(
     "crd, discovery, expected",
     [
-        ("echo customresourcedefinition.apiextensions.k8s.io/mpijobs.kubeflow.org", "exit 1", "true"),
-        ('echo "Error from server (NotFound): not found" >&2; exit 1', "exit 1", "false"),
-        ('echo "Error from server (Forbidden)" >&2; exit 1', "echo mpijobs.kubeflow.org", "true"),
-        ('echo "Error from server (Forbidden)" >&2; exit 1', "echo pytorchjobs.kubeflow.org", "false"),
-        ('echo "Error from server (Forbidden)" >&2; exit 1', "exit 1", "unknown"),
+        ("echo customresourcedefinition.apiextensions.k8s.io/mpijobs.kubeflow.org", "exit 1", "true kubeflow.org"),
+        (NOTFOUND, "exit 1", "false "),
+        (NOTFOUND, "echo cw-mpijobs hpc.coreweave.com/v2beta1 true MPIJob", "true hpc.coreweave.com"),
+        (NOTFOUND, "echo pods v1 true Pod", "false "),
+        (FORBIDDEN, "echo mpijobs kubeflow.org/v2beta1 true MPIJob", "true kubeflow.org"),
+        (FORBIDDEN, "echo pytorchjobs kubeflow.org/v1 true PyTorchJob", "false "),
+        (FORBIDDEN, "exit 1", "unknown "),
     ],
 )
 def test_collector_states(crd: str, discovery: str, expected: str) -> None:
@@ -50,6 +56,13 @@ def mpi(value):
 
 def test_installed_passes() -> None:
     assert mpi(True) == ([], "pass")
+
+
+def test_observed_shows_api_group() -> None:
+    values = {"cluster": {"orchestrator": "k8s"},
+              "audit_data": {"operators": {"mpiOperator": True, "mpiOperatorApi": "hpc.coreweave.com"}}}
+    check = next(c for c in audit_report.evaluate(values, REPORT_ROOT) if c.key == "operators.mpiOperator")
+    assert (check.status, check.observed) == ("pass", "true; API group hpc.coreweave.com")
 
 
 def test_absent_fails_as_missing() -> None:
