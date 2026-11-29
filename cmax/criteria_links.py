@@ -129,6 +129,7 @@ _CHECK_ANCHORS = {
     "gpus.gpuDirectRdmaPath": _LIFECYCLE_GPU_DIRECT,
     "gpus.gpuDirectRdmaPath.nvidiaPeermemLegacy": _LIFECYCLE_GPU_DIRECT,
     "gpus.pcieAcs.enabled": "lifecycle",
+    "gpus.thermals.status": "reliability",
     "computeNodeCpu.governors": "lifecycle",
     "gpu_controls.vboost.allowed": "lifecycle",
     "hbm_memory_exposure.status": "lifecycle",
