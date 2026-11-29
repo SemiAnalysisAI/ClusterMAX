@@ -96,7 +96,7 @@ if ! command -v jq &> /dev/null; then
     exit 1
 fi
 
-if ! kubectl cluster-info &> /dev/null 2>&1; then
+if ! kubectl get --raw /version &> /dev/null; then
     echo "Error: Cannot connect to Kubernetes cluster"
     exit 1
 fi

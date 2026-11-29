@@ -1349,6 +1349,13 @@ RULES: tuple[Rule, ...] = (
         harnesses=frozenset({"slurm"}),
     ),
     Rule(
+        "healthChecks.prologFast",
+        "Slurm prolog is slow: a GPU-node srun took 30 s or longer",
+        CONFIG,
+        _is_false,
+        harnesses=frozenset({"slurm"}),
+    ),
+    Rule(
         "healthChecks.monitoringStack.dcgmExporter",
         "DCGM exporter not installed",
         MISSING,
@@ -1490,15 +1497,28 @@ RULES: tuple[Rule, ...] = (
         _governor_powersave,
     ),
     # --- Networking / fabric -------------------------------------------------
-    # No idle-thermals, fabric-class, or ib-tenant-isolation rules yet: the
-    # collectors emit only raw thermal readings (per-class idle ceilings such
-    # as Blackwell's 250 W / Grace-Blackwell's 300 W live in the slurm
-    # collector log, not the values JSON), only a real fabric class or
-    # "unknown" (never a "none" fail sentinel), and only "pass"/"unknown" for
-    # ibTenantIsolation (an ibhosts listing, not an isolation verdict). Rules
-    # for those criteria would either false-fail healthy Blackwell parts or
-    # never fail at all; they stay in the parity KNOWN_GAPS allowlist until
-    # the collectors emit graded verdict fields.
+    # No idle-thermals or fabric-class rules yet: the collectors emit only raw
+    # thermal readings (per-class idle ceilings such as Blackwell's 250 W /
+    # Grace-Blackwell's 300 W live in the slurm collector log, not the values
+    # JSON) and only a real fabric class or "unknown" (never a "none" fail
+    # sentinel). Rules for those criteria would either false-fail healthy
+    # Blackwell parts or never fail at all; they stay in the parity KNOWN_GAPS
+    # allowlist until the collectors emit graded verdict fields.
+    # ibTenantIsolation grades the worker's active IB PKey tables.
+    Rule(
+        "networking.ibTenantIsolation",
+        "InfiniBand ports carry only the default PKey; no tenant partition key isolates traffic",
+        CONFIG,
+        _status_is("fail"),
+        harnesses=frozenset({"slurm"}),
+    ),
+    Rule(
+        "networking.ibTenantIsolation",
+        "InfiniBand tenant PKey isolation could not be verified",
+        CONFIG,
+        _status_is("unknown"),
+        harnesses=frozenset({"slurm"}),
+    ),
     Rule(
         "networking.ncclAutoConfig",
         "NCCL auto-configuration is overridden in /etc/nccl.conf",
@@ -1881,8 +1901,10 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "networking.topologyConfigured": "topology-conf",
     "networking.hcaNamingValid": "hca-naming",
     "networking.ncclAutoConfig": "nccl-autoconfig",
+    "networking.ibTenantIsolation": "ib-tenant-isolation",
     "storage.rwxStatus": "csi-rwx",
     "healthChecks.nhcInstalled": "healthcheck-program",
+    "healthChecks.prologFast": "prolog-fast",
     "healthChecks.monitoringStack.dcgmExporter": "monitoring-stack",
     "healthChecks.dcgmInstalled": "dcgm-healthchecks",
     "healthChecks.dcgmSlurm": "dcgm-healthchecks",
@@ -2379,6 +2401,13 @@ def _finding_guidance(
             "into it. If the tracker lists no fix for this kernel package (for "
             "example, an end-of-life kernel), move to a supported kernel series "
             "that has the fix."
+        )
+    elif rule.key == "healthChecks.prologFast":
+        sec = nested_get(audit, "healthChecks", "prologRuntimeSec")
+        detected = f"A GPU-node srun took {sec}s to return; the limit is 30 s."
+        recommendation = (
+            "Trim the Slurm Prolog and Epilog scripts so a full-node srun "
+            "returns in under 30 seconds."
         )
     elif rule.key == "networking.topologyConfigured":
         detected = "No topology-aware scheduling configuration was detected."
