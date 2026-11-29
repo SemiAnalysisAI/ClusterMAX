@@ -48,7 +48,7 @@ def detect_harness() -> str:
         return "k8s"
     if shutil.which("sbatch"):
         return "slurm"
-    if shutil.which("kubectl") and command_ok(["kubectl", "cluster-info"]):
+    if shutil.which("kubectl") and command_ok(["kubectl", "get", "--raw", "/version"]):
         return "k8s"
     return "standalone"
 
