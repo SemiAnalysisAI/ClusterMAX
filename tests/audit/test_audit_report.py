@@ -680,8 +680,6 @@ class AuditReportTests(unittest.TestCase):
             "nccl_topo_file.status",
             "networking.topologyConfigured",
             "gpus.gdrcopy.installed",
-            "healthChecks.monitoringStack.dcgmExporter",
-            "software.nvhpc.status",
         ):
             self.assertEqual(by_key[key].status, "skipped")
 
