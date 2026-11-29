@@ -797,10 +797,12 @@ if [[ "$WORKER_CHECK_OK" == "true" ]]; then
         TOTAL_GPUS=$(( DEFAULT_GPUS_PER_NODE * ESTIMATED_GPU_NODES ))
         print_detail "(GPU count defaulted: ${DEFAULT_GPUS_PER_NODE}/node × ${ESTIMATED_GPU_NODES} nodes; single-GPU check has constrained visibility)"
     fi
-    print_section "GPU Inventory (from compute node: ${WORKER_HOSTNAME})"
+    GPU_INVENTORY_SOURCE="from compute node: ${WORKER_HOSTNAME}"
+    print_section "GPU Inventory (${GPU_INVENTORY_SOURCE})"
 else
     # Head-node fallback - warn that this may not reflect compute nodes
-    print_section "GPU Inventory (HEAD NODE FALLBACK - check unavailable)"
+    GPU_INVENTORY_SOURCE="HEAD NODE FALLBACK - check unavailable"
+    print_section "GPU Inventory (${GPU_INVENTORY_SOURCE})"
     if command -v nvidia-smi &> /dev/null; then
         GPU_MODEL=$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1 | tr ' ' '-' || echo "unknown")
         DRIVER_VERSION=$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -1 || echo "unknown")

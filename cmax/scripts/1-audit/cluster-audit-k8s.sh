@@ -875,15 +875,16 @@ if [[ -n "$PROVIDER_DETAILS" ]]; then
     print_detail "${PROVIDER_DETAILS}"
 fi
 
-if [[ ${#DETECTED_SIGNALS[@]} -gt 0 ]]; then
-    print_section "Detection Signals"
-    for signal in "${DETECTED_SIGNALS[@]}"; do
-        print_detail "• ${signal}"
-    done
-fi
+print_section "Detection Signals"
+[[ ${#DETECTED_SIGNALS[@]} -gt 0 ]] || print_detail "• none"
+for signal in "${DETECTED_SIGNALS[@]}"; do
+    print_detail "• ${signal}"
+done
 
-if [[ "$VCLUSTER_DETECTED" == "true" ]]; then
-    print_section "vCluster Tenancy"
+print_section "vCluster Tenancy"
+if [[ "$VCLUSTER_DETECTED" != "true" ]]; then
+    print_info "No virtual-cluster tenant detected"
+else
     print_info "Virtual-cluster tenant detected${VCLUSTER_TENANT_NAME:+ (tenant: ${VCLUSTER_TENANT_NAME})}"
     for sig in "${VCLUSTER_SIGNALS[@]}"; do
         print_detail "• ${sig}"
@@ -963,6 +964,7 @@ GPU_NS=$(find_gpu_operator_namespace || true)
 GPU_OPERATOR_VERSION=""
 GPU_OPERATOR_IMAGE=""
 
+print_section "GPU Operator"
 if [[ -z "$GPU_NS" ]]; then
     # No operator namespace. A bare device plugin (no operator) still makes GPUs
     # schedulable; detect the AMD device-plugin daemonset (same label used by
@@ -974,7 +976,6 @@ if [[ -z "$GPU_NS" ]]; then
     [[ -z "$AMD_DEVICE_PLUGIN" ]] && AMD_DEVICE_PLUGIN=$(kubectl get daemonset -A -l k8s-app=amd-gpu-device-plugin -o name 2>/dev/null | head -1 || true)
     if [[ -n "$AMD_DEVICE_PLUGIN" ]]; then
         GPU_OPERATOR_INSTALLED="true"
-        print_section "GPU Operator"
         print_info "AMD GPU device plugin detected (${AMD_DEVICE_PLUGIN}; no operator namespace)"
     else
         GPU_OPERATOR_INSTALLED="false"
@@ -982,7 +983,6 @@ if [[ -z "$GPU_NS" ]]; then
     fi
 else
     GPU_OPERATOR_INSTALLED="true"
-    print_section "GPU Operator"
     print_info "Namespace: ${GPU_NS}"
 
     OPERATOR_POD=$(kubectl get pods -n "$GPU_NS" -o json 2>/dev/null | jq -r '.items[] | select(.metadata.name | contains("gpu-operator")) | .metadata.name' | head -1)
