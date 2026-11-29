@@ -241,7 +241,7 @@ if ! ensure_jq; then
     exit 1
 fi
 
-if ! kubectl cluster-info &> /dev/null; then
+if ! kubectl get --raw /version &> /dev/null; then
     echo "Error: Cannot connect to Kubernetes cluster. Check your kubeconfig."
     exit 1
 fi
@@ -449,7 +449,8 @@ k8s_audit_slinky_controller_separate() {
 }
 
 # Cache node data (single API call)
-NODES_JSON=$(kubectl get nodes -o json 2>/dev/null)
+# A namespace-scoped tenant may not list nodes; the node checks then read empty.
+NODES_JSON=$(kubectl get nodes -o json 2>/dev/null) || { NODES_JSON='{"items":[]}'; print_warn "Could not list nodes"; }
 if k8s_gpu_dra_enabled; then
     DRA_GPU_DRIVER="${CLUSTERMAX_K8S_GPU_DRA_DRIVER:-gpu.nvidia.com}"
     DRA_SLICES_JSON=$(kubectl get resourceslices.resource.k8s.io -o json 2>/dev/null)
@@ -895,15 +896,16 @@ if [[ -n "$PROVIDER_DETAILS" ]]; then
     print_detail "${PROVIDER_DETAILS}"
 fi
 
-if [[ ${#DETECTED_SIGNALS[@]} -gt 0 ]]; then
-    print_section "Detection Signals"
-    for signal in "${DETECTED_SIGNALS[@]}"; do
-        print_detail "• ${signal}"
-    done
-fi
+print_section "Detection Signals"
+[[ ${#DETECTED_SIGNALS[@]} -gt 0 ]] || print_detail "• none"
+for signal in "${DETECTED_SIGNALS[@]}"; do
+    print_detail "• ${signal}"
+done
 
-if [[ "$VCLUSTER_DETECTED" == "true" ]]; then
-    print_section "vCluster Tenancy"
+print_section "vCluster Tenancy"
+if [[ "$VCLUSTER_DETECTED" != "true" ]]; then
+    print_info "No virtual-cluster tenant detected"
+else
     print_info "Virtual-cluster tenant detected${VCLUSTER_TENANT_NAME:+ (tenant: ${VCLUSTER_TENANT_NAME})}"
     for sig in "${VCLUSTER_SIGNALS[@]}"; do
         print_detail "• ${sig}"
@@ -983,6 +985,7 @@ GPU_NS=$(find_gpu_operator_namespace || true)
 GPU_OPERATOR_VERSION=""
 GPU_OPERATOR_IMAGE=""
 
+print_section "GPU Operator"
 if [[ -z "$GPU_NS" ]]; then
     # No operator namespace. A bare device plugin (no operator) still makes GPUs
     # schedulable; detect the AMD device-plugin daemonset (same label used by
@@ -994,7 +997,6 @@ if [[ -z "$GPU_NS" ]]; then
     [[ -z "$AMD_DEVICE_PLUGIN" ]] && AMD_DEVICE_PLUGIN=$(kubectl get daemonset -A -l k8s-app=amd-gpu-device-plugin -o name 2>/dev/null | head -1 || true)
     if [[ -n "$AMD_DEVICE_PLUGIN" ]]; then
         GPU_OPERATOR_INSTALLED="true"
-        print_section "GPU Operator"
         print_info "AMD GPU device plugin detected (${AMD_DEVICE_PLUGIN}; no operator namespace)"
     else
         GPU_OPERATOR_INSTALLED="false"
@@ -1002,12 +1004,11 @@ if [[ -z "$GPU_NS" ]]; then
     fi
 else
     GPU_OPERATOR_INSTALLED="true"
-    print_section "GPU Operator"
     print_info "Namespace: ${GPU_NS}"
 
     OPERATOR_POD=$(kubectl get pods -n "$GPU_NS" -o json 2>/dev/null | jq -r '.items[] | select(.metadata.name | contains("gpu-operator")) | .metadata.name' | head -1)
     if [[ -n "$OPERATOR_POD" ]]; then
-        GPU_OPERATOR_IMAGE=$(kubectl get pod -n "$GPU_NS" "$OPERATOR_POD" -o jsonpath='{.spec.containers[0].image}' 2>/dev/null)
+        GPU_OPERATOR_IMAGE=$(kubectl get pod -n "$GPU_NS" "$OPERATOR_POD" -o jsonpath='{.spec.containers[0].image}' 2>/dev/null || true)
         GPU_OPERATOR_VERSION=$(echo "$GPU_OPERATOR_IMAGE" | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' || echo "$GPU_OPERATOR_IMAGE")
         print_info "Version: ${GPU_OPERATOR_VERSION}"
         print_info "Image: ${GPU_OPERATOR_IMAGE}"
@@ -1136,7 +1137,8 @@ fi
 # Order GPU nodes by genuinely free GPUs (allocatable minus what running and
 # pending pods already request), fullest-free first, so check pods that need a
 # GPU land where one can actually be allocated.
-AUDIT_PODS_JSON=$(kubectl get pods --all-namespaces -o json --request-timeout=60s 2>/dev/null)
+AUDIT_PODS_JSON=$(kubectl get pods --all-namespaces -o json --request-timeout=60s 2>/dev/null) \
+    || { AUDIT_PODS_JSON='{"items":[]}'; print_warn "Could not list pods in all namespaces"; }
 SLINKY_CONTROLLER_SEPARATE=$(printf '%s\n' "$AUDIT_PODS_JSON" | k8s_audit_slinky_controller_separate 2>/dev/null || true)
 [[ -z "$SLINKY_CONTROLLER_SEPARATE" ]] && SLINKY_CONTROLLER_SEPARATE=null
 [[ "$SLINKY_CONTROLLER_SEPARATE" == "false" ]] && print_warn "Slinky slurmctld and slurmd daemons are not on separate Kubernetes nodes"
@@ -1766,7 +1768,7 @@ else
 
     NET_OPERATOR_POD=$(kubectl get pods -n "$NETWORK_NS" -o json 2>/dev/null | jq -r '.items[] | select(.metadata.name | contains("network-operator")) | .metadata.name' | head -1)
     if [[ -n "$NET_OPERATOR_POD" ]]; then
-        NETWORK_OPERATOR_VERSION=$(kubectl get pod -n "$NETWORK_NS" "$NET_OPERATOR_POD" -o jsonpath='{.spec.containers[0].image}' 2>/dev/null)
+        NETWORK_OPERATOR_VERSION=$(kubectl get pod -n "$NETWORK_NS" "$NET_OPERATOR_POD" -o jsonpath='{.spec.containers[0].image}' 2>/dev/null || true)
         print_info "Image: ${NETWORK_OPERATOR_VERSION}"
     fi
 fi
@@ -2137,8 +2139,8 @@ METALLB_INSTALLED="false"
 
 # Check for MetalLB
 if kubectl get namespace metallb-system &>/dev/null 2>&1; then
-    METALLB_PODS=$(kubectl get pods -n metallb-system --no-headers 2>/dev/null | grep -c Running || echo "0")
-    if [[ "$METALLB_PODS" -gt 0 ]]; then
+    METALLB_PODS=$(kubectl get pods -n metallb-system --no-headers 2>/dev/null | grep -c Running || true)
+    if [[ "${METALLB_PODS:-0}" -gt 0 ]]; then
         METALLB_INSTALLED="true"
         LOADBALANCER_TYPE="metallb"
         # Check for IP address pools
@@ -2149,9 +2151,25 @@ if kubectl get namespace metallb-system &>/dev/null 2>&1; then
     fi
 fi
 
+# Other in-cluster LB controllers (running pods matched by name)
+if [[ "$LOADBALANCER_TYPE" == "none" ]]; then
+    LB_CONTROLLER=$(kubectl get pods -A --no-headers 2>/dev/null | awk '$4=="Running"{print $2}' \
+        | grep -oE 'kube-vip-cloud-provider|kube-vip|purelb|openelb|aws-load-balancer-controller|cloud-controller-manager' | head -1 || true)
+    if [[ -z "$LB_CONTROLLER" ]] && [[ "$(kubectl get ciliumloadbalancerippools --no-headers 2>/dev/null | wc -l | tr -d ' ')" -gt 0 ]]; then
+        LB_CONTROLLER="cilium-lb-ipam"
+    fi
+    if [[ -n "$LB_CONTROLLER" ]]; then
+        LOADBALANCER_TYPE="$LB_CONTROLLER"
+        print_info "LoadBalancer controller: ${LB_CONTROLLER}"
+    fi
+fi
+
 # Check for cloud load balancer capability (via existing LoadBalancer services)
-LB_SERVICES=$(kubectl get svc --all-namespaces -o json 2>/dev/null | jq '[.items[] | select(.spec.type=="LoadBalancer")] | length')
-LB_WITH_IP=$(kubectl get svc --all-namespaces -o json 2>/dev/null | jq '[.items[] | select(.spec.type=="LoadBalancer" and .status.loadBalancer.ingress != null and (.status.loadBalancer.ingress | length > 0))] | length')
+LB_SVC_JSON=$(kubectl get svc --all-namespaces -o json 2>/dev/null || true)
+LB_SERVICES=$(jq '[.items[] | select(.spec.type=="LoadBalancer")] | length' <<<"$LB_SVC_JSON" 2>/dev/null || true)
+LB_WITH_IP=$(jq '[.items[] | select(.spec.type=="LoadBalancer" and ((.status.loadBalancer.ingress // []) | length > 0))] | length' <<<"$LB_SVC_JSON" 2>/dev/null || true)
+[[ "$LB_SERVICES" =~ ^[0-9]+$ ]] || LB_SERVICES=0
+[[ "$LB_WITH_IP" =~ ^[0-9]+$ ]] || LB_WITH_IP=0
 
 if [[ "$LB_SERVICES" -gt 0 ]]; then
     if [[ "$LOADBALANCER_TYPE" == "none" ]]; then
@@ -2167,7 +2185,12 @@ if [[ "$LB_SERVICES" -gt 0 ]]; then
     fi
 else
     if [[ "$LOADBALANCER_TYPE" == "none" ]]; then
-        print_warn "No LoadBalancer: MetalLB not installed, no cloud LB detected"
+        if [[ -z "$LB_SVC_JSON" ]]; then
+            LOADBALANCER_TYPE="unknown"
+            print_warn "LoadBalancer: could not list Services"
+        else
+            print_warn "No LoadBalancer: MetalLB not installed, no cloud LB detected"
+        fi
     fi
 fi
 
@@ -2607,12 +2630,27 @@ NODE_STORAGE_JSON+="]"
 print_header "7. ADDITIONAL COMPONENTS"
 
 print_section "Workload Orchestration"
-MPI_OPERATOR=$(kubectl get crd mpijobs.kubeflow.org &>/dev/null 2>&1 && echo "true" || echo "false")
+# Any served MPIJob kind counts (e.g. CoreWeave cw-mpijobs.hpc.coreweave.com).
+# Without discovery, a NotFound Kubeflow CRD still proves absence.
+if MPI_CRD_OUT=$(kubectl get crd mpijobs.kubeflow.org -o name 2>&1); then
+    MPI_OPERATOR="true" MPI_OPERATOR_API="kubeflow.org"
+elif MPI_API_OUT=$(kubectl api-resources --no-headers 2>/dev/null) || [[ -n "$MPI_API_OUT" ]]; then
+    MPI_OPERATOR_API=$(awk '$NF == "MPIJob" {split($(NF-2), v, "/"); print v[1]; exit}' <<<"$MPI_API_OUT")
+    [[ -n "$MPI_OPERATOR_API" ]] && MPI_OPERATOR="true" || MPI_OPERATOR="false"
+elif grep -qi "NotFound" <<<"$MPI_CRD_OUT"; then
+    MPI_OPERATOR="false"
+else
+    MPI_OPERATOR="unknown"
+fi
 KUEUE=$(kubectl get crd workloads.kueue.x-k8s.io &>/dev/null 2>&1 && echo "true" || echo "false")
 VOLCANO=$(kubectl get crd jobs.batch.volcano.sh &>/dev/null 2>&1 && echo "true" || echo "false")
 TRAINING_OPERATOR=$(kubectl get crd pytorchjobs.kubeflow.org &>/dev/null 2>&1 && echo "true" || echo "false")
 
-[[ "$MPI_OPERATOR" == "true" ]] && print_info "MPI Operator: Installed" || print_warn "MPI Operator: Not installed"
+case "$MPI_OPERATOR" in
+    true) print_info "MPI Operator: Installed" ;;
+    false) print_warn "MPI Operator: Not installed" ;;
+    *) print_warn "MPI Operator: Could not be checked" ;;
+esac
 [[ "$KUEUE" == "true" ]] && print_info "Kueue: Installed" || print_warn "Kueue: Not installed"
 [[ "$VOLCANO" == "true" ]] && print_info "Volcano: Installed" || print_warn "Volcano: Not installed"
 [[ "$TRAINING_OPERATOR" == "true" ]] && print_info "Training Operator: Installed" || print_warn "Training Operator: Not installed"
@@ -3830,7 +3868,8 @@ JSON_OUTPUT=$(cat <<EOF
       "namespace": "${NETWORK_NS:-none}",
       "version": "${NETWORK_OPERATOR_VERSION:-unknown}"
     },
-    "mpiOperator": ${MPI_OPERATOR},
+    "mpiOperator": $([[ "$MPI_OPERATOR" == "unknown" ]] && echo '"unknown"' || echo "$MPI_OPERATOR"),
+    "mpiOperatorApi": "${MPI_OPERATOR_API:-none}",
     "kueue": ${KUEUE},
     "volcano": ${VOLCANO},
     "trainingOperator": ${TRAINING_OPERATOR}
