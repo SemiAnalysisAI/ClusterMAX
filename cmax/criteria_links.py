@@ -138,6 +138,7 @@ _CHECK_ANCHORS = {
     "networking.ibTenantIsolation": "security-pkeys-set-for-infiniband-tenants",
     "storage.rwxStatus": _STORAGE_RWX,
     "healthChecks.nhcInstalled": _MONITORING_HEALTH,
+    "healthChecks.prologFast": "orchestration",
     "healthChecks.monitoringStack.dcgmExporter": _MONITORING_GRAFANA,
     "healthChecks.dcgmInstalled": _MONITORING_DCGM,
     "healthChecks.dcgmSlurm": _MONITORING_DCGM,

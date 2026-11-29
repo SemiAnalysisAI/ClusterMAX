@@ -241,7 +241,7 @@ if ! ensure_jq; then
     exit 1
 fi
 
-if ! kubectl cluster-info &> /dev/null; then
+if ! kubectl get --raw /version &> /dev/null; then
     echo "Error: Cannot connect to Kubernetes cluster. Check your kubeconfig."
     exit 1
 fi
@@ -449,7 +449,8 @@ k8s_audit_slinky_controller_separate() {
 }
 
 # Cache node data (single API call)
-NODES_JSON=$(kubectl get nodes -o json 2>/dev/null)
+# A namespace-scoped tenant may not list nodes; the node checks then read empty.
+NODES_JSON=$(kubectl get nodes -o json 2>/dev/null) || { NODES_JSON='{"items":[]}'; print_warn "Could not list nodes"; }
 if k8s_gpu_dra_enabled; then
     DRA_GPU_DRIVER="${CLUSTERMAX_K8S_GPU_DRA_DRIVER:-gpu.nvidia.com}"
     DRA_SLICES_JSON=$(kubectl get resourceslices.resource.k8s.io -o json 2>/dev/null)
@@ -874,15 +875,16 @@ if [[ -n "$PROVIDER_DETAILS" ]]; then
     print_detail "${PROVIDER_DETAILS}"
 fi
 
-if [[ ${#DETECTED_SIGNALS[@]} -gt 0 ]]; then
-    print_section "Detection Signals"
-    for signal in "${DETECTED_SIGNALS[@]}"; do
-        print_detail "• ${signal}"
-    done
-fi
+print_section "Detection Signals"
+[[ ${#DETECTED_SIGNALS[@]} -gt 0 ]] || print_detail "• none"
+for signal in "${DETECTED_SIGNALS[@]}"; do
+    print_detail "• ${signal}"
+done
 
-if [[ "$VCLUSTER_DETECTED" == "true" ]]; then
-    print_section "vCluster Tenancy"
+print_section "vCluster Tenancy"
+if [[ "$VCLUSTER_DETECTED" != "true" ]]; then
+    print_info "No virtual-cluster tenant detected"
+else
     print_info "Virtual-cluster tenant detected${VCLUSTER_TENANT_NAME:+ (tenant: ${VCLUSTER_TENANT_NAME})}"
     for sig in "${VCLUSTER_SIGNALS[@]}"; do
         print_detail "• ${sig}"
@@ -962,6 +964,7 @@ GPU_NS=$(find_gpu_operator_namespace || true)
 GPU_OPERATOR_VERSION=""
 GPU_OPERATOR_IMAGE=""
 
+print_section "GPU Operator"
 if [[ -z "$GPU_NS" ]]; then
     # No operator namespace. A bare device plugin (no operator) still makes GPUs
     # schedulable; detect the AMD device-plugin daemonset (same label used by
@@ -973,7 +976,6 @@ if [[ -z "$GPU_NS" ]]; then
     [[ -z "$AMD_DEVICE_PLUGIN" ]] && AMD_DEVICE_PLUGIN=$(kubectl get daemonset -A -l k8s-app=amd-gpu-device-plugin -o name 2>/dev/null | head -1 || true)
     if [[ -n "$AMD_DEVICE_PLUGIN" ]]; then
         GPU_OPERATOR_INSTALLED="true"
-        print_section "GPU Operator"
         print_info "AMD GPU device plugin detected (${AMD_DEVICE_PLUGIN}; no operator namespace)"
     else
         GPU_OPERATOR_INSTALLED="false"
@@ -981,12 +983,11 @@ if [[ -z "$GPU_NS" ]]; then
     fi
 else
     GPU_OPERATOR_INSTALLED="true"
-    print_section "GPU Operator"
     print_info "Namespace: ${GPU_NS}"
 
     OPERATOR_POD=$(kubectl get pods -n "$GPU_NS" -o json 2>/dev/null | jq -r '.items[] | select(.metadata.name | contains("gpu-operator")) | .metadata.name' | head -1)
     if [[ -n "$OPERATOR_POD" ]]; then
-        GPU_OPERATOR_IMAGE=$(kubectl get pod -n "$GPU_NS" "$OPERATOR_POD" -o jsonpath='{.spec.containers[0].image}' 2>/dev/null)
+        GPU_OPERATOR_IMAGE=$(kubectl get pod -n "$GPU_NS" "$OPERATOR_POD" -o jsonpath='{.spec.containers[0].image}' 2>/dev/null || true)
         GPU_OPERATOR_VERSION=$(echo "$GPU_OPERATOR_IMAGE" | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' || echo "$GPU_OPERATOR_IMAGE")
         print_info "Version: ${GPU_OPERATOR_VERSION}"
         print_info "Image: ${GPU_OPERATOR_IMAGE}"
@@ -1115,7 +1116,8 @@ fi
 # Order GPU nodes by genuinely free GPUs (allocatable minus what running and
 # pending pods already request), fullest-free first, so check pods that need a
 # GPU land where one can actually be allocated.
-AUDIT_PODS_JSON=$(kubectl get pods --all-namespaces -o json --request-timeout=60s 2>/dev/null)
+AUDIT_PODS_JSON=$(kubectl get pods --all-namespaces -o json --request-timeout=60s 2>/dev/null) \
+    || { AUDIT_PODS_JSON='{"items":[]}'; print_warn "Could not list pods in all namespaces"; }
 SLINKY_CONTROLLER_SEPARATE=$(printf '%s\n' "$AUDIT_PODS_JSON" | k8s_audit_slinky_controller_separate 2>/dev/null || true)
 [[ -z "$SLINKY_CONTROLLER_SEPARATE" ]] && SLINKY_CONTROLLER_SEPARATE=null
 [[ "$SLINKY_CONTROLLER_SEPARATE" == "false" ]] && print_warn "Slinky slurmctld and slurmd daemons are not on separate Kubernetes nodes"
@@ -1745,7 +1747,7 @@ else
 
     NET_OPERATOR_POD=$(kubectl get pods -n "$NETWORK_NS" -o json 2>/dev/null | jq -r '.items[] | select(.metadata.name | contains("network-operator")) | .metadata.name' | head -1)
     if [[ -n "$NET_OPERATOR_POD" ]]; then
-        NETWORK_OPERATOR_VERSION=$(kubectl get pod -n "$NETWORK_NS" "$NET_OPERATOR_POD" -o jsonpath='{.spec.containers[0].image}' 2>/dev/null)
+        NETWORK_OPERATOR_VERSION=$(kubectl get pod -n "$NETWORK_NS" "$NET_OPERATOR_POD" -o jsonpath='{.spec.containers[0].image}' 2>/dev/null || true)
         print_info "Image: ${NETWORK_OPERATOR_VERSION}"
     fi
 fi

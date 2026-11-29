@@ -244,6 +244,7 @@ _PASS_ASSESSMENTS = {
         "The Kubernetes cluster has working storage and ReadWriteMany capability."
     ),
     "healthChecks.nhcInstalled": "Node Health Check is installed.",
+    "healthChecks.prologFast": "A GPU-node srun returned in under 30 seconds.",
     "healthChecks.monitoringStack.dcgmExporter": "DCGM Exporter is installed.",
 }
 
@@ -831,6 +832,15 @@ def _version_observation(audit: dict[str, Any], key: str, value: Any) -> Any:
             )
         else:
             observation += "; measured from the installed toolkit with nvcc"
+    findings = source.get("cveFindings")
+    failing = [
+        f"{cve} ({f.get('name', cve)}, minimum {f.get('minimum', 'unknown')})"
+        for cve, f in (findings.items() if isinstance(findings, dict) else ())
+        if isinstance(f, dict) and f.get("auditStatus") == "fail" and f.get("minimum") != minimum
+    ]
+    if failing:
+        # A CVE with a higher fix than the branch floor fails an at-floor version.
+        observation += "; fails " + ", ".join(failing)
     return observation
 
 

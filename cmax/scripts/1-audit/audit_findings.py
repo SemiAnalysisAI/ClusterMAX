@@ -1344,6 +1344,13 @@ RULES: tuple[Rule, ...] = (
         harnesses=frozenset({"slurm"}),
     ),
     Rule(
+        "healthChecks.prologFast",
+        "Slurm prolog is slow: a GPU-node srun took 30 s or longer",
+        CONFIG,
+        _is_false,
+        harnesses=frozenset({"slurm"}),
+    ),
+    Rule(
         "healthChecks.monitoringStack.dcgmExporter",
         "DCGM exporter not installed",
         MISSING,
@@ -1884,6 +1891,7 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "networking.ibTenantIsolation": "ib-tenant-isolation",
     "storage.rwxStatus": "csi-rwx",
     "healthChecks.nhcInstalled": "healthcheck-program",
+    "healthChecks.prologFast": "prolog-fast",
     "healthChecks.monitoringStack.dcgmExporter": "monitoring-stack",
     "healthChecks.dcgmInstalled": "dcgm-healthchecks",
     "healthChecks.dcgmSlurm": "dcgm-healthchecks",
@@ -2380,6 +2388,13 @@ def _finding_guidance(
             "into it. If the tracker lists no fix for this kernel package (for "
             "example, an end-of-life kernel), move to a supported kernel series "
             "that has the fix."
+        )
+    elif rule.key == "healthChecks.prologFast":
+        sec = nested_get(audit, "healthChecks", "prologRuntimeSec")
+        detected = f"A GPU-node srun took {sec}s to return; the limit is 30 s."
+        recommendation = (
+            "Trim the Slurm Prolog and Epilog scripts so a full-node srun "
+            "returns in under 30 seconds."
         )
     elif rule.key == "networking.topologyConfigured":
         detected = "No topology-aware scheduling configuration was detected."

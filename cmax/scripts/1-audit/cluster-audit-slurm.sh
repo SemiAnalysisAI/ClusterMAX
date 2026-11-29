@@ -797,10 +797,12 @@ if [[ "$WORKER_CHECK_OK" == "true" ]]; then
         TOTAL_GPUS=$(( DEFAULT_GPUS_PER_NODE * ESTIMATED_GPU_NODES ))
         print_detail "(GPU count defaulted: ${DEFAULT_GPUS_PER_NODE}/node × ${ESTIMATED_GPU_NODES} nodes; single-GPU check has constrained visibility)"
     fi
-    print_section "GPU Inventory (from compute node: ${WORKER_HOSTNAME})"
+    GPU_INVENTORY_SOURCE="from compute node: ${WORKER_HOSTNAME}"
+    print_section "GPU Inventory (${GPU_INVENTORY_SOURCE})"
 else
     # Head-node fallback - warn that this may not reflect compute nodes
-    print_section "GPU Inventory (HEAD NODE FALLBACK - check unavailable)"
+    GPU_INVENTORY_SOURCE="HEAD NODE FALLBACK - check unavailable"
+    print_section "GPU Inventory (${GPU_INVENTORY_SOURCE})"
     if command -v nvidia-smi &> /dev/null; then
         GPU_MODEL=$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1 | tr ' ' '-' || echo "unknown")
         DRIVER_VERSION=$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -1 || echo "unknown")
@@ -3015,10 +3017,20 @@ if [[ -n "$GPU_PARTITION" && "$WORKER_CHECK_OK" == "true" ]]; then
         PROLOG_GRES_COUNT="$GPUS_PER_NODE"
     fi
     print_detail "Timing GPU-node prolog with --gres=gpu:${PROLOG_GRES_COUNT}"
+    # The task echoes the job start time so queue wait is not counted as prolog.
+    PROLOG_CMD=(bash -c 'echo "${SLURM_JOB_START_TIME:-}"')
+    prolog_exclude_queue_wait() {
+        local start="${PROLOG_START##*$'\n'}"
+        if [[ ${#AUDIT_SRUN_FLAGS[@]} -eq 0 && "$start" =~ ^[0-9]+$ ]] \
+            && (( start >= PROLOG_T0 && start <= PROLOG_T1 )); then
+            PROLOG_T0="$start"
+        fi
+    }
     PROLOG_T0=$(date +%s)
-    if srun "${AUDIT_SRUN_FLAGS[@]}" "${GPU_SRUN_SCOPE_ARGS[@]}" \
-        -N1 --gres="gpu:${PROLOG_GRES_COUNT}" --time=1:00 true 2>/dev/null; then
+    if PROLOG_START=$(srun "${AUDIT_SRUN_FLAGS[@]}" "${GPU_SRUN_SCOPE_ARGS[@]}" \
+        -N1 --gres="gpu:${PROLOG_GRES_COUNT}" --time=1:00 "${PROLOG_CMD[@]}" 2>/dev/null); then
         PROLOG_T1=$(date +%s)
+        prolog_exclude_queue_wait
         PROLOG_RUNTIME_SEC=$((PROLOG_T1 - PROLOG_T0))
         if (( PROLOG_RUNTIME_SEC < 30 )); then
             PROLOG_FAST="true"
@@ -3031,9 +3043,10 @@ if [[ -n "$GPU_PARTITION" && "$WORKER_CHECK_OK" == "true" ]]; then
         # Keep the fallback GPU-constrained so a mixed partition cannot place
         # the timing check on a CPU-only node.
         PROLOG_T0=$(date +%s)
-        if srun "${AUDIT_SRUN_FLAGS[@]}" "${GPU_SRUN_SCOPE_ARGS[@]}" \
-            -N1 --gres=gpu:1 --time=1:00 true 2>/dev/null; then
+        if PROLOG_START=$(srun "${AUDIT_SRUN_FLAGS[@]}" "${GPU_SRUN_SCOPE_ARGS[@]}" \
+            -N1 --gres=gpu:1 --time=1:00 "${PROLOG_CMD[@]}" 2>/dev/null); then
             PROLOG_T1=$(date +%s)
+            prolog_exclude_queue_wait
             PROLOG_RUNTIME_SEC=$((PROLOG_T1 - PROLOG_T0))
             if (( PROLOG_RUNTIME_SEC < 30 )); then
                 PROLOG_FAST="true"

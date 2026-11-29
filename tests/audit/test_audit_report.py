@@ -1543,6 +1543,29 @@ class VersionDetailReportTests(unittest.TestCase):
             "observed version 570.100; minimum version 570.195.03",
         )
 
+    def test_at_floor_fail_names_the_failing_cve(self) -> None:
+        by_key = self.evaluate_by_key(
+            {
+                "securityVersions": {
+                    "nvidiaDriver": {
+                        "status": "fail",
+                        "version": "580.178.04",
+                        "minimum": "580.178.04",
+                        "cveFindings": {
+                            "CVE-2026-47501": {"name": "ForgePtr", "auditStatus": "fail", "minimum": "615.71.09"},
+                            "CVE-2026-0001": {"name": "Other", "auditStatus": "pass", "minimum": "580.178.04"},
+                        },
+                    }
+                }
+            }
+        )
+
+        self.assertEqual(
+            by_key["securityVersions.nvidiaDriver.status"].observed,
+            "observed version 580.178.04; minimum version 580.178.04; "
+            "fails CVE-2026-47501 (ForgePtr, minimum 615.71.09)",
+        )
+
     def test_device_readings_are_labelled_per_device(self) -> None:
         by_key = self.evaluate_by_key(
             {
