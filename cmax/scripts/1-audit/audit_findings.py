@@ -596,6 +596,19 @@ def _host_gdrdrv_loaded(audit: dict[str, Any]) -> bool:
     return _is_true(nested_get(audit, "gpus", "gdrcopy", "gdrdrvLoaded"))
 
 
+def _gpu_pci_count(audit: dict[str, Any]) -> int | None:
+    """GPU PCI functions the worker check counted, or None when not read."""
+    if not _is_true(nested_get(audit, "software", "workerCheckOk")):
+        return None
+    value = str(nested_get(audit, "gpus", "pciDeviceCount")).strip()
+    return int(value) if value.isdigit() else None
+
+
+def _no_driver_version(value: Any) -> bool:
+    """True unless the value looks like a driver version (e.g. 570.133.20)."""
+    return re.match(r"^\d+\.\d+", str(value).strip()) is None
+
+
 def _tenant_pod_guidance(
     audit: dict[str, Any], rule: Rule, value: Any
 ) -> tuple[str, str]:
@@ -1167,6 +1180,15 @@ RULES: tuple[Rule, ...] = (
         _status_is("fail"),
         harnesses=frozenset({"slurm", "k8s"}),
     ),
+    # A worker with GPU PCI devices but no readable driver version has no
+    # loaded driver. Without the worker PCI inventory the value is unverified.
+    Rule(
+        "gpus.driverVersion",
+        "No GPU driver loaded on a worker with GPUs",
+        MISSING,
+        _no_driver_version,
+        guard=lambda audit: (_gpu_pci_count(audit) or 0) > 0,
+    ),
     # --- GPUDirect / RDMA -------------------------------------------------
     Rule(
         "gpus.gdrcopy.installed",
@@ -1710,6 +1732,20 @@ GUARD_SUPPRESSIONS: dict[str, tuple[GuardReason, ...]] = {
         ),
     ),
     "software.nccl.installed": (_AMD_HARDWARE,),
+    "gpus.driverVersion": (
+        GuardReason(
+            lambda audit: _gpu_pci_count(audit) == 0,
+            NOT_APPLICABLE_KIND,
+            "The audited worker has no NVIDIA or AMD GPU PCI device.",
+        ),
+        GuardReason(
+            lambda audit: True,
+            UNVERIFIED_KIND,
+            "No driver version was read and the worker GPU PCI inventory is "
+            "unavailable, so this value is unverified rather than evidence of "
+            "absence.",
+        ),
+    ),
     "gpus.gdrcopy.installed": (_AMD_HARDWARE,),
     "gpus.gpuDirectRdmaPath": (_AMD_HARDWARE,),
     "gpus.gpuDirectRdmaPath.nvidiaPeermemLegacy": (
@@ -1854,6 +1890,7 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "software.perf.installed": "perf-access",
     "software.perf.perfEventParanoid": "perf-access",
     "software.perf.kptrRestrict": "perf-access",
+    "gpus.driverVersion": "gpu-drivers",
     "gpus.gdrcopy.installed": "gdrcopy",
     "gpus.gpuDirectRdmaPath": "gpudirect-rdma",
     "gpus.gpuDirectRdmaPath.nvidiaPeermemLegacy": "gpudirect-rdma",

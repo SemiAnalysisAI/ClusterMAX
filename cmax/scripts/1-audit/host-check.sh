@@ -873,18 +873,32 @@ collect_sctp_sendall_facts() {
 collect_sctp_sendall_facts
 
 # --- GPU ---
+# GPU Operator mounts the driver root separately. The loaded kernel module
+# is stronger evidence than a DaemonSet image tag or a node label.
+module_driver=$(sed -nE 's/^NVRM version:.*[[:space:]]([0-9]{3}\.[0-9]+\.[0-9]+)[[:space:]].*/\1/p' \
+    "${CLUSTERMAX_AUDIT_ROOT:-}/proc/driver/nvidia/version" 2>/dev/null | head -1)
+# GPU PCI functions (NVIDIA or AMD display/accelerator class), driver or not.
+WORKER_GPU_PCI_COUNT=unknown
+if [[ -d "${CLUSTERMAX_AUDIT_ROOT:-}/sys/bus/pci/devices" ]]; then
+    WORKER_GPU_PCI_COUNT=0
+    for _gpu_pci in "${CLUSTERMAX_AUDIT_ROOT:-}"/sys/bus/pci/devices/*; do
+        case "$(cat "$_gpu_pci/vendor" 2>/dev/null):$(cat "$_gpu_pci/class" 2>/dev/null)" in
+            0x10de:0x030[02]*|0x1002:0x030[028]*|0x1002:0x12*) WORKER_GPU_PCI_COUNT=$((WORKER_GPU_PCI_COUNT + 1)) ;;
+        esac
+    done
+fi
+echo "WORKER_GPU_PCI_COUNT=${WORKER_GPU_PCI_COUNT}"
 if command -v nvidia-smi &>/dev/null; then
     echo "WORKER_GPU_MODEL=$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1 | tr ' ' '-' || echo unknown)"
-    echo "WORKER_DRIVER_VERSION=$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -1 || echo unknown)"
+    # nvidia-smi prints its errors on stdout; keep only a version-shaped value.
+    smi_driver=$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -1)
+    [[ "$smi_driver" =~ ^[0-9]+\.[0-9]+ ]] || smi_driver="$module_driver"
+    echo "WORKER_DRIVER_VERSION=${smi_driver:-unknown}"
     echo "WORKER_CUDA_VERSION=$(nvidia-smi 2>/dev/null | grep -oP 'CUDA Version: \K[0-9.]+' || echo unknown)"
     echo "WORKER_GPU_MEMORY=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | head -1 || echo 0)"
     echo "WORKER_GPU_COUNT=$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | wc -l || echo 0)"
 else
     echo "WORKER_GPU_MODEL=no-nvidia-smi"
-    # GPU Operator mounts the driver root separately. The loaded kernel module
-    # is stronger evidence than a DaemonSet image tag or a node label.
-    module_driver=$(sed -nE 's/^NVRM version:.*[[:space:]]([0-9]{3}\.[0-9]+\.[0-9]+)[[:space:]].*/\1/p' \
-        "${CLUSTERMAX_AUDIT_ROOT:-}/proc/driver/nvidia/version" 2>/dev/null | head -1)
     echo "WORKER_DRIVER_VERSION=${module_driver:-unknown}"
     echo "WORKER_CUDA_VERSION=unknown"
     echo "WORKER_GPU_MEMORY=0"

@@ -77,9 +77,9 @@ def test_loaded_module_driver_without_nvidia_smi(tmp_path):
     )
     block = bashtest.extract_block(
         WORK / "host-check.sh",
-        '    module_driver=$(sed',
+        'module_driver=$(sed',
         '    echo "WORKER_DRIVER_VERSION=${module_driver:-unknown}"',
-    )
+    ) + "\nfi\n"
     run = bashtest.run_bash(block, env={"CLUSTERMAX_AUDIT_ROOT": str(tmp_path)})
     assert run.returncode == 0
     assert "WORKER_DRIVER_VERSION=580.173.02" in run.stdout

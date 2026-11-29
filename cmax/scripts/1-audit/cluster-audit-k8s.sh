@@ -3719,6 +3719,7 @@ JSON_OUTPUT=$(cat <<EOF
     "totalCpus": ${GPU_TOTAL_CPUS:-0},
     "totalMemoryGB": ${GPU_TOTAL_MEMORY_GB:-0},
     "driverVersion": "${DRIVER_VERSION}",
+    "pciDeviceCount": "$(host_check_kv WORKER_GPU_PCI_COUNT | grep -E '^[0-9]+$' || echo unknown)",
     "cudaVersion": "${CUDA_VERSION}",
     "gpuDirectRdma": ${GPU_DIRECT_RDMA},
     "gpuDirectRdmaPath": {
