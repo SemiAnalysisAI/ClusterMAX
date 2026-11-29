@@ -138,6 +138,7 @@ _CHECK_ANCHORS = {
     "nccl_topo_file.status": _NETWORKING_TOPOLOGY,
     "nccl_ib_qps.status": "networking",
     "networking.topologyConfigured": _ORCHESTRATION_TOPOLOGY,
+    "networking.binPacking": "orchestration",
     "networking.gangScheduling": "orchestration",
     "networking.hcaNamingValid": "networking",
     "networking.ingress.controller": "networking",

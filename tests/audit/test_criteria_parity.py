@@ -30,7 +30,6 @@ KNOWN_GAPS = frozenset(
         "idle-thermals",
         "fabric-class",
         "gpu-drivers",
-        "bin-packing",
         "vcluster-tenancy",
     }
 )

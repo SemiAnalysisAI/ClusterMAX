@@ -1391,6 +1391,13 @@ RULES: tuple[Rule, ...] = (
         harnesses=SCALE_OUT_HARNESSES,
     ),
     Rule(
+        "networking.binPacking",
+        "No bin packing scheduler policy detected (advisory)",
+        CONFIG,
+        _is_false,
+        harnesses=frozenset({"k8s"}),
+    ),
+    Rule(
         "networking.gangScheduling",
         "No gang scheduler detected for all-or-nothing distributed job placement",
         MISSING,
@@ -2065,6 +2072,7 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "nccl_topo_file.status": "nccl-topo-file-container",
     "nccl_ib_qps.status": "nccl-ib-qps-entropy",
     "networking.topologyConfigured": "topology-conf",
+    "networking.binPacking": "bin-packing",
     "networking.gangScheduling": "gang-scheduling",
     "networking.hcaNamingValid": "hca-naming",
     "networking.loadBalancer.type": "load-balancer",
@@ -2638,6 +2646,12 @@ def _finding_guidance(
         recommendation = (
             "Add provider-defined block, rack, and host topology labels, then "
             "configure the workload scheduler to use them for distributed GPU jobs."
+        )
+    elif rule.key == "networking.binPacking":
+        detected = "No Volcano binpack plugin, KAI binpack placement, or MostAllocated scoring was detected."
+        recommendation = (
+            "Enable a least-free-first scheduler policy, such as the Volcano "
+            "binpack plugin, to reduce GPU fragmentation."
         )
     elif rule.key == "networking.ingress.controller" and not _status_is("unknown")(value):
         detected = "No IngressClass, known ingress namespace, or GatewayClass was found."

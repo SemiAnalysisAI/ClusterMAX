@@ -2145,6 +2145,26 @@ if [[ "${TOPO_REGION_NODES:-0}" -gt 0 || "${TOPO_ZONE_NODES:-0}" -gt 0 ]]; then
 fi
 
 # ---------------------------------------------------------------------------
+# 9. Bin packing: KAI placementStrategy (binpack by default), kube-scheduler MostAllocated
+# ---------------------------------------------------------------------------
+KAI_BINPACK=$(kubectl get schedulingshards.kai.scheduler -o json 2>/dev/null \
+    | jq '[.items[]? | select((.spec.placementStrategy.gpu // "binpack") == "binpack")] | length' 2>/dev/null || true)
+if [[ "${KAI_BINPACK:-0}" -gt 0 ]]; then
+    BIN_PACKING="true"; BINPACK_MECHANISMS+=("kai-binpack")
+    print_info "KAI Scheduler GPU placementStrategy binpack on ${KAI_BINPACK} SchedulingShard(s)"
+fi
+BINPACK_CM_READ="true"
+BINPACK_CM_JSON=$(kubectl get configmap -A -o json 2>/dev/null) || BINPACK_CM_READ="false"
+if printf '%s' "$BINPACK_CM_JSON" | jq -e '[.items[]?.data // {} | .[] | select(test("KubeSchedulerConfiguration") and test("MostAllocated"))] | length > 0' >/dev/null 2>&1; then
+    BIN_PACKING="true"; BINPACK_MECHANISMS+=("kube-scheduler-mostallocated")
+    print_info "KubeSchedulerConfiguration uses NodeResourcesFit MostAllocated scoring"
+fi
+# Unreadable scheduler config cannot prove bin packing is absent.
+BIN_PACKING_JSON="$BIN_PACKING"
+[[ "$BIN_PACKING" != "true" && -z "$VOLCANO_CONF" && "$BINPACK_CM_READ" != "true" ]] && BIN_PACKING_JSON='"unknown"'
+unset BINPACK_CM_JSON
+
+# ---------------------------------------------------------------------------
 # Summary + remediation
 # ---------------------------------------------------------------------------
 # De-duplicate mechanism lists.
@@ -4017,7 +4037,7 @@ JSON_OUTPUT=$(cat <<EOF
     "topologyMechanisms": ${TOPOLOGY_MECHANISMS_JSON:-[]},
     "gangScheduling": $(json_bool_or_unknown "${GANG_SCHEDULING:-false}"),
     "gangMechanisms": ${GANG_MECHANISMS_JSON:-[]},
-    "binPacking": ${BIN_PACKING:-false},
+    "binPacking": ${BIN_PACKING_JSON:-false},
     "binPackMechanisms": ${BINPACK_MECHANISMS_JSON:-[]}
   },
   "security": {

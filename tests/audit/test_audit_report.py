@@ -783,7 +783,7 @@ class AuditReportTests(unittest.TestCase):
 
         rendered = audit_report.format_check_specs(checks)
 
-        self.assertIn("[networking] Networking (10 checks)", rendered)
+        self.assertIn("[networking] Networking (11 checks)", rendered)
         self.assertIn("networking.hcaNamingValid", rendered)
         self.assertNotIn("[hardware]", rendered)
 
