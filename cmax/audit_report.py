@@ -220,6 +220,7 @@ _PASS_ASSESSMENTS = {
     "software.cudaVisibleDevicesStatus": (
         "The scheduler assigned CUDA devices to the audited worker environment."
     ),
+    "gpus.driverVersion": "The worker reports a loaded GPU driver version.",
     "gpus.gdrcopy.installed": "GDRCopy is installed.",
     "gpus.gpuDirectRdmaPath.nvidiaPeermemLegacy": (
         "The deprecated nvidia_peermem path is not in use."

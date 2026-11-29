@@ -26,7 +26,6 @@ audit_findings = bashtest.load_python_script(AUDIT_SCRIPTS / "audit_findings.py"
 KNOWN_GAPS = frozenset(
     {
         "resource-limits",  # resourceLimits.* is collected
-        "gpu-drivers",
         "vcluster-tenancy",
     }
 )

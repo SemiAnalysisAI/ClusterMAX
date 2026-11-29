@@ -1632,6 +1632,12 @@ build_audit_json() {
     grafana_head_json=$(json_bool_or_unknown "${GRAFANA_HEAD_NODE_DETECTED:-}")
     grafana_worker_json=$(json_bool_or_unknown "${GRAFANA_WORKER_NODE_DETECTED:-}")
     [[ -n "$security_version_audit_json" ]] || security_version_audit_json="{}"
+    # gpus.driverVersion is vendor-neutral; AMD hosts have no NVIDIA reading.
+    local gpu_driver_json="${DRIVER_VERSION:-unknown}"
+    if [[ "$gpu_driver_json" == unknown && "${AMD_GPUS_PRESENT:-false}" == true \
+        && -n "${WORKER_AMD_DRIVER_VERSION:-}" ]]; then
+        gpu_driver_json="$WORKER_AMD_DRIVER_VERSION"
+    fi
     security_advisory_json=$(build_security_advisory_json \
         --host-facts "${WORKER_CHECK_OUTPUT:-}" \
         --bad-epoll-os "${WORKER_OS_ID:-unknown}" \
@@ -1707,7 +1713,8 @@ build_audit_json() {
     "totalMemoryGB": ${GPU_TOTAL_MEMORY_GB:-0},
     "model": "${GPU_MODEL}",
     "memoryMB": "${GPU_MEMORY:-0}",
-    "driverVersion": "${DRIVER_VERSION}",
+    "driverVersion": "${gpu_driver_json}",
+    "pciDeviceCount": "${WORKER_GPU_PCI_COUNT:-unknown}",
     "cudaVersion": "${CUDA_VERSION}",
     "gpuDirectRdma": ${GPUDIRECT_RDMA},
     "gpuDirectRdmaPath": {

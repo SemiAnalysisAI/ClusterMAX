@@ -130,6 +130,7 @@ _CHECK_ANCHORS = {
     "software.perf.installed": "monitoring",
     "software.perf.perfEventParanoid": "monitoring",
     "software.perf.kptrRestrict": "monitoring",
+    "gpus.driverVersion": _LIFECYCLE_DRIVERS,
     "gpus.gdrcopy.installed": _LIFECYCLE_GPU_DIRECT,
     "gpus.gpuDirectRdmaPath": _LIFECYCLE_GPU_DIRECT,
     "gpus.gpuDirectRdmaPath.nvidiaPeermemLegacy": _LIFECYCLE_GPU_DIRECT,
