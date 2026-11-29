@@ -773,6 +773,21 @@ RULES: tuple[Rule, ...] = (
         _status_is("unknown"),
         harnesses=frozenset({"k8s"}),
     ),
+    # Tenant workloads on host-synced vCluster nodes share the host node pool.
+    Rule(
+        "provider.vclusterTenancy.mode",
+        "vCluster tenant runs on nodes synced from the host cluster; tenants do not get dedicated nodes",
+        MISSING,
+        _status_is("host-nodes"),
+        harnesses=frozenset({"k8s"}),
+    ),
+    Rule(
+        "provider.vclusterTenancy.mode",
+        "vCluster worker-node mode could not be determined",
+        CONFIG,
+        _status_is("unknown"),
+        harnesses=frozenset({"k8s"}),
+    ),
     # --- Advisory-backed host security versions -------------------------
     Rule(
         "securityVersions.nvidiaDriver.status",
@@ -2101,6 +2116,7 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "k8s_scheduling.status": None,
     "operators.gpuOperator.installed": "gpu-operator",
     "operators.workloadSchedulers": "workload-schedulers",
+    "provider.vclusterTenancy.mode": "dedicated-tenant-nodes",
     # CLI-only until the criteria catalog has a Slinky placement criterion.
     "slurm.slinkyControllerSeparate": None,
     # CLI-only until the criteria catalog has a Slurm job isolation criterion.
@@ -2499,6 +2515,14 @@ def _finding_guidance(
                 "ConstrainDevices value from cgroup.conf."
             )
         return detected, recommendation, (), ()
+    if rule.key == "provider.vclusterTenancy.mode":
+        tenancy = nested_get(audit, "provider", "vclusterTenancy", default={})
+        signals = tenancy.get("signals") if isinstance(tenancy, dict) else None
+        detected = f"mode={value}; signals: " + (", ".join(map(str, signals or [])) or "none")
+        return detected, (
+            "Give each tenant its own worker nodes, networking and storage, for "
+            "example vCluster private nodes or Standalone."
+        ), (), ()
     component, observed, minimum = _version_context(audit, rule.key)
     component_name = _COMPONENT_NAMES.get(component, component)
     if (

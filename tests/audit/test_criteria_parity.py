@@ -23,11 +23,7 @@ from cmax import audit_profiles, audit_report, criteria_links, security  # noqa:
 audit_findings = bashtest.load_python_script(AUDIT_SCRIPTS / "audit_findings.py", "audit_findings_criteria_parity")
 
 
-KNOWN_GAPS = frozenset(
-    {
-        "vcluster-tenancy",
-    }
-)
+KNOWN_GAPS: frozenset[str] = frozenset()
 
 
 class CriteriaParityTests(unittest.TestCase):

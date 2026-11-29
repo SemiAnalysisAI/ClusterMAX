@@ -864,9 +864,9 @@
       ]
     },
     {
-      "id": "vcluster-tenancy",
-      "label": "Host visibility (no vCluster opacity)",
-      "category": "Access & Identity",
+      "id": "dedicated-tenant-nodes",
+      "label": "Dedicated tenant nodes",
+      "category": "Security",
       "coverage": "audit",
       "harnesses": [
         "k8s"

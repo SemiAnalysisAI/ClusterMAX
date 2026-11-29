@@ -488,6 +488,28 @@ print_info "Context: ${CURRENT_CONTEXT}"
 print_info "Cluster Name: ${CLUSTER_NAME}"
 print_info "API Server: ${CLUSTER_SERVER}"
 
+# External IdP from the kubeconfig user. API server OIDC flags are not visible
+# to a tenant (and vCluster Platform SSO does not use them), so read how this
+# kubeconfig authenticates: an OIDC auth-provider or an exec plugin that signs
+# in through an IdP counts; static tokens and client certificates do not.
+KUBECONFIG_USER_JSON=$(kubectl config view --minify -o json 2>/dev/null | jq -c '.users[0].user // {}' 2>/dev/null || echo '{}')
+IDP_DETECTED="false"
+IDP_TYPE=""
+KUBECONFIG_AUTH_PROVIDER=$(echo "$KUBECONFIG_USER_JSON" | jq -r '.["auth-provider"].name // ""' 2>/dev/null)
+KUBECONFIG_EXEC=$(echo "$KUBECONFIG_USER_JSON" | jq -r 'if .exec then ([.exec.command // ""] + (.exec.args // [])) | join(" ") else "" end' 2>/dev/null)
+if [[ "$KUBECONFIG_AUTH_PROVIDER" == "oidc" ]]; then
+    IDP_DETECTED="true"; IDP_TYPE="oidc"
+elif [[ -n "$KUBECONFIG_EXEC" ]]; then
+    case "$KUBECONFIG_EXEC" in
+        *oidc-login*|*pinniped*|*teleport*|*tsh\ *) IDP_DETECTED="true"; IDP_TYPE="oidc-exec" ;;
+        *vcluster*platform*|*loft*) IDP_DETECTED="true"; IDP_TYPE="vcluster-platform" ;;
+        *aws*eks*|*aws-iam-authenticator*) IDP_DETECTED="true"; IDP_TYPE="aws-iam" ;;
+        *gke-gcloud-auth-plugin*) IDP_DETECTED="true"; IDP_TYPE="google" ;;
+        *kubelogin*|*azure*) IDP_DETECTED="true"; IDP_TYPE="azure-ad" ;;
+    esac
+fi
+print_info "Kubeconfig auth: ${IDP_TYPE:-static credential}"
+
 print_section "Client Tooling and RBAC"
 HELM_INSTALLED="false"
 HELM_VERSION="not-found"
@@ -835,22 +857,40 @@ if kubectl get namespace castai-agent &>/dev/null 2>&1; then
 fi
 
 # vCluster (loft.sh) virtual-cluster tenancy
-# A vCluster tenant runs a virtual control plane on top of a host cluster, so
-# host-level operators (GPU/Network), BIOS/ACS, and apiserver OIDC config are
-# not visible from the tenant kubeconfig. Detect it and record those caveats so
-# downstream verdicts can be qualified rather than reported as "absent".
+# A vCluster tenant gets its own virtual control plane. What matters for grading
+# is where its workloads run, so classify the worker-node mode:
+#   host-nodes - worker nodes are synced from the host cluster (vCluster shared
+#                nodes, or dedicated host nodes picked by a node selector). The
+#                tenant shares the host kernel pool, CNI and CSI.
+#   private    - vCluster private nodes or Standalone: real nodes joined to the
+#                tenant control plane with their own CNI and CSI. vCluster turns
+#                host <-> virtual syncing off in this mode, so the host-sync
+#                markers below are absent.
+#   none       - no vCluster evidence.
+# Dedicated host nodes look the same as shared host nodes from inside the tenant
+# (both are synced host nodes), so both report host-nodes.
 VCLUSTER_DETECTED="false"
+VCLUSTER_MODE="none"
 VCLUSTER_MANAGED_BY=""
 VCLUSTER_TENANT_NAME=""
 VCLUSTER_SIGNALS=()
 VCLUSTER_CAVEATS=()
 
-# Canonical loft.sh marker on synced node objects.
+# Host-sync markers. The vCluster node syncer sets vcluster.loft.sh/managed-by
+# on every node it copies from the host, fake nodes carry
+# vcluster.loft.sh/fake-node and a v1.19.1 kubelet, and synced nodes keep their
+# host taints in the vcluster.loft.sh/original-taints annotation.
 VCLUSTER_MANAGED_BY=$(echo "$NODES_JSON" | jq -r '[.items[].metadata.labels["vcluster.loft.sh/managed-by"] // empty] | first // ""')
+VCLUSTER_HOST_SYNC_KEYS=$(echo "$NODES_JSON" | jq -r '[.items[] | (.metadata.labels // {}), (.metadata.annotations // {}) | keys[] | select(. == "vcluster.loft.sh/managed-by" or . == "vcluster.loft.sh/fake-node" or . == "vcluster.loft.sh/original-taints")] | unique | .[]' 2>/dev/null)
+VCLUSTER_FAKE_KUBELET=$(echo "$NODES_JSON" | jq -r '[.items[] | select((.metadata.labels // {})["vcluster.loft.sh/fake-node"] == "true" or .status.nodeInfo.kubeletVersion == "v1.19.1")] | length' 2>/dev/null)
 # Any vcluster.loft.sh/* label or annotation key on a node.
 VCLUSTER_LOFT_KEYS=$(echo "$NODES_JSON" | jq -r '[.items[] | (.metadata.labels // {}), (.metadata.annotations // {}) | keys[] | select(startswith("vcluster.loft.sh"))] | unique | .[]' 2>/dev/null)
 # Vendor tenant-name label, e.g. v2.k8s.vessl.ai/vcluster-tenant-name.
 VCLUSTER_TENANT_NAME=$(echo "$NODES_JSON" | jq -r '[.items[].metadata.labels // {} | to_entries[] | select(.key | endswith("vcluster-tenant-name")) | .value] | first // ""')
+# vCluster sets a vcluster:// provider ID on private and Standalone nodes, which
+# carry no vcluster.loft.sh labels.
+VCLUSTER_PROVIDER_IDS=$(echo "$NODES_JSON" | jq -r '[.items[] | select((.spec.providerID // "") | startswith("vcluster://"))] | length' 2>/dev/null)
+[[ "${VCLUSTER_PROVIDER_IDS:-0}" =~ ^[1-9][0-9]*$ ]] || VCLUSTER_PROVIDER_IDS=0
 
 if [[ -n "$VCLUSTER_MANAGED_BY" ]]; then
     VCLUSTER_SIGNALS+=("label:vcluster.loft.sh/managed-by=${VCLUSTER_MANAGED_BY}")
@@ -860,9 +900,13 @@ if [[ -n "$VCLUSTER_LOFT_KEYS" ]]; then
         [[ -n "$k" && "$k" != "vcluster.loft.sh/managed-by" ]] && VCLUSTER_SIGNALS+=("key:${k}")
     done <<< "$VCLUSTER_LOFT_KEYS"
 fi
+if [[ "${VCLUSTER_FAKE_KUBELET:-0}" =~ ^[0-9]+$ ]] && (( VCLUSTER_FAKE_KUBELET > 0 )); then
+    VCLUSTER_SIGNALS+=("fake-nodes:${VCLUSTER_FAKE_KUBELET}")
+fi
 if [[ -n "$VCLUSTER_TENANT_NAME" ]]; then
     VCLUSTER_SIGNALS+=("label:*vcluster-tenant-name=${VCLUSTER_TENANT_NAME}")
 fi
+(( VCLUSTER_PROVIDER_IDS > 0 )) && VCLUSTER_SIGNALS+=("provider-id:vcluster:// nodes=${VCLUSTER_PROVIDER_IDS}")
 
 # Corroborating (not sole-trigger) signal: virtual control plane minor ahead of
 # node kubelet minor. Normal upgrade skew is <= 1, so only flag a gap of >= 1
@@ -872,24 +916,68 @@ if [[ "$K8S_MINOR" =~ ^[0-9]+$ && "$NODE_KUBELET_MINOR" =~ ^[0-9]+$ ]] && (( K8S
     VCLUSTER_SIGNALS+=("version-skew:server-minor-${K8S_MINOR}-vs-kubelet-minor-${NODE_KUBELET_MINOR}")
 fi
 
+# Private-node evidence: the tenant runs its own CNI and kube-proxy on its own
+# nodes, and vCluster tunnels control-plane traffic to them with konnectivity.
+# Recorded as signals only; konnectivity alone is also used by GKE and others.
+# Standalone runs flannel in its own kube-flannel namespace, so list all namespaces.
+CLUSTER_DS=$(kubectl get daemonsets -A -o jsonpath='{.items[*].metadata.name}' 2>/dev/null || true)
+KUBE_SYSTEM_DEPLOY=$(kubectl get deployments -n kube-system -o jsonpath='{.items[*].metadata.name}' 2>/dev/null || true)
+VCLUSTER_TENANT_CNI=""
+for ds in $CLUSTER_DS; do
+    case "$ds" in
+        *flannel*|*calico*|*cilium*|*kube-router*|*weave*|*canal*) VCLUSTER_TENANT_CNI="$ds" ;;
+    esac
+done
+VCLUSTER_TENANT_KUBE_PROXY="false"
+[[ " $CLUSTER_DS " == *" kube-proxy "* ]] && VCLUSTER_TENANT_KUBE_PROXY="true"
+VCLUSTER_KONNECTIVITY="false"
+[[ " $CLUSTER_DS $KUBE_SYSTEM_DEPLOY " == *" konnectivity-agent "* ]] && VCLUSTER_KONNECTIVITY="true"
+
 # Trigger on loft.sh evidence or a vendor tenant-name label; version skew alone
 # is recorded but never the sole trigger.
-if [[ -n "$VCLUSTER_MANAGED_BY" || -n "$VCLUSTER_LOFT_KEYS" || -n "$VCLUSTER_TENANT_NAME" ]]; then
+if [[ -n "$VCLUSTER_LOFT_KEYS" || -n "$VCLUSTER_TENANT_NAME" ]] || (( VCLUSTER_PROVIDER_IDS > 0 )); then
     VCLUSTER_DETECTED="true"
+fi
+if [[ -n "$VCLUSTER_HOST_SYNC_KEYS" ]] || { [[ "${VCLUSTER_FAKE_KUBELET:-0}" =~ ^[0-9]+$ ]] && (( VCLUSTER_FAKE_KUBELET > 0 )); }; then
+    VCLUSTER_DETECTED="true"
+    VCLUSTER_MODE="host-nodes"
+elif [[ "$VCLUSTER_DETECTED" == "true" ]]; then
+    # vCluster evidence without host-sync markers: private nodes when the nodes
+    # carry a vcluster:// provider ID or the tenant runs its own CNI.
+    if [[ -n "$VCLUSTER_TENANT_CNI" ]] || (( VCLUSTER_PROVIDER_IDS > 0 )); then
+        VCLUSTER_MODE="private"
+    else
+        VCLUSTER_MODE="unknown"
+    fi
+fi
+if [[ "$VCLUSTER_DETECTED" == "true" ]]; then
+    [[ -n "$VCLUSTER_TENANT_CNI" ]] && VCLUSTER_SIGNALS+=("tenant-cni:${VCLUSTER_TENANT_CNI}")
+    [[ "$VCLUSTER_TENANT_KUBE_PROXY" == "true" ]] && VCLUSTER_SIGNALS+=("tenant-kube-proxy")
+    [[ "$VCLUSTER_KONNECTIVITY" == "true" ]] && VCLUSTER_SIGNALS+=("konnectivity-agent")
+fi
+
+# Without readable nodes the node evidence is absent, so the mode is unknown.
+if [[ "$VCLUSTER_DETECTED" != "true" ]] && ! echo "$NODES_JSON" | jq -e '(.items // []) | length > 0' >/dev/null 2>&1; then
+    VCLUSTER_MODE="unknown"
+fi
+
+if [[ "$VCLUSTER_DETECTED" == "true" ]]; then
     if [[ "$PROVIDER" == "unknown" ]]; then
         PROVIDER="vCluster tenant"
     else
         PROVIDER="$PROVIDER + vCluster"
     fi
     if [[ -n "$VCLUSTER_TENANT_NAME" ]]; then
-        PROVIDER_DETAILS="${PROVIDER_DETAILS} (vCluster tenant: ${VCLUSTER_TENANT_NAME})"
+        PROVIDER_DETAILS="${PROVIDER_DETAILS} (vCluster tenant: ${VCLUSTER_TENANT_NAME}, nodes: ${VCLUSTER_MODE})"
     else
-        PROVIDER_DETAILS="${PROVIDER_DETAILS} (vCluster tenant)"
+        PROVIDER_DETAILS="${PROVIDER_DETAILS} (vCluster tenant, nodes: ${VCLUSTER_MODE})"
     fi
     add_signal "vcluster-detected"
-    VCLUSTER_CAVEATS+=("Host-level operators (GPU Operator, Network Operator) run in the host cluster and are not visible from this tenant.")
+    add_signal "vcluster-mode-${VCLUSTER_MODE}"
+    if [[ "$VCLUSTER_MODE" == "host-nodes" ]]; then
+        VCLUSTER_CAVEATS+=("Worker nodes are synced from the host cluster, so this tenant shares the host CNI, CSI and node pool. Host GPU Operator and Network Operator are not visible from this tenant.")
+    fi
     VCLUSTER_CAVEATS+=("BIOS / ACS and other host firmware settings are not assessable from the tenant.")
-    VCLUSTER_CAVEATS+=("API server authentication (OIDC / SSO) is fronted by vCluster and not visible from the tenant.")
 fi
 
 print_section "Provider Detection"
@@ -910,6 +998,7 @@ if [[ "$VCLUSTER_DETECTED" != "true" ]]; then
     print_info "No virtual-cluster tenant detected"
 else
     print_info "Virtual-cluster tenant detected${VCLUSTER_TENANT_NAME:+ (tenant: ${VCLUSTER_TENANT_NAME})}"
+    print_info "Worker-node mode: ${VCLUSTER_MODE}"
     for sig in "${VCLUSTER_SIGNALS[@]}"; do
         print_detail "• ${sig}"
     done
@@ -3844,6 +3933,7 @@ JSON_OUTPUT=$(cat <<EOF
     "rafayManaged": ${RAFAY_DETECTED:-false},
     "vclusterTenancy": {
       "detected": ${VCLUSTER_DETECTED:-false},
+      "mode": "${VCLUSTER_MODE:-none}",
       "tenantName": "${VCLUSTER_TENANT_NAME}",
       "managedBy": "${VCLUSTER_MANAGED_BY}",
       "signals": $( [[ ${#VCLUSTER_SIGNALS[@]} -gt 0 ]] && printf '%s\n' "${VCLUSTER_SIGNALS[@]}" | jq -R . | jq -s . || echo '[]' ),
@@ -3870,6 +3960,10 @@ JSON_OUTPUT=$(cat <<EOF
     "rbac": {
       "summary": "${KUBECTL_RBAC_SUMMARY}",
       "checks": ${KUBECTL_AUTH_JSON}
+    },
+    "externalIdp": {
+      "detected": ${IDP_DETECTED:-false},
+      "type": "${IDP_TYPE}"
     }
   },
   "slurm": {
