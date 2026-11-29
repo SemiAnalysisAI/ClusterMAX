@@ -81,7 +81,7 @@ def _run_detection(namespaces: set[str], deployments: dict | None, crd: bool) ->
     ])
     kubectl = (
         'case "$1 $2" in\n'
-        '  "get namespace") [[ " $CMAX_NS " == *" $3 "* ]] ;;\n'
+        '  "get pods") [[ " $CMAX_NS " == *" $4 "* ]] && echo pod/x ;;\n'
         '  "get deployments") [[ -n "$CMAX_DEPLOYS" ]] && printf "%s" "$CMAX_DEPLOYS" ;;\n'
         '  "api-resources "*) [[ "$CMAX_CRD" == 1 ]] && echo nicclusterpolicies ;;\n'
         '  *) true ;;\n'
@@ -109,6 +109,10 @@ def _deploy(namespace: str, image: str) -> dict:
 def test_detects_operator_in_known_namespace() -> None:
     assert _run_detection({"nvidia-network-operator"}, {"items": []}, False) == {
         "NS": "nvidia-network-operator", "INSTALLED": "true"}
+
+
+def test_empty_leftover_namespace_is_false() -> None:
+    assert _run_detection(set(), {"items": []}, False)["INSTALLED"] == "false"
 
 
 def test_detects_operator_deployment_in_custom_namespace() -> None:
