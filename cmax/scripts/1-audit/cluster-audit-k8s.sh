@@ -1723,17 +1723,29 @@ print_header "5. NETWORK OPERATOR & RDMA CONFIGURATION"
 # Network Operator detection
 NETWORK_NS=""
 NETWORK_OPERATOR_VERSION=""
+NET_OP_DEPLOY_READ="true"
 for ns in network-operator nvidia-network-operator mellanox; do
     if kubectl get namespace "$ns" &>/dev/null 2>&1; then
         NETWORK_NS="$ns"
         break
     fi
 done
+# Custom Helm namespaces: find the operator Deployment by its image anywhere.
+if [[ -z "$NETWORK_NS" ]]; then
+    if NET_OP_DEPLOYS=$(kubectl get deployments -A -o json 2>/dev/null); then
+        NETWORK_NS=$(echo "$NET_OP_DEPLOYS" | jq -r '[.items[] | select([.spec.template.spec.containers[]?.image // ""] | any(test("/network-operator[:@]"))) | .metadata.namespace] | first // empty' 2>/dev/null || true)
+    else
+        NET_OP_DEPLOY_READ="false"
+    fi
+fi
 
 if [[ -z "$NETWORK_NS" ]]; then
     if kubectl api-resources 2>/dev/null | grep -q "nicclusterpolicies"; then
-        NETWORK_OPERATOR_INSTALLED="partial"
-        print_warn "NicClusterPolicy CRD exists but no namespace"
+        NETWORK_OPERATOR_INSTALLED="unknown"
+        print_warn "NicClusterPolicy CRD exists but no operator Deployment was found"
+    elif [[ "$NET_OP_DEPLOY_READ" != "true" ]]; then
+        NETWORK_OPERATOR_INSTALLED="unknown"
+        print_warn "Network Operator not verifiable (cannot list Deployments cluster-wide)"
     else
         NETWORK_OPERATOR_INSTALLED="false"
         print_warn "Network Operator not detected"
@@ -3804,7 +3816,7 @@ JSON_OUTPUT=$(cat <<EOF
       "image": "${GPU_OPERATOR_IMAGE:-none}"
     },
     "networkOperator": {
-      "installed": $([ "$NETWORK_OPERATOR_INSTALLED" == "true" ] && echo "true" || echo "false"),
+      "installed": $(case "$NETWORK_OPERATOR_INSTALLED" in true) echo true ;; unknown) echo '"unknown"' ;; *) echo false ;; esac),
       "namespace": "${NETWORK_NS:-none}",
       "version": "${NETWORK_OPERATOR_VERSION:-unknown}"
     },

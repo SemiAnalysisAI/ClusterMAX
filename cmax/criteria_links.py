@@ -105,6 +105,7 @@ _CHECK_ANCHORS = {
     "security.sctpSendall.status": _SECURITY_PATCHING,
     "gpu_controls.vboost.status": "lifecycle",
     "networking.rdmaType": "networking",
+    "operators.networkOperator.installed": _LIFECYCLE_DRIVERS,
     "containers.nvidiaContainerToolkit": _LIFECYCLE_DRIVERS,
     "containers.workerCheckOk": "orchestration",
     "containers.pyxisRuntimeWorks": _ORCHESTRATION_PYXIS,

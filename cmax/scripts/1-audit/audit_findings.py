@@ -596,6 +596,15 @@ def _host_gdrdrv_loaded(audit: dict[str, Any]) -> bool:
     return _is_true(nested_get(audit, "gpus", "gdrcopy", "gdrdrvLoaded"))
 
 
+def _vcluster_host_nodes(audit: dict[str, Any]) -> bool:
+    """True when tenant nodes are synced from a vCluster host (older audits: detected)."""
+    tenancy = nested_get(audit, "provider", "vclusterTenancy", default={})
+    if not isinstance(tenancy, dict):
+        return False
+    mode = str(tenancy.get("mode") or "").strip().lower()
+    return mode == "host-nodes" if mode else _is_true(tenancy.get("detected"))
+
+
 def _tenant_pod_guidance(
     audit: dict[str, Any], rule: Rule, value: Any
 ) -> tuple[str, str]:
@@ -1554,6 +1563,30 @@ RULES: tuple[Rule, ...] = (
         harnesses=frozenset({"k8s"}),
     ),
     Rule(
+        "operators.networkOperator.installed",
+        "NVIDIA Network Operator not detected",
+        MISSING,
+        _is_false,
+        guard=lambda audit: not _vcluster_host_nodes(audit),
+        harnesses=frozenset({"k8s"}),
+    ),
+    # On host-synced vCluster nodes the host operator is not visible to the tenant.
+    Rule(
+        "operators.networkOperator.installed",
+        "NVIDIA Network Operator not visible from a host-node vCluster tenant",
+        CONFIG,
+        _is_false,
+        guard=_vcluster_host_nodes,
+        harnesses=frozenset({"k8s"}),
+    ),
+    Rule(
+        "operators.networkOperator.installed",
+        "NVIDIA Network Operator presence could not be verified",
+        CONFIG,
+        lambda value: _missing_string(value),
+        harnesses=frozenset({"k8s"}),
+    ),
+    Rule(
         "storage_config.status",
         "Mounted filesystems differ across worker nodes",
         CONFIG,
@@ -1832,6 +1865,7 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "security.sctpSendall.status": "security-sctp-sendall",
     "gpu_controls.vboost.status": None,
     "networking.rdmaType": None,
+    "operators.networkOperator.installed": "network-operator",
     "security.guestKernel.newerInstalled": "guest-kernel-current",
     "security.guestKernel.ubuntuCveStatus": "guest-kernel-current",
     "security.ubuntuNobleKernelMinimum.status": "ubuntu-kernel-minimum-version",
@@ -2100,6 +2134,20 @@ def _finding_guidance(
             "Check the recorded policy against the intended workload. A placement restriction does not establish a provider defect.",
             (), (),
         )
+    if rule.key == "operators.networkOperator.installed":
+        op = nested_get(audit, "operators", "networkOperator", default={})
+        if _is_false(value) and _vcluster_host_nodes(audit):
+            detected = "Tenant nodes are synced from a vCluster host, so a host-cluster Network Operator is not visible to the tenant."
+            recommendation = "Ask the provider for host-cluster evidence of the NVIDIA Network Operator."
+        elif _is_false(value):
+            detected = "No Network Operator namespace or Deployment was found on the cluster."
+            recommendation = "Install the NVIDIA Network Operator to manage IB / RoCE drivers and RDMA device plugins."
+        else:
+            detected = "The audit could not confirm a running Network Operator (no cluster-wide Deployment read access, or a NicClusterPolicy CRD without an operator)."
+            recommendation = "Grant read access to Deployments cluster-wide, or provide evidence of the Network Operator."
+        if isinstance(op, dict) and not _missing_string(op.get("version")):
+            detected = f"{detected} Image: {op['version']}."
+        return detected, recommendation, (), ()
     if rule.key.startswith("tenant_pod_defaults.") or rule.key == "networking.rdmaType":
         detected, recommendation = _tenant_pod_guidance(audit, rule, value)
         return detected, recommendation, (), ()
