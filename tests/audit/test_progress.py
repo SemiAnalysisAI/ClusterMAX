@@ -75,9 +75,12 @@ class PlanExtractionTests(unittest.TestCase):
             self.assertEqual(labels.count('UFM "Secured Bare Metal Cloud" Profile'), 1, harness)
             self.assertEqual(labels.count("Security fleet evidence"), 1, harness)
 
-    def test_k8s_plan_has_each_check_once(self) -> None:
-        labels = [step.label for step in progress.collector_steps(WORKLOAD / "cluster-audit-k8s.sh")]
-        self.assertEqual(len(labels), len(set(labels)))
+    def test_each_plan_has_each_check_once(self) -> None:
+        for harness in ("k8s", "slurm", "standalone"):
+            steps = progress.collector_steps(WORKLOAD / f"cluster-audit-{harness}.sh")
+            self.assertEqual(sum(step.label == "GPU Inventory …" for step in steps), harness != "k8s")
+            labels = [(step.group, step.label) for step in steps]
+            self.assertEqual(len(labels), len(set(labels)), harness)
 
     def test_standalone_plan_excludes_scheduler_checks(self) -> None:
         labels = {
@@ -90,7 +93,7 @@ class PlanExtractionTests(unittest.TestCase):
         self.assertTrue(
             {
                 "Host Summary",
-                "GPU Inventory (HEAD NODE FALLBACK - check unavailable)",
+                "GPU Inventory …",
                 "Monitoring Stack",
             }.issubset(labels)
         )

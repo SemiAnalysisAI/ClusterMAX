@@ -335,7 +335,7 @@ def collector_steps(script: Path | str) -> list[Step]:
     """Read the ordered check plan out of a collector script's source.
 
     A shared helper that prints its own section is planned where the collector
-    calls it.
+    calls it, and a section printed from alternate branches is planned once.
     """
     script = Path(script)
     text = script.read_text(errors="replace")
@@ -352,10 +352,14 @@ def collector_steps(script: Path | str) -> list[Step]:
         calls = [(m.start(), *s[1:]) for m in call.finditer(text) for s in helpers[m.group(1)]]
     steps: list[Step] = []
     group = ""
+    seen = set()
     for _, kind, label in sorted(_sections(text) + calls, key=lambda s: s[0]):
         if kind == "header":
             group = label
             continue
+        if (group, label) in seen:
+            continue
+        seen.add((group, label))
         steps.append(
             Step(group=group, label=_display_label(label), pattern=_label_pattern(label))
         )
