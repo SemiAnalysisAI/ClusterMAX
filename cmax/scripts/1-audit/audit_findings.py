@@ -1345,6 +1345,13 @@ RULES: tuple[Rule, ...] = (
         harnesses=SCALE_OUT_HARNESSES,
     ),
     Rule(
+        "networking.gangScheduling",
+        "No gang scheduler detected for all-or-nothing distributed job placement",
+        MISSING,
+        _is_false,
+        harnesses=frozenset({"k8s"}),
+    ),
+    Rule(
         "networking.hcaNamingValid",
         "Non-standard HCA / NIC device naming",
         CONFIG,
@@ -1964,6 +1971,7 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "nccl_topo_file.status": "nccl-topo-file-container",
     "nccl_ib_qps.status": "nccl-ib-qps-entropy",
     "networking.topologyConfigured": "topology-conf",
+    "networking.gangScheduling": "gang-scheduling",
     "networking.hcaNamingValid": "hca-naming",
     "networking.loadBalancer.type": "load-balancer",
     "networking.ncclAutoConfig": "nccl-autoconfig",
@@ -2486,6 +2494,15 @@ def _finding_guidance(
             "into it. If the tracker lists no fix for this kernel package (for "
             "example, an end-of-life kernel), move to a supported kernel series "
             "that has the fix."
+        )
+    elif rule.key == "networking.gangScheduling":
+        detected = (
+            "No gang scheduler was found (Volcano gang plugin, Kueue, NVIDIA KAI, "
+            "scheduler-plugins coscheduling, or native Kubernetes gang scheduling)."
+        )
+        recommendation = (
+            "Install a gang scheduler so distributed GPU jobs schedule all-or-nothing "
+            "instead of holding partial allocations."
         )
     elif rule.key == "healthChecks.prologFast":
         sec = nested_get(audit, "healthChecks", "prologRuntimeSec")
