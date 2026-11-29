@@ -11,17 +11,12 @@ _SECURITY_PATCHING = (
     "minimum-version-covering-the-gpu-driver-container-runtime-nic-and-dpu-"
     "firmware-and-host-packages"
 )
-_SECURITY_CONTAINER_TOOLKIT = (
-    "security-updated-nvidia-container-toolkit-preventing-cve-2024-0132-and-"
-    "related-vulnerabilities"
-)
 _SECURITY_ESCALATION = (
     "security-protection-against-container-escalation-vulnerabilities"
 )
 _SECURITY_ISOLATION = (
-    "security-strong-isolation-between-tenants-not-namespaces-or-container-"
-    "only-isolation-i-e-use-vcluster-private-nodes-instead-of-vcluster-shared-"
-    "nodes"
+    "security-strong-isolation-between-tenants-namespace-or-container-only-"
+    "isolation-is-not-enough-and-vcluster-tenancy-is-not-accepted"
 )
 _SECURITY_UFM = (
     "security-infiniband-csps-enable-the-ufm-secured-bare-metal-cloud-profile-"
@@ -70,9 +65,9 @@ _MONITORING_SACCT = (
 # requirement is an exact match.
 _CHECK_ANCHORS = {
     "securityVersions.amdDriver.status": _SECURITY_PATCHING,
-    "qemu-virtio-serial": "security-qemu-virtio-serial",
-    "vmscape": "security-vmscape",
-    "observability-isolation": "security-observability-isolation",
+    "qemu-virtio-serial": _SECURITY_ISOLATION,
+    "vmscape": _SECURITY_ISOLATION,
+    "observability-isolation": _SECURITY_ISOLATION,
     "thp_madvise.status": "lifecycle",
     "static_hugepages.status": "lifecycle",
     "hugepage_allocation.status": "lifecycle",
@@ -86,7 +81,7 @@ _CHECK_ANCHORS = {
     "tenant_pod_defaults.checks.gdrcopyDevice.status": _LIFECYCLE_GPU_DIRECT,
     "tenant_pod_defaults.checks.tunedPodAdmission.status": "orchestration",
     "securityVersions.nvidiaDriver.status": _SECURITY_PATCHING,
-    "securityVersions.nvidiaContainerToolkit.status": _SECURITY_CONTAINER_TOOLKIT,
+    "securityVersions.nvidiaContainerToolkit.status": _SECURITY_PATCHING,
     "securityVersions.cudaToolkit.status": _SECURITY_PATCHING,
     "securityVersions.runc.status": _SECURITY_PATCHING,
     "securityVersions.containerd.status": _SECURITY_PATCHING,
