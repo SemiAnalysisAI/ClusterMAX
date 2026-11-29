@@ -98,7 +98,6 @@ def test_grant_has_cluster_scope_without_namespace_flag(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "kubectl",
     [
-        "exit 1",                                 # API error, no answer
         "printf 'no - RBAC: access denied\\n'; exit 1",  # authorizer reason
         "printf 'no\\r\\n'; exit 1",              # CRLF output
         "printf '\"quoted\\\\\\n'; exit 1",       # never spliced raw into JSON
@@ -109,3 +108,21 @@ def test_unusual_answers_stay_valid_json_and_denied(tmp_path: Path, kubectl: str
     assert len(parsed) == 1
     assert parsed[0]["allowed"] is False
     assert parsed[0]["result"] in {"no", "\"quoted\\"}
+
+
+def test_unanswered_check_is_unknown_not_denied(tmp_path: Path) -> None:
+    parsed, run = entries(tmp_path, "exit 1", "add_kubectl_auth_check listNodes list nodes")
+    assert parsed[0]["allowed"] is False
+    assert parsed[0]["result"] == "error"
+    assert "SUMMARY=unknown" in run.stdout
+
+
+def test_denial_outranks_unanswered_check(tmp_path: Path) -> None:
+    kubectl = 'if [[ "$3" == list ]]; then exit 1; else echo no; exit 1; fi'
+    _, run = entries(
+        tmp_path,
+        kubectl,
+        "add_kubectl_auth_check createPods create pods --all-namespaces",
+        "add_kubectl_auth_check listNodes list nodes",
+    )
+    assert "SUMMARY=fail" in run.stdout

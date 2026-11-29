@@ -149,6 +149,7 @@ _CHECK_ANCHORS = {
     "access.userManagement": _ORCHESTRATION_USERS,
     "access.sshToComputeNodes": _ORCHESTRATION_SSH,
     "access.externalIdp.detected": _ORCHESTRATION_RBAC,
+    "access.rbac.summary": _ORCHESTRATION_RBAC,
     "access.slurmCommandsOk": "orchestration",
     "access.helm.status": "orchestration",
     "slurm.accounting.sacctAvailable": _MONITORING_SACCT,

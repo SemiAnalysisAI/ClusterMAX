@@ -1442,6 +1442,13 @@ RULES: tuple[Rule, ...] = (
         harnesses=frozenset({"slurm"}),
     ),
     Rule(
+        "access.rbac.summary",
+        "Tenant RBAC denies a core workload action (kubectl auth can-i)",
+        MISSING,
+        _status_is("fail"),
+        harnesses=frozenset({"k8s"}),
+    ),
+    Rule(
         "access.helm.status",
         "helm cannot list releases with the audited kubeconfig",
         MISSING,
@@ -1972,6 +1979,7 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "access.sshToComputeNodes": "ssh-between-nodes",
     "access.externalIdp.detected": "external-idp",
     "access.slurmCommandsOk": "slurm-commands",
+    "access.rbac.summary": "rbac-access",
     "access.helm.status": "helm-access",
     "slurm.accounting.sacctAvailable": "sacct-accounting",
     # Security extension checks merged by audit_report._security_extension_checks.
@@ -2526,6 +2534,18 @@ def _finding_guidance(
         recommendation = (
             "Set `kernel.kptr_restrict=0` on every GPU worker, persist the "
             "setting in the worker sysctl configuration, and run the audit again."
+        )
+    elif rule.key == "access.rbac.summary":
+        checks = nested_get(audit, "access", "rbac", "checks")
+        denied = [
+            f"{c.get('verb')} {c.get('resource')}"
+            for c in (checks if isinstance(checks, list) else [])
+            if isinstance(c, dict) and c.get("result") == "no"
+        ]
+        detected = "kubectl auth can-i denied: " + (", ".join(denied) or "unknown")
+        recommendation = (
+            "Grant the tenant identity RBAC to list nodes and pods and to create "
+            "pods, jobs, PVCs and services, then run the audit again."
         )
     elif rule.severity == VERSION and observed not in (None, ""):
         detected = f"{component_name} {observed}" if component_name else str(observed)

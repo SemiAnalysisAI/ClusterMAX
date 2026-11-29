@@ -538,20 +538,23 @@ add_kubectl_auth_check() {
     local result allowed
     # kubectl auth can-i prints "no" and also exits 1 on a denial, so keep only
     # the first word of its answer. An empty answer (API or client error) is
-    # recorded as "no".
+    # recorded as "error" and leaves the summary unknown unless a check is denied.
     if [[ -n "$scope" ]]; then
         result=$(kubectl auth can-i "$verb" "$resource" "$scope" 2>/dev/null || true)
     else
         result=$(kubectl auth can-i "$verb" "$resource" 2>/dev/null || true)
     fi
     result=$(printf '%s\n' "$result" | awk '{ sub(/\r$/, "") } NF { print $1; exit }')
-    result=${result:-no}
+    result=${result:-error}
     allowed="false"
     if [[ "$result" == "yes" ]]; then
         allowed="true"
         print_info "kubectl auth can-i ${verb} ${resource} ${scope}: yes"
-    else
+    elif [[ "$result" == "no" ]]; then
         KUBECTL_RBAC_SUMMARY="fail"
+        print_warn "kubectl auth can-i ${verb} ${resource} ${scope}: ${result}"
+    else
+        [[ "$KUBECTL_RBAC_SUMMARY" == "fail" ]] || KUBECTL_RBAC_SUMMARY="unknown"
         print_warn "kubectl auth can-i ${verb} ${resource} ${scope}: ${result}"
     fi
     KUBECTL_AUTH_JSON_ENTRIES+=("$(jq -cn \
