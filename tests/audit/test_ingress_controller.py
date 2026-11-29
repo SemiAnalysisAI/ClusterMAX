@@ -34,7 +34,7 @@ def collect(classes: str | None, gateway: str = "", namespace: str = "") -> str:
             "#!/bin/bash\n"
             'case "$2" in\n'
             f"  ingressclass) {'exit 1' if classes is None else f'cat {tmp}/classes.json'} ;;\n"
-            f'  namespace) [[ "$3" == "{namespace or "-"}" ]] ;;\n'
+            f'  pods) [[ "$4" == "{namespace or "-"}" ]] && echo pod/x ;;\n'
             f"  gatewayclass) printf %s '{gateway}' ;;\n"
             "esac\n"
         )
