@@ -169,6 +169,11 @@ def _nvidia_toolkit_confirmed(audit: dict[str, Any]) -> bool:
     return _is_true(nested_get(audit, "containers", "nvidiaContainerToolkit")) or _nvidia_runtime_configured(audit)
 
 
+def _governor_powersave(value: Any) -> bool:
+    """True when any CPU in the comma-joined governor set reports powersave."""
+    return "powersave" in {g.strip().lower() for g in str(value).split(",")}
+
+
 def _numeric_above(threshold: float) -> Callable[[Any], bool]:
     """Failing predicate for numeric sysctl-style fields.
 
@@ -1477,6 +1482,13 @@ RULES: tuple[Rule, ...] = (
         _status_is("true"),
         guard=_pcie_acs_path_resolved,
     ),
+    # --- CPU governor ---------------------------------------------------------
+    Rule(
+        "computeNodeCpu.governors",
+        "CPU frequency governor is powersave on a compute node",
+        CONFIG,
+        _governor_powersave,
+    ),
     # --- Networking / fabric -------------------------------------------------
     # No idle-thermals, fabric-class, or ib-tenant-isolation rules yet: the
     # collectors emit only raw thermal readings (per-class idle ceilings such
@@ -1858,6 +1870,7 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "gpus.gpuDirectRdmaPath": "gpudirect-rdma",
     "gpus.gpuDirectRdmaPath.nvidiaPeermemLegacy": "gpudirect-rdma",
     "gpus.pcieAcs.enabled": "pcie-acs",
+    "computeNodeCpu.governors": "cpu-power-governor",
     "gpu_controls.vboost.allowed": "vboost-control",
     "hbm_memory_exposure.status": None,
     "kubelet_cpu_manager_policy.status": None,
@@ -2372,6 +2385,16 @@ def _finding_guidance(
         recommendation = (
             "Add provider-defined block, rack, and host topology labels, then "
             "configure the workload scheduler to use them for distributed GPU jobs."
+        )
+    elif rule.key == "computeNodeCpu.governors":
+        limit = nested_get(audit, "computeNodeCpu", "packagePowerLimitW")
+        detected = f"CPU frequency governors on the inspected compute node: {value}."
+        if not _missing_string(limit) and str(limit).lower() != "unknown":
+            detected += f" RAPL package power limit: {limit} W."
+        recommendation = (
+            "Set the cpufreq governor to performance on every CPU of every "
+            "compute node, persist it across reboots, and raise the RAPL or "
+            "cTDP package power limit to the CPU's maximum."
         )
     elif rule.key == "software.perf.perfEventParanoid":
         detected = f"kernel.perf_event_paranoid is {value}; the expected value is 1 or lower."

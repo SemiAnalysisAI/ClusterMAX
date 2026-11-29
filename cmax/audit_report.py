@@ -167,6 +167,9 @@ _PASS_ASSESSMENTS = {
     "containers.singularity": "Singularity or Apptainer is installed on the worker.",
     "software.nccl.installed": "NCCL is installed.",
     "software.perf.installed": "perf (Linux performance counters) is installed.",
+    "computeNodeCpu.governors": (
+        "No CPU on the inspected compute node uses the powersave governor."
+    ),
     "software.perf.perfEventParanoid": (
         "perf_event_paranoid permits unprivileged perf profiling."
     ),
@@ -345,6 +348,9 @@ _VERSION_SOURCE_KEYS: dict[str, str] = {
 }
 
 _REPRODUCTION_COMMANDS = {
+    "computeNodeCpu.governors": (
+        "on a compute node: `cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor | sort -u`"
+    ),
     "securityVersions.amdDriver.status": (
         "on the audited worker: compare `/sys/module/amdgpu/{version,srcversion}` "
         "with `modinfo amdgpu`; verify the owning package and its installed-version "
@@ -487,6 +493,11 @@ _REPRODUCTION_COMMANDS = {
 }
 
 _UNVERIFIED_RECOMMENDATIONS = {
+    "computeNodeCpu.governors": (
+        "The compute node exposes no cpufreq governor. Ask the provider to "
+        "attest the governor and package power limit, or run the audit on a "
+        "node with /sys/devices/system/cpu/cpu*/cpufreq readable."
+    ),
     "securityVersions.virtioNetBluefield.exposure": (
         "Complete the BlueField inventory on every GPU host. For each BlueField "
         "device, record whether it uses NIC or DPU mode and record the controller "
