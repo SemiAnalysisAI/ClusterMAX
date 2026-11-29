@@ -44,6 +44,7 @@ _STORAGE_RWX = (
     "storage-storage-integration-with-kubernetes-for-pvcs-storage-class-"
     "including-readwritemany-rwx-pvcs"
 )
+_NETWORKING_IB_ROCE = "networking-infiniband-or-rocev2-support"
 _NETWORKING_TOPOLOGY = "networking-out-of-the-box-slurm-topology-configuration"
 _NETWORKING_NCCL_AUTOCONFIG = (
     "networking-nccl-min-nchannels-nccl-proto-nccl-algo-not-set-auto-"
@@ -107,7 +108,8 @@ _CHECK_ANCHORS = {
     "security.slurmGpuDeviceIsolation.status": _SECURITY_ISOLATION,
     "security.sctpSendall.status": _SECURITY_PATCHING,
     "gpu_controls.vboost.status": "lifecycle",
-    "networking.rdmaType": "networking",
+    "networking.rdmaType": _NETWORKING_IB_ROCE,
+    "networking.nicFabric.computeFabricClass": _NETWORKING_IB_ROCE,
     "operators.networkOperator.installed": _LIFECYCLE_DRIVERS,
     "containers.nvidiaContainerToolkit": _LIFECYCLE_DRIVERS,
     "containers.workerCheckOk": "orchestration",

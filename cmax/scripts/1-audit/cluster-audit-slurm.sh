@@ -2429,6 +2429,11 @@ elif [[ "${WORKER_EFA_LIBFABRIC:-false}" == "true" ]]; then
     print_detail "libfabric efa provider available (EFA tooling installed)"
 fi
 
+# The worker ran and holds no IB, RoCE or EFA NIC: no RDMA compute fabric.
+if [[ "$WORKER_CHECK_OK" == "true" && ${#HCA_DEVICES_LIST[@]} -eq 0 && "$NIC_HAS_EFA" == "false" ]]; then
+    COMPUTE_FABRIC_CLASS="none"
+fi
+
 # Update RDMA_TYPE if EFA is the only fabric present.
 if [[ "$NIC_HAS_EFA" == "true" && "$NIC_HAS_INFINIBAND" == "false" && "$NIC_HAS_ROCE" == "false" ]]; then
     RDMA_TYPE="efa"

@@ -619,6 +619,12 @@ def _tenant_pod_guidance(
     which is exactly the sentence the operator needs to see, so it is carried
     into the finding verbatim.
     """
+    if rule.key == "networking.rdmaType" and rule.severity == MISSING:
+        return (
+            "no InfiniBand, RoCE, EFA or DRA RDMA device is advertised to pods",
+            "Ask the provider to expose the RDMA compute fabric to pods through "
+            "an RDMA device plugin or the NVIDIA Network Operator.",
+        )
     if rule.key == "networking.rdmaType":
         ports = nested_get(audit, "networking", "hostRdma", "activePorts")
         detected = (
@@ -1634,10 +1640,21 @@ RULES: tuple[Rule, ...] = (
         _governor_powersave,
     ),
     # --- Networking / fabric -------------------------------------------------
-    # No fabric-class rule yet: the collectors emit only a real fabric class or
-    # "unknown" (never a "none" fail sentinel), so a rule would never fail. It
-    # stays in the parity KNOWN_GAPS allowlist until the collector emits a
-    # graded verdict field.
+    # fabric-class: "none" means the worker ran and holds no RDMA NIC.
+    Rule(
+        "networking.nicFabric.computeFabricClass",
+        "No RDMA compute fabric (InfiniBand, RoCE or EFA) was found on the worker nodes",
+        MISSING,
+        _status_is("none"),
+        harnesses=frozenset({"slurm"}),
+    ),
+    Rule(
+        "networking.nicFabric.computeFabricClass",
+        "Compute NIC fabric class could not be determined",
+        CONFIG,
+        _status_is("unknown"),
+        harnesses=frozenset({"slurm"}),
+    ),
     # ibTenantIsolation grades the worker's active IB PKey tables.
     Rule(
         "networking.ibTenantIsolation",
@@ -1723,6 +1740,13 @@ RULES: tuple[Rule, ...] = (
         "Tenant pod-spec remedy (CAP_IPC_LOCK with a memory-backed /dev/shm) is blocked or ineffective",
         CONFIG,
         _status_is("warning"),
+        harnesses=frozenset({"k8s"}),
+    ),
+    Rule(
+        "networking.rdmaType",
+        "Kubernetes advertises no RDMA compute fabric (InfiniBand, RoCE, EFA or DRA RDMA devices)",
+        MISSING,
+        _status_is("none"),
         harnesses=frozenset({"k8s"}),
     ),
     Rule(
@@ -2038,7 +2062,8 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "security.kvmSvm.status": "security-kvm-svm",
     "security.sctpSendall.status": "security-sctp-sendall",
     "gpu_controls.vboost.status": None,
-    "networking.rdmaType": None,
+    "networking.rdmaType": "fabric-class",
+    "networking.nicFabric.computeFabricClass": "fabric-class",
     "operators.networkOperator.installed": "network-operator",
     "security.guestKernel.newerInstalled": "guest-kernel-current",
     "security.guestKernel.ubuntuCveStatus": "guest-kernel-current",
@@ -2636,6 +2661,13 @@ def _finding_guidance(
             "example, an end-of-life kernel), move to a supported kernel series "
             "that has the fix."
         )
+    elif rule.key == "networking.nicFabric.computeFabricClass":
+        if rule.severity == MISSING:
+            detected = "The worker node holds no InfiniBand, RoCE or EFA NIC."
+            recommendation = "Provide an RDMA compute fabric (InfiniBand, RoCEv2 or EFA) on the GPU nodes."
+        else:
+            detected = "The compute NICs could not be classified as InfiniBand, RoCE or EFA."
+            recommendation = "Run the audit with a working compute-node check, or check `ibstat` and the NIC link layer and rate."
     elif rule.key == "networking.gangScheduling":
         detected = (
             "No gang scheduler was found (Volcano gang plugin, Kueue, NVIDIA KAI, "
