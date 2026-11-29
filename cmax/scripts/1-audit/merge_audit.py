@@ -461,6 +461,20 @@ def remap_k8s_canonical(audit: dict[str, Any]) -> None:
             _set_default(stack, "amdDeviceMetricsExporter", _truthy(amd_exp))
 
 
+def _default_class_status(storage: dict[str, Any]) -> str:
+    """Grade the default StorageClass and its test PVC like the dashboard."""
+    cls = str(storage.get("defaultClass") or "").strip().lower()
+    if cls == "none":
+        return "fail"
+    if cls in {"", "unknown", "null"}:
+        return "unknown"
+    pvc = storage.get("pvcTest")
+    result = str(pvc.get("result") or "").strip().lower() if isinstance(pvc, dict) else ""
+    if result in {"", "passed", "pass", "ok"}:
+        return "pass"
+    return "fail" if result in {"failed", "fail"} else "warning"
+
+
 def remap_criteria_checks(audit: dict[str, Any], harness: str) -> None:
     """Normalize binary public-criteria evidence across all audit harnesses."""
     check = host_check(audit)
@@ -496,6 +510,9 @@ def remap_criteria_checks(audit: dict[str, Any], harness: str) -> None:
             storage["rwxStatus"] = "unknown"
     else:
         storage["rwxStatus"] = "not_applicable"
+    storage["defaultClassStatus"] = (
+        _default_class_status(storage) if harness == "k8s" else "not_applicable"
+    )
 
     cuda_visible = check.get("WORKER_CUDA_VISIBLE_DEVICES")
     if cuda_visible is not None:

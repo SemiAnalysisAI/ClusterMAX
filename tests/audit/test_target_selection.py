@@ -149,7 +149,7 @@ def test_kubernetes_selection_applies_kubeconfig_and_context(tmp_path: Path) -> 
         if command[-3:-1] == ["config", "use-context"]:
             current["context"] = command[-1]
             return completed(command, stdout="switched\n")
-        if command[-1] == "cluster-info":
+        if command[-1] == "/version":
             return completed(command, stdout="Kubernetes control plane is running\n")
         raise AssertionError(command)
 
@@ -186,7 +186,7 @@ def test_failed_kubernetes_access_restores_the_original_context(
         if command[-3:-1] == ["config", "use-context"]:
             current["context"] = command[-1]
             return completed(command, stdout="switched\n")
-        if command[-1] == "cluster-info":
+        if command[-1] == "/version":
             return completed(command, returncode=1, stderr="connection refused\n")
         raise AssertionError(command)
 
@@ -238,7 +238,7 @@ def test_selecting_local_restores_the_previous_kubernetes_context(
         if command[-3:-1] == ["config", "use-context"]:
             current["context"] = command[-1]
             return completed(command, stdout="switched\n")
-        if command[-1] == "cluster-info":
+        if command[-1] == "/version":
             return completed(command, stdout="Kubernetes control plane is running\n")
         raise AssertionError(command)
 
@@ -285,7 +285,7 @@ def test_kubernetes_selection_preserves_a_kubeconfig_path_list() -> None:
             return completed(command, stdout="production\n")
         if command[-2:] == ["config", "current-context"]:
             return completed(command, stdout="production\n")
-        if command[-1] == "cluster-info":
+        if command[-1] == "/version":
             return completed(command, stdout="Kubernetes control plane is running\n")
         raise AssertionError(command)
 

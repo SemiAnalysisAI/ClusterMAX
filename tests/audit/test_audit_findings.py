@@ -120,6 +120,28 @@ class DetectFindingsTests(unittest.TestCase):
                     expected if harness == "k8s" else set(),
                 )
 
+    def test_default_storage_class_status_grades(self) -> None:
+        expected = {
+            "pass": None,
+            "fail": audit_findings.MISSING,
+            "warning": audit_findings.CONFIG,
+            "unknown": None,
+            "not_applicable": None,
+        }
+        for status, severity in expected.items():
+            with self.subTest(status=status):
+                keyed = by_key(audit_findings.detect_findings({
+                    "cluster": {"orchestrator": "k8s"},
+                    "audit_data": {"storage": {"defaultClassStatus": status}},
+                }))
+                finding = keyed.get("storage.defaultClassStatus")
+                self.assertEqual(finding and finding.severity, severity)
+        slurm = audit_findings.detect_findings({
+            "cluster": {"orchestrator": "slurm"},
+            "audit_data": {"storage": {"defaultClassStatus": "fail"}},
+        })
+        self.assertNotIn("storage.defaultClassStatus", by_key(slurm))
+
     def test_container_toolkit_false_is_flagged_missing(self) -> None:
         findings = audit_findings.detect_findings(
             {"audit_data": {"containers": {"nvidiaContainerToolkit": False}}}
@@ -1556,6 +1578,26 @@ class AccessRuleTests(unittest.TestCase):
         )
         self.assertIn("access.userManagement", found)
 
+    def test_rbac_summary_grading(self) -> None:
+        checks = [
+            {"verb": "list", "resource": "nodes", "result": "yes"},
+            {"verb": "create", "resource": "pods", "result": "no"},
+        ]
+        found = by_key(audit_findings.detect_findings(
+            {"cluster": {"orchestrator": "k8s"}, "access": {"rbac": {"summary": "fail", "checks": checks}}}
+        ))
+        finding = found["access.rbac.summary"]
+        self.assertEqual(finding.severity, audit_findings.MISSING)
+        self.assertIn("create pods", finding.detected)
+        self.assertNotIn("list nodes", finding.detected)
+        for summary in ("pass", "unknown", None):
+            access = {"rbac": {"summary": summary}} if summary else {}
+            found = by_key(audit_findings.detect_findings({"cluster": {"orchestrator": "k8s"}, "access": access}))
+            self.assertNotIn("access.rbac.summary", found, summary)
+        slurm = {"cluster": {"orchestrator": "slurm"}, "access": {"rbac": {"summary": "fail"}}}
+        self.assertNotIn("access.rbac.summary", by_key(audit_findings.detect_findings(slurm)))
+        self.assertEqual(audit_findings.CHECK_CRITERIA["access.rbac.summary"], "rbac-access")
+
     def test_user_management_ignores_uncollected_shapes(self) -> None:
         found = by_key(
             audit_findings.detect_findings({"access": {"userManagement": {}}})
@@ -1714,7 +1756,6 @@ class FabricRuleTests(unittest.TestCase):
                 {
                     "networking.ibTenantIsolationStatus",
                     "networking.nicFabric.status",
-                    "networking.ibTenantIsolation",
                     "networking.nicFabric.computeFabricClass",
                     "gpus.thermals.idleTempMax",
                     "gpus.thermals.idlePowerMax",
@@ -1768,6 +1809,45 @@ class DcgmRuleTests(unittest.TestCase):
         )
         self.assertNotIn("healthChecks.dcgmInstalled", found)
         self.assertNotIn("healthChecks.dcgmSlurm", found)
+
+
+class WorkloadSchedulersRuleTests(unittest.TestCase):
+    def detect(self, value, orchestrator="k8s"):
+        values = {
+            "cluster": {"orchestrator": orchestrator},
+            "audit_data": {"operators": {"workloadSchedulers": value}},
+        }
+        return [
+            f for f in audit_findings.detect_findings(values)
+            if f.key == "operators.workloadSchedulers"
+        ]
+
+    def test_detected_scheduler_passes(self):
+        self.assertEqual(self.detect("kueue, volcano"), [])
+
+    def test_no_scheduler_warns(self):
+        (finding,) = self.detect("none")
+        self.assertEqual(finding.severity, audit_findings.CONFIG)
+        self.assertIn("No GPU-aware scheduler", finding.title)
+        self.assertIn("Kueue or Volcano", finding.recommendation)
+
+    def test_failed_discovery_is_unverified(self):
+        (finding,) = self.detect("unknown")
+        self.assertEqual(finding.severity, audit_findings.CONFIG)
+        self.assertIn("could not be verified", finding.title)
+
+    def test_missing_field_and_other_harnesses_are_silent(self):
+        values = {"cluster": {"orchestrator": "k8s"}, "audit_data": {"operators": {}}}
+        self.assertEqual(
+            [f for f in audit_findings.detect_findings(values) if f.key == "operators.workloadSchedulers"],
+            [],
+        )
+        self.assertEqual(self.detect("none", orchestrator="slurm"), [])
+
+    def test_maps_to_criterion(self):
+        self.assertEqual(
+            audit_findings.CHECK_CRITERIA["operators.workloadSchedulers"], "workload-schedulers"
+        )
 
 
 if __name__ == "__main__":
