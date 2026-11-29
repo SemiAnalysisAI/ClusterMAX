@@ -1707,6 +1707,40 @@ class FabricRuleTests(unittest.TestCase):
         )
         self.assertNotIn("networking.ncclAutoConfig", found)
 
+    def _fabric(self, harness: str, networking: dict) -> dict:
+        return by_key(audit_findings.detect_findings(
+            {"cluster": {"orchestrator": harness}, "audit_data": {"networking": networking}}
+        ))
+
+    def test_fabric_class_slurm_verdicts(self) -> None:
+        key = "networking.nicFabric.computeFabricClass"
+        passed = self._fabric("slurm", {"nicFabric": {"computeFabricClass": "NDR 400G IB"}})
+        self.assertNotIn(key, passed)
+        failed = self._fabric("slurm", {"nicFabric": {"computeFabricClass": "none"}})
+        self.assertEqual(failed[key].severity, audit_findings.MISSING)
+        unknown = self._fabric("slurm", {"nicFabric": {"computeFabricClass": "unknown"}})
+        self.assertEqual(unknown[key].severity, audit_findings.CONFIG)
+        na = self._fabric("slurm", {"nicFabric": {"computeFabricClass": "not_applicable"}})
+        self.assertNotIn(key, na)
+        self.assertEqual(audit_findings.CHECK_CRITERIA[key], "fabric-class")
+
+    def test_fabric_class_k8s_verdicts(self) -> None:
+        key = "networking.rdmaType"
+        self.assertNotIn(key, self._fabric("k8s", {"rdmaType": "infiniband"}))
+        failed = self._fabric("k8s", {"rdmaType": "none"})
+        self.assertEqual(failed[key].severity, audit_findings.MISSING)
+        self.assertIn("no InfiniBand, RoCE, EFA", failed[key].detected)
+        hosted = audit_findings.detect_findings({
+            "cluster": {"orchestrator": "k8s"},
+            "audit_data": {"networking": {"rdmaType": "none", "hostRdma": {"activePorts": 8}}},
+        })
+        self.assertEqual(
+            {f.severity for f in hosted if f.key == key},
+            {audit_findings.MISSING, audit_findings.CONFIG},
+        )
+        self.assertNotIn(key, self._fabric("slurm", {"rdmaType": "none"}))
+        self.assertEqual(audit_findings.CHECK_CRITERIA[key], "fabric-class")
+
     def test_intentionally_unreported_readings_have_no_rules(self) -> None:
         rule_keys = {rule.key for rule in audit_findings.RULES}
         self.assertTrue(
@@ -1716,7 +1750,6 @@ class FabricRuleTests(unittest.TestCase):
                     "networking.nicFabric.status",
                     "gpus.thermals.status",
                     "networking.ibTenantIsolation",
-                    "networking.nicFabric.computeFabricClass",
                     "gpus.thermals.idleTempMax",
                     "gpus.thermals.idlePowerMax",
                 }

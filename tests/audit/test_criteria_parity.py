@@ -30,7 +30,6 @@ KNOWN_GAPS = frozenset(
         "resource-limits",  # resourceLimits.* is collected
         "idle-thermals",
         "ib-tenant-isolation",
-        "fabric-class",
         "helm-access",
         "gpu-drivers",
         "cpu-power-governor",
