@@ -318,15 +318,41 @@ def _display_label(label: str) -> str:
     return _INTERP.sub("…", label).replace("(…)", "…").strip()
 
 
+# A sibling script the collector sources, and a function defined in it whose
+# body is closed by a `}` in column 0.
+_SOURCED = re.compile(r'^\.[ \t]+"\$WORKLOAD_DIR/([\w.-]+\.sh)"', re.M)
+_FUNCTION = re.compile(r"^([A-Za-z_]\w*)\(\)[ \t]*\{\n(.*?)^\}", re.M | re.S)
+
+
+def _sections(text: str) -> list[tuple[int, str, str]]:
+    return [
+        (m.start(), m.group(1), m.group(2) if m.group(2) is not None else m.group(3))
+        for m in _CALL_SITE.finditer(text)
+    ]
+
+
 def collector_steps(script: Path | str) -> list[Step]:
-    """Read the ordered check plan out of a collector script's source."""
+    """Read the ordered check plan out of a collector script's source.
+
+    A shared helper that prints its own section is planned where the collector
+    calls it.
+    """
     script = Path(script)
     text = script.read_text(errors="replace")
+    helpers: dict[str, list[tuple[int, str, str]]] = {}
+    for name in _SOURCED.findall(text):
+        path = script.parent / name
+        if path.is_file():
+            for fn, body in _FUNCTION.findall(path.read_text(errors="replace")):
+                if found := [s for s in _sections(body) if s[1] == "section"]:
+                    helpers[fn] = found
+    calls = []
+    if helpers:
+        call = re.compile(rf"^[ \t]*({'|'.join(map(re.escape, helpers))})\b(?!\(\))", re.M)
+        calls = [(m.start(), *s[1:]) for m in call.finditer(text) for s in helpers[m.group(1)]]
     steps: list[Step] = []
     group = ""
-    for match in _CALL_SITE.finditer(text):
-        kind = match.group(1)
-        label = match.group(2) if match.group(2) is not None else match.group(3)
+    for _, kind, label in sorted(_sections(text) + calls, key=lambda s: s[0]):
         if kind == "header":
             group = label
             continue
@@ -344,13 +370,10 @@ def audit_plan(script_dir: Path, harness: str, scope: str = "full") -> list[Step
     ends, and the display then counts checks as they arrive instead of showing
     a percentage.
 
-    The plan is an expectation, not a contract. A collector's conditional
-    branches put checks in it that this cluster may never reach, and the checks
-    printed from `audit-common.sh` are not in it at all, because neither file's
-    source order says where in the run the shared helper is called. The display
-    resolves both as it goes: an unreached check is marked skipped once a later
-    one starts, and a check the plan missed is inserted into the group that is
-    running. The denominator therefore moves by a few over a run.
+    The plan is an expectation. A check in a branch this cluster never reaches
+    is marked skipped once a later one starts, and a check the plan missed is
+    inserted into the group that is running, which moves the denominator.
+    Collectors print each section unconditionally so neither happens.
     """
     plan = [Step(group=STARTUP_GROUP, label="Resolve audit plan and collector")]
     collector = Path(script_dir) / f"cluster-audit-{harness}.sh"

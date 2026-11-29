@@ -66,6 +66,19 @@ class PlanExtractionTests(unittest.TestCase):
             ["Lmod", "Module Shell Availability"],
         )
 
+    def test_shared_helper_checks_are_planned_where_the_collector_calls_them(self) -> None:
+        for harness in ("k8s", "slurm", "standalone"):
+            labels = [
+                step.label
+                for step in progress.collector_steps(WORKLOAD / f"cluster-audit-{harness}.sh")
+            ]
+            self.assertEqual(labels.count('UFM "Secured Bare Metal Cloud" Profile'), 1, harness)
+            self.assertEqual(labels.count("Security fleet evidence"), 1, harness)
+
+    def test_k8s_plan_has_each_check_once(self) -> None:
+        labels = [step.label for step in progress.collector_steps(WORKLOAD / "cluster-audit-k8s.sh")]
+        self.assertEqual(len(labels), len(set(labels)))
+
     def test_standalone_plan_excludes_scheduler_checks(self) -> None:
         labels = {
             step.label
@@ -244,10 +257,10 @@ class FeedTests(unittest.TestCase):
             tracker.feed(line)
         before = tracker.total
         tracker.feed(section("Node Summary"))
-        tracker.feed(section('UFM "Secured Bare Metal Cloud" Profile'))
+        tracker.feed(section("Unplanned helper check"))
         self.assertEqual(tracker.total, before + 1)
         added = tracker.running_step()
-        self.assertEqual(added.title, 'UFM "Secured Bare Metal Cloud" Profile')
+        self.assertEqual(added.title, "Unplanned helper check")
         self.assertEqual(added.group, "2. NODE INVENTORY")
         planned = next(step for step in tracker.steps if step.label == "Partitions")
         self.assertEqual(planned.state, progress.TODO)
