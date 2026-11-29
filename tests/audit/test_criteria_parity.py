@@ -31,7 +31,6 @@ KNOWN_GAPS = frozenset(
         "fabric-class",
         "helm-access",
         "gpu-drivers",
-        "cpu-power-governor",
         "gang-scheduling",
         "bin-packing",
         "default-storage-class",
