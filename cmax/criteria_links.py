@@ -137,6 +137,7 @@ _CHECK_ANCHORS = {
     "networking.topologyConfigured": _ORCHESTRATION_TOPOLOGY,
     "networking.gangScheduling": "orchestration",
     "networking.hcaNamingValid": "networking",
+    "networking.ingress.controller": "networking",
     "networking.loadBalancer.type": "networking",
     "networking.ncclAutoConfig": _NETWORKING_NCCL_AUTOCONFIG,
     "networking.ibTenantIsolation": "security-pkeys-set-for-infiniband-tenants",

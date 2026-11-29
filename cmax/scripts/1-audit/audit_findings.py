@@ -1358,6 +1358,13 @@ RULES: tuple[Rule, ...] = (
         _is_false,
         harnesses=frozenset({"slurm"}),
     ),
+    Rule(
+        "networking.ingress.controller",
+        "No Kubernetes ingress controller detected for HTTP(S) routing",
+        CONFIG,
+        _missing_string,
+        harnesses=frozenset({"k8s"}),
+    ),
     # Pass when MetalLB or another LB controller runs, or any LoadBalancer
     # Service holds an address. Absence is a warning: a managed cloud LB can
     # be invisible until a Service asks for one.
@@ -1975,6 +1982,7 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "networking.hcaNamingValid": "hca-naming",
     "networking.loadBalancer.type": "load-balancer",
     "networking.ncclAutoConfig": "nccl-autoconfig",
+    "networking.ingress.controller": "ingress-controller",
     "networking.ibTenantIsolation": "ib-tenant-isolation",
     "storage.rwxStatus": "csi-rwx",
     "healthChecks.nhcInstalled": "healthcheck-program",
@@ -2516,6 +2524,12 @@ def _finding_guidance(
         recommendation = (
             "Add provider-defined block, rack, and host topology labels, then "
             "configure the workload scheduler to use them for distributed GPU jobs."
+        )
+    elif rule.key == "networking.ingress.controller" and not _status_is("unknown")(value):
+        detected = "No IngressClass, known ingress namespace, or GatewayClass was found."
+        recommendation = (
+            "Install an ingress controller (for example ingress-nginx or Traefik) "
+            "with a default IngressClass, or a Gateway API implementation."
         )
     elif rule.key == "networking.loadBalancer.type":
         total = nested_get(audit, "networking", "loadBalancer", "totalLBServices")

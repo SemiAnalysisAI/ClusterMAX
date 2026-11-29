@@ -2225,8 +2225,9 @@ INGRESS_CONTROLLER="none"
 INGRESS_CLASS=""
 
 # Check for ingress classes
-INGRESS_CLASSES_JSON=$(kubectl get ingressclass -o json 2>/dev/null || echo '{"items":[]}')
-INGRESS_CLASS_COUNT=$(echo "$INGRESS_CLASSES_JSON" | jq '.items | length')
+INGRESS_QUERY_OK=true
+INGRESS_CLASSES_JSON=$(kubectl get ingressclass -o json 2>/dev/null) || { INGRESS_QUERY_OK=false; INGRESS_CLASSES_JSON='{"items":[]}'; }
+INGRESS_CLASS_COUNT=$(echo "$INGRESS_CLASSES_JSON" | jq '.items | length' 2>/dev/null || echo 0)
 
 if [[ "$INGRESS_CLASS_COUNT" -gt 0 ]]; then
     # Get default ingress class
@@ -2269,13 +2270,21 @@ if [[ "$INGRESS_CLASS_COUNT" -gt 0 ]]; then
     print_info "Default Class: ${INGRESS_CLASS}"
     print_detail "Controller: ${CONTROLLER_NAME}"
 else
-    # Check for common ingress namespaces
-    if kubectl get namespace ingress-nginx &>/dev/null 2>&1; then
+    # helm uninstall leaves an empty namespace, so it counts only with pods or unreadable pods.
+    ns_has_pods() { kubectl get namespace "$1" &>/dev/null || return 1; local p; p=$(kubectl get pods -n "$1" -o name 2>/dev/null) || p=unreadable; [[ -n "$p" ]]; }
+    if ns_has_pods ingress-nginx; then
         INGRESS_CONTROLLER="nginx"
-        print_info "NGINX Ingress: Detected (namespace exists)"
-    elif kubectl get namespace traefik &>/dev/null 2>&1; then
+        print_info "NGINX Ingress: Detected (namespace pods)"
+    elif ns_has_pods traefik; then
         INGRESS_CONTROLLER="traefik"
-        print_info "Traefik: Detected (namespace exists)"
+        print_info "Traefik: Detected (namespace pods)"
+    elif GATEWAY_CLASS=$(kubectl get gatewayclass -o jsonpath='{.items[0].spec.controllerName}' 2>/dev/null) && [[ -n "$GATEWAY_CLASS" ]]; then
+        INGRESS_CONTROLLER="gateway-api:${GATEWAY_CLASS}"
+        print_info "Gateway API: ${GATEWAY_CLASS}"
+    elif [[ "$INGRESS_QUERY_OK" != "true" ]]; then
+        # IngressClass list failed (RBAC or API error), so absence is unproven.
+        INGRESS_CONTROLLER="unknown"
+        print_warn "Ingress Controller: could not list IngressClasses"
     else
         print_warn "No Ingress Controller detected"
     fi

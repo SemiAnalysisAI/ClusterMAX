@@ -249,6 +249,9 @@ _PASS_ASSESSMENTS = {
     "networking.hcaNamingValid": (
         "The HCA and NIC device names use the expected naming convention."
     ),
+    "networking.ingress.controller": (
+        "An ingress controller or Gateway API implementation serves HTTP(S) routing."
+    ),
     "networking.loadBalancer.type": (
         "A Service load balancer (cloud LB, MetalLB or similar) provisions external IPs."
     ),
