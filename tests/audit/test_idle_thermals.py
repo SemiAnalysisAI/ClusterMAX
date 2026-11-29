@@ -51,6 +51,12 @@ class IdleThermalGradeTests(unittest.TestCase):
         self.assertEqual(status("AMD-Instinct-MI300X", "70", "250", amd=True), "warn")
         self.assertEqual(status("AMD-Instinct-MI300X", "85", "250", amd=True), "fail")
 
+    def test_busy_gpus_are_unknown(self) -> None:
+        audit = {"gpus": {"model": "NVIDIA-H100-80GB-HBM3", "thermals": {"idleTempMax": "63", "idlePowerMax": "693", "busyCount": "8"}}}
+        merge_audit.grade_idle_thermals(audit)
+        self.assertEqual(audit["gpus"]["thermals"]["status"], "unknown")
+        self.assertEqual(status("NVIDIA-H100-80GB-HBM3", "32", "75"), "pass")
+
     def test_missing_readings_are_unknown(self) -> None:
         self.assertEqual(status("NVIDIA-H100", "unknown", "unknown"), "unknown")
         self.assertEqual(status("NVIDIA-H100", None, None), "unknown")

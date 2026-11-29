@@ -1883,11 +1883,14 @@ if ! security_checks_only; then
 #     not always on the check PATH, so resolve there too.
 IDLE_TEMP_MAX=""
 IDLE_POWER_MAX=""
+IDLE_BUSY=""
 ROCM_SMI_BIN=$(command -v rocm-smi 2>/dev/null || { [[ -x /opt/rocm/bin/rocm-smi ]] && echo /opt/rocm/bin/rocm-smi; } || echo "")
 AMD_SMI_BIN=$(command -v amd-smi 2>/dev/null || { [[ -x /opt/rocm/bin/amd-smi ]] && echo /opt/rocm/bin/amd-smi; } || echo "")
 if command -v nvidia-smi &>/dev/null; then
     IDLE_TEMP_MAX=$(nvidia-smi --query-gpu=temperature.gpu --format=csv,noheader,nounits 2>/dev/null | sort -n | tail -1)
     IDLE_POWER_MAX=$(nvidia-smi --query-gpu=power.draw --format=csv,noheader,nounits 2>/dev/null | sort -n | tail -1)
+    # GPUs running work (shared k8s nodes) cannot give an idle sample.
+    IDLE_BUSY=$(nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits 2>/dev/null | awk '$1+0 > 5' | wc -l)
 elif [[ -n "$ROCM_SMI_BIN" ]]; then
     IDLE_TEMP_MAX=$("$ROCM_SMI_BIN" --showtemp 2>/dev/null | grep -oP 'Temperature \(Sensor edge\)[^:]*: \K[0-9.]+' | sort -n | tail -1)
     # MI300/MI350 (CDNA3/4) report the edge sensor as N/A; junction (hotspot) and
@@ -1910,6 +1913,7 @@ fi
 if command -v nvidia-smi &>/dev/null || [[ -n "$ROCM_SMI_BIN" || -n "$AMD_SMI_BIN" ]]; then
     echo "WORKER_GPU_IDLE_TEMP_MAX=${IDLE_TEMP_MAX:-unknown}"
     echo "WORKER_GPU_IDLE_POWER_MAX=${IDLE_POWER_MAX:-unknown}"
+    echo "WORKER_GPU_BUSY_COUNT=${IDLE_BUSY:-unknown}"
 fi
 
 # --- dmesg error scan (Xids for NVIDIA, amdgpu errors for AMD) ---

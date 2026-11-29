@@ -1779,7 +1779,8 @@ build_audit_json() {
     },
     "thermals": {
       "idleTempMax": "${GPU_IDLE_TEMP_MAX}",
-      "idlePowerMax": "${GPU_IDLE_POWER_MAX}"
+      "idlePowerMax": "${GPU_IDLE_POWER_MAX}",
+      "busyCount": "${WORKER_GPU_BUSY_COUNT:-unknown}"
     },
     "dmesgErrors": {
       "xidsCount": "${DMESG_XIDS_COUNT}",

@@ -334,6 +334,8 @@ def remap_k8s_canonical(audit: dict[str, Any]) -> None:
             _set_default(thermals, "idleTempMax", temp)
         if power is not None and str(power).strip().lower() != "unknown":
             _set_default(thermals, "idlePowerMax", power)
+        if "WORKER_GPU_BUSY_COUNT" in check:
+            _set_default(thermals, "busyCount", check.get("WORKER_GPU_BUSY_COUNT"))
 
     # --- dmesg Xid scan (count + last Xid) + AMD gpu error count ---
     # AMD-only hosts emit WORKER_DMESG_AMDGPU_ERRORS_COUNT without the NVIDIA Xid
@@ -569,6 +571,11 @@ def grade_idle_thermals(audit: dict[str, Any]) -> None:
     if temp is None and power is None:
         thermals["status"] = "unknown"
         thermals["message"] = "No idle GPU temperature or power reading was collected."
+        return
+    busy = _float_or_none(thermals.get("busyCount"))
+    if busy:
+        thermals["status"] = "unknown"
+        thermals["message"] = f"{busy:g} GPU(s) ran work above 5% utilization, so no idle sample was possible."
         return
     model = str(gpus.get("model") or "unknown")
     if _truthy(nested_get(gpus, "amd", "present")):
