@@ -137,6 +137,7 @@ _CHECK_ANCHORS = {
     "networking.ncclAutoConfig": _NETWORKING_NCCL_AUTOCONFIG,
     "storage.rwxStatus": _STORAGE_RWX,
     "healthChecks.nhcInstalled": _MONITORING_HEALTH,
+    "healthChecks.prologFast": "orchestration",
     "healthChecks.monitoringStack.dcgmExporter": _MONITORING_GRAFANA,
     "healthChecks.dcgmInstalled": _MONITORING_DCGM,
     "healthChecks.dcgmSlurm": _MONITORING_DCGM,

@@ -244,6 +244,7 @@ _PASS_ASSESSMENTS = {
         "The Kubernetes cluster has working storage and ReadWriteMany capability."
     ),
     "healthChecks.nhcInstalled": "Node Health Check is installed.",
+    "healthChecks.prologFast": "A GPU-node srun returned in under 30 seconds.",
     "healthChecks.monitoringStack.dcgmExporter": "DCGM Exporter is installed.",
 }
 
