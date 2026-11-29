@@ -1742,7 +1742,16 @@ if [[ -z "$NETWORK_NS" ]]; then
     fi
 fi
 
-if [[ -z "$NETWORK_NS" ]]; then
+# Provider-managed RDMA stack: a ready RDMA device-plugin DaemonSet plus allocatable RDMA on nodes.
+RDMA_DP_DS=""
+if [[ -z "$NETWORK_NS" ]] && echo "$NODES_JSON" | jq -e '[.items[].status.allocatable // {} | to_entries[] | select((.key | test("^rdma/|^nvidia.com/rdma")) and .value != "0")] | length > 0' >/dev/null 2>&1; then
+    RDMA_DP_DS=$(kubectl get ds -A -o json 2>/dev/null | jq -r '[.items[] | select((.status.numberReady // 0) > 0 and ([.spec.template.spec.containers[].image] | any(test("rdma-shared-dev-plugin|sriov-network-device-plugin")))) | "\(.metadata.namespace)/\(.metadata.name)"] | first // empty')
+fi
+if [[ -n "$RDMA_DP_DS" ]]; then
+    NETWORK_OPERATOR_INSTALLED="provider-managed"
+    NETWORK_NS="${RDMA_DP_DS%%/*}"
+    print_info "Provider-managed RDMA stack: device plugin ${RDMA_DP_DS} with allocatable RDMA resources"
+elif [[ -z "$NETWORK_NS" ]]; then
     if kubectl api-resources 2>/dev/null | grep -q "nicclusterpolicies"; then
         NETWORK_OPERATOR_INSTALLED="unknown"
         print_warn "NicClusterPolicy CRD exists but no operator Deployment was found"
@@ -3819,7 +3828,7 @@ JSON_OUTPUT=$(cat <<EOF
       "image": "${GPU_OPERATOR_IMAGE:-none}"
     },
     "networkOperator": {
-      "installed": $(case "$NETWORK_OPERATOR_INSTALLED" in true) echo true ;; unknown) echo '"unknown"' ;; *) echo false ;; esac),
+      "installed": $(case "$NETWORK_OPERATOR_INSTALLED" in true) echo true ;; unknown|provider-managed) echo "\"$NETWORK_OPERATOR_INSTALLED\"" ;; *) echo false ;; esac),
       "namespace": "${NETWORK_NS:-none}",
       "version": "${NETWORK_OPERATOR_VERSION:-unknown}"
     },

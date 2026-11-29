@@ -2140,7 +2140,7 @@ def _finding_guidance(
             detected = "Tenant nodes are synced from a vCluster host, so a host-cluster Network Operator is not visible to the tenant."
             recommendation = "Ask the provider for host-cluster evidence of the NVIDIA Network Operator."
         elif _is_false(value):
-            detected = "No Network Operator namespace or Deployment was found on the cluster."
+            detected = "No Network Operator, and no ready RDMA device-plugin DaemonSet with allocatable RDMA resources, was found on the cluster."
             recommendation = "Install the NVIDIA Network Operator to manage IB / RoCE drivers and RDMA device plugins."
         else:
             detected = "The audit could not confirm a running Network Operator (no cluster-wide Deployment read access, or a NicClusterPolicy CRD without an operator)."

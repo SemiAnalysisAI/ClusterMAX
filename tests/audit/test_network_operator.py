@@ -51,6 +51,7 @@ LEGACY = {"detected": True}
         (False, None, audit_findings.MISSING, audit_report.FAIL),
         (False, {"detected": False, "mode": "none"}, audit_findings.MISSING, audit_report.FAIL),
         ("unknown", None, audit_findings.CONFIG, audit_report.WARNING),
+        ("provider-managed", None, None, audit_report.PASS),
         (True, HOST_NODES, None, audit_report.PASS),
         (False, HOST_NODES, audit_findings.CONFIG, audit_report.WARNING),
         (False, LEGACY, audit_findings.CONFIG, audit_report.WARNING),
@@ -72,7 +73,8 @@ def test_rule_is_k8s_only() -> None:
     assert _findings(values) == []
 
 
-def _run_detection(namespaces: set[str], deployments: dict | None, crd: bool, empty: str = "") -> dict:
+def _run_detection(namespaces: set[str], deployments: dict | None, crd: bool, empty: str = "",
+                   alloc: str = "0", ds: dict | None = None) -> dict:
     snippet = "\n".join([
         bashtest.extract_block(
             SCRIPT, "# Network Operator detection", "# RDMA / EFA detection"
@@ -84,6 +86,7 @@ def _run_detection(namespaces: set[str], deployments: dict | None, crd: bool, em
         '  "get namespace") [[ " $CMAX_NS $CMAX_EMPTY " == *" $3 "* ]] ;;\n'
         '  "get pods") [[ " $CMAX_NS " == *" $4 "* ]] && echo pod/x; true ;;\n'
         '  "get deployments") [[ -n "$CMAX_DEPLOYS" ]] && printf "%s" "$CMAX_DEPLOYS" ;;\n'
+        '  "get ds") printf "%s" "$CMAX_DS" ;;\n'
         '  "api-resources "*) [[ "$CMAX_CRD" == 1 ]] && echo nicclusterpolicies ;;\n'
         '  *) true ;;\n'
         'esac'
@@ -97,6 +100,8 @@ def _run_detection(namespaces: set[str], deployments: dict | None, crd: bool, em
             "CMAX_DEPLOYS": json.dumps(deployments) if deployments is not None else "",
             "CMAX_CRD": "1" if crd else "0",
             "CMAX_EMPTY": empty,
+            "CMAX_DS": json.dumps(ds or {"items": []}),
+            "NODES_JSON": json.dumps({"items": [{"status": {"allocatable": {"rdma/ib": alloc}}}]}),
         },
     )
     assert run.returncode == 0, run.stderr
@@ -133,3 +138,19 @@ def test_crd_without_operator_is_unknown() -> None:
 
 def test_unreadable_deployments_is_unknown() -> None:
     assert _run_detection(set(), None, False)["INSTALLED"] == "unknown"
+
+
+CW_DS = {"items": [{"metadata": {"namespace": "cw-rdma", "name": "rdma-shared-dp"}, "status": {"numberReady": 3},
+                    "spec": {"template": {"spec": {"containers": [
+                        {"image": "images.coreweave.com/cluster-images/mellanox/k8s-rdma-shared-dev-plugin:v1.5.3"}]}}}}]}
+
+
+@pytest.mark.parametrize(("alloc", "ready", "expected"), [
+    ("64", 3, {"NS": "cw-rdma", "INSTALLED": "provider-managed"}),
+    ("0", 3, {"NS": "", "INSTALLED": "false"}),
+    ("64", 0, {"NS": "", "INSTALLED": "false"}),
+])
+def test_provider_managed_rdma_stack(alloc, ready, expected) -> None:
+    ds = json.loads(json.dumps(CW_DS))
+    ds["items"][0]["status"]["numberReady"] = ready
+    assert _run_detection(set(), {"items": []}, False, alloc=alloc, ds=ds) == expected
