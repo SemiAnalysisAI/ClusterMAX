@@ -133,6 +133,7 @@ _CHECK_ANCHORS = {
     "nccl_topo_file.status": _NETWORKING_TOPOLOGY,
     "nccl_ib_qps.status": "networking",
     "networking.topologyConfigured": _ORCHESTRATION_TOPOLOGY,
+    "networking.gangScheduling": "orchestration",
     "networking.hcaNamingValid": "networking",
     "networking.ncclAutoConfig": _NETWORKING_NCCL_AUTOCONFIG,
     "storage.rwxStatus": _STORAGE_RWX,

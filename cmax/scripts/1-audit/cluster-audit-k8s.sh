@@ -2031,6 +2031,26 @@ if kubectl api-resources 2>/dev/null | grep -Eqi "^workloads\b.*scheduling.k8s.i
     print_detail "Native Kubernetes Workload/gang scheduling API present (scheduling.k8s.io)"
 fi
 
+# BEGIN gang API probe
+# Gang APIs not covered above: scheduler-plugins coscheduling PodGroup and the
+# KAI PodGroup CRD (readable without cluster-wide pod list). An unreadable API
+# list, or Volcano with an unreadable scheduler config, leaves the verdict unknown.
+GANG_API_RES=$(kubectl api-resources --no-headers 2>/dev/null || true)
+if printf '%s\n' "$GANG_API_RES" | grep -Eq '^podgroups[[:space:]].*scheduling\.x-k8s\.io/'; then
+    GANG_SCHEDULING="true"; GANG_MECHANISMS+=("coscheduling")
+    print_info "Coscheduling PodGroup API present (scheduler-plugins gang scheduling)"
+fi
+if printf '%s\n' "$GANG_API_RES" | grep -Eq '^podgroups[[:space:]].*scheduling\.run\.ai/'; then
+    GANG_SCHEDULING="true"; GANG_MECHANISMS+=("kai-scheduler")
+fi
+if [[ "$GANG_SCHEDULING" != "true" ]]; then
+    if [[ -z "$GANG_API_RES" ]] || { [[ -z "$VOLCANO_CONF" ]] \
+        && printf '%s\n' "$GANG_API_RES" | grep -Eq '^podgroups[[:space:]].*scheduling\.volcano\.sh/'; }; then
+        GANG_SCHEDULING="unknown"
+    fi
+fi
+# END gang API probe
+
 # ---------------------------------------------------------------------------
 # 7. NVIDIA MNNVL / NVLink domains: nvidia.com/gpu.clique labels (GB200 NVL72)
 # ---------------------------------------------------------------------------
@@ -2082,9 +2102,11 @@ else
 fi
 if [[ "$GANG_SCHEDULING" == "true" ]]; then
     print_info "Gang scheduling available via: ${GANG_MECHANISMS[*]} (all-or-nothing; avoids partial-allocation deadlock / thundering herd)"
+elif [[ "$GANG_SCHEDULING" == "unknown" ]]; then
+    print_warn "Gang scheduling could not be verified (API list or Volcano scheduler config unreadable)"
 else
     print_warn "Gang scheduling not detected - distributed jobs can partially schedule and deadlock GPUs"
-    print_detail "Install Volcano (gang plugin), Kueue, NVIDIA KAI, or enable native k8s GangScheduling"
+    print_detail "Install Volcano (gang plugin), Kueue, NVIDIA KAI, scheduler-plugins coscheduling, or enable native k8s GangScheduling"
 fi
 if [[ "$BIN_PACKING" == "true" ]]; then
     print_info "Bin packing configured via: ${BINPACK_MECHANISMS[*]} (consolidates jobs, reduces GPU fragmentation)"
@@ -3855,7 +3877,7 @@ JSON_OUTPUT=$(cat <<EOF
     "topologyAware": ${TOPOLOGY_AWARE_SCHEDULING:-false},
     "topologyConfigured": ${TOPOLOGY_AWARE_SCHEDULING:-false},
     "topologyMechanisms": ${TOPOLOGY_MECHANISMS_JSON:-[]},
-    "gangScheduling": ${GANG_SCHEDULING:-false},
+    "gangScheduling": $(json_bool_or_unknown "${GANG_SCHEDULING:-false}"),
     "gangMechanisms": ${GANG_MECHANISMS_JSON:-[]},
     "binPacking": ${BIN_PACKING:-false},
     "binPackMechanisms": ${BINPACK_MECHANISMS_JSON:-[]}
