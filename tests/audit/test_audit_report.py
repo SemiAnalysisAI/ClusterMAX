@@ -1925,3 +1925,14 @@ class VersionDetailReportTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ResourceLimitsReportTests(unittest.TestCase):
+    def _status(self, limits):
+        values = {"cluster": {"orchestrator": "slurm"}, "audit_data": {"resourceLimits": limits}}
+        return next(c.status for c in audit_report.evaluate(values, RUNTIME_ROOT) if c.key == "resourceLimits")
+
+    def test_grades(self) -> None:
+        self.assertEqual(self._status({"configRead": True, "maxMemPerNode": 0, "maxMemPerCpu": 0}), audit_report.PASS)
+        self.assertEqual(self._status({"configRead": True, "maxMemPerNode": 512000, "maxMemPerCpu": 0}), audit_report.WARNING)
+        self.assertEqual(self._status({"configRead": False}), audit_report.WARNING)

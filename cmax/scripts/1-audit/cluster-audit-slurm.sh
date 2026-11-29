@@ -3455,6 +3455,8 @@ for _mem_var in DEF_MEM_PER_CPU DEF_MEM_PER_GPU DEF_MEM_PER_NODE MAX_MEM_PER_CPU
     fi
 done
 unset _mem_var
+SLURM_CONFIG_READ=false
+[[ -n "$SLURM_CONFIG_FULL" ]] && SLURM_CONFIG_READ=true
 CPU_FREQ_DEF=$(echo "$SLURM_CONFIG_FULL" | grep "CpuFreqDef\b" | awk '{print $3}' | head -1 || echo "")
 CPU_FREQ_GOV=$(echo "$SLURM_CONFIG_FULL" | grep "CpuFreqGovernors\b" | awk '{print $3}' | head -1 || echo "")
 TASK_PLUGIN=$(echo "$SLURM_CONFIG_FULL" | grep "^TaskPlugin\b" | awk '{print $3}' | head -1 || echo "")

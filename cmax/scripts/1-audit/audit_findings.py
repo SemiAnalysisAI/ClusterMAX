@@ -596,6 +596,16 @@ def _host_gdrdrv_loaded(audit: dict[str, Any]) -> bool:
     return _is_true(nested_get(audit, "gpus", "gdrcopy", "gdrdrvLoaded"))
 
 
+def _slurm_mem_capped(value: Any) -> bool:
+    """True when a global Slurm MaxMemPerNode / MaxMemPerCPU caps job memory."""
+    if not isinstance(value, dict) or value.get("configRead") is False:
+        return False
+    return any(
+        isinstance(value.get(k), (int, float)) and value[k] > 0
+        for k in ("maxMemPerNode", "maxMemPerCpu")
+    )
+
+
 def _tenant_pod_guidance(
     audit: dict[str, Any], rule: Rule, value: Any
 ) -> tuple[str, str]:
@@ -1408,6 +1418,21 @@ RULES: tuple[Rule, ...] = (
         _is_false,
         harnesses=frozenset({"slurm"}),
     ),
+    # --- Scheduler memory limits (0 / UNLIMITED is the desired state) -----
+    Rule(
+        "resourceLimits",
+        "Slurm MaxMemPerNode / MaxMemPerCPU caps job memory",
+        CONFIG,
+        _slurm_mem_capped,
+        harnesses=frozenset({"slurm"}),
+    ),
+    Rule(
+        "resourceLimits",
+        "Slurm memory limits could not be read from the scheduler config",
+        CONFIG,
+        lambda value: isinstance(value, dict) and value.get("configRead") is False,
+        harnesses=frozenset({"slurm"}),
+    ),
     # --- Container runtimes (worker-scoped, same guard rationale as above) --
     Rule(
         "containers.enroot",
@@ -1879,6 +1904,7 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "access.externalIdp.detected": "external-idp",
     "access.slurmCommandsOk": "slurm-commands",
     "slurm.accounting.sacctAvailable": "sacct-accounting",
+    "resourceLimits": "resource-limits",
     # Security extension checks merged by audit_report._security_extension_checks.
     "bmc-ipmi": "security-bmc-ipmi",
     "kubernetes-nodes-proxy": "security-kubernetes-nodes-proxy",
@@ -2082,6 +2108,19 @@ def _finding_guidance(
         return (
             str(payload.get("message") or value),
             "Review the per-node huge-page policy and pool evidence. Run allocation trials only on an explicitly approved idle host.",
+            (), (),
+        )
+    if rule.key == "resourceLimits":
+        v = value if isinstance(value, dict) else {}
+        if v.get("configRead") is False:
+            return (
+                "scontrol show config and slurm.conf were both unreadable",
+                "Run `scontrol show config | grep -Ei 'DefMem|MaxMem'` on a login node and audit again.",
+                (), (),
+            )
+        return (
+            f"MaxMemPerNode={v.get('maxMemPerNode')} MB, MaxMemPerCPU={v.get('maxMemPerCpu')} MB",
+            "Set MaxMemPerNode and MaxMemPerCPU to UNLIMITED (or values that do not cap jobs) in slurm.conf.",
             (), (),
         )
     if rule.key == "storage_config.status":

@@ -146,6 +146,7 @@ _CHECK_ANCHORS = {
     "access.externalIdp.detected": _ORCHESTRATION_RBAC,
     "access.slurmCommandsOk": "orchestration",
     "slurm.accounting.sacctAvailable": _MONITORING_SACCT,
+    "resourceLimits": "orchestration",
     "bmc-ipmi": _SECURITY_ISOLATION,
     "kubernetes-nodes-proxy": _SECURITY_ISOLATION,
     "ingress-nginx-cve-2025-1974": _SECURITY_ISOLATION,
