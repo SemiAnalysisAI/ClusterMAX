@@ -278,6 +278,20 @@ def nvidia_driver_verdict(version: str) -> Verdict:
         return _unknown(version, "branch-specific", advisory, "GPU driver version is unavailable")
 
     branch = parsed[0]
+    retired = (block.get("retiredBranches") or {}).get(str(branch))
+    newer = [item for item in minimums if item > branch]
+    if retired is not None and branch not in minimums and newer:
+        # A newer bulletin skipped this branch. NVIDIA tells users of an
+        # earlier branch with no listed update to upgrade, so no release passes.
+        target = minimums[min(newer)]
+        return Verdict(
+            version,
+            "fail",
+            target,
+            advisory,
+            f"NVIDIA bulletin {retired} lists no update for R{branch}, so no R{branch} "
+            f"release has the fix; upgrade to R{min(newer)} {target} or newer",
+        )
     if branch not in minimums:
         lowest_branch = min(minimums)
         # A value that does not look like an NVIDIA driver branch must never

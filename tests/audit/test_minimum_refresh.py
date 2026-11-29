@@ -281,15 +281,23 @@ class ExtractorTest(unittest.TestCase):
         self.assertEqual(
             block["branches"],
             {
-                "535": "535.309.01",
-                "570": "570.211.01",
                 "580": "580.178.04",
-                "590": "590.48.01",
                 "595": "595.91.07",
                 "610": "610.57.04",
                 "615": "615.71.09",
             },
         )
+
+    def test_a_branch_a_newer_bulletin_skips_has_no_minimum(self) -> None:
+        # 5821 lists R595 / R580 / R535 and skips R570 and R590 from 5747.
+        # 5861 lists R580 to R615 and skips R535. A skipped branch has no fix.
+        block = fr.nvidia_driver_minimums(fetch=self.stub)
+        self.assertEqual(block["retiredBranches"], {"535": 5861, "570": 5821, "590": 5821})
+        pair = fr.nvidia_driver_minimums(
+            refs=[{"year": 2026, "aId": 5747}, {"year": 2026, "aId": 5821}], fetch=self.stub
+        )
+        self.assertEqual(sorted(pair["branches"]), ["535", "580", "595"])
+        self.assertEqual(pair["retiredBranches"], {"570": 5821, "590": 5821})
 
     def test_driver_merge_does_not_depend_on_bulletin_order(self) -> None:
         newest_first = fr.nvidia_driver_minimums(
@@ -322,10 +330,7 @@ class ExtractorTest(unittest.TestCase):
         self.assertEqual(
             block["branchSources"],
             {
-                "535": 5821,
-                "570": 5747,
                 "580": 5861,
-                "590": 5747,
                 "595": 5861,
                 "610": 5861,
                 "615": 5861,

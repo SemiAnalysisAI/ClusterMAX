@@ -52,6 +52,10 @@ Publishing copies every component block verbatim and adds two top-level UTC time
 - **Kernel-group and release retention guard**: `supports_release_checks()` in `cmax/security.py` rejects a published or cached table that omits required release mappings (`linuxBadEpoll`, `linuxBadEpollNvidia617`, `linuxFragnesiaNvidia617`, `linuxFragnesia`, `linuxKvmSvm`, `containerd`, `connectxFirmware.gaRanges`) or any Ubuntu kernel CVE group GA row present in the installed table.
 - **Offline fallback and staleness warning**: `sync()` never raises. When the fetch fails, the audit grades against the last valid cached table if it is at least as new as the installed table and passes retention checks; otherwise it uses the installed table. After a failed fetch, `stale_warning()` prints a warning if the active table's `refreshed` stamp (or `generated` when `refreshed` is absent) is older than 7 days (`STALE_AFTER_DAYS = 7`) or missing. The audit continues either way.
 
+## NVIDIA driver branches
+
+`nvidia_driver_minimums()` keeps the highest fix per branch across the NVIDIA driver bulletins. A newer bulletin that skips a branch below its newest listed branch retires that branch, because NVIDIA tells users of an earlier branch with no listed update to upgrade to the latest branch. A CVE record does not mark a skipped branch unaffected: its `defaultStatus` applies only inside each listed product and branch entry. A retired branch moves from `branches` to `retiredBranches`, with the bulletin that skipped it. `nvidia_driver_verdict()` fails every release on a retired branch and reports the minimum of the next listed branch. A branch that no bulletin lists stays `unknown`.
+
 ## Ubuntu kernel CVE grading and discovery
 
 ### Per-kernel CVE grading (`ubuntu_kernel_cves.py`)

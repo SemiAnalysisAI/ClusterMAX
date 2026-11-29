@@ -217,11 +217,19 @@ class NvidiaDriverPolicyTests(unittest.TestCase):
         self.assertEqual(result["dcgm"]["status"], "not_applicable")
         self.assertEqual(result["dcgmExporter"]["status"], "not_applicable")
 
-    def test_r570_fleet_below_the_newly_tracked_minimum_grades_fail(self) -> None:
-        minimum = read_minimum("components.nvidiaDriver.branches.570")
-        verdict = security.nvidia_driver_verdict("570.133.20")
-        self.assertEqual(verdict.status, "fail")
-        self.assertEqual(verdict.minimum, minimum)
+    def test_a_retired_branch_fails_at_every_release(self) -> None:
+        # 5821 skips R570 and R590, and 5861 skips R535: no release passes.
+        branches = read_minimum("components.nvidiaDriver.branches")
+        retired = read_minimum("components.nvidiaDriver.retiredBranches")
+        for version in ("535.309.01", "570.211.01", "590.48.01", "590.99.01"):
+            with self.subTest(version=version):
+                branch = version.split(".")[0]
+                self.assertIn(branch, retired)
+                newer = min(int(key) for key in branches if int(key) > int(branch))
+                verdict = security.nvidia_driver_verdict(version)
+                self.assertEqual(verdict.status, "fail")
+                self.assertEqual(verdict.minimum, branches[str(newer)])
+                self.assertIn(f"bulletin {retired[branch]}", verdict.detail)
 
 class ContainerToolkitPolicyTests(unittest.TestCase):
     def test_minimum_and_cves_come_from_the_generated_table(self) -> None:
