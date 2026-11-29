@@ -1454,7 +1454,6 @@ RULES: tuple[Rule, ...] = (
         "srun MPI integration: pmix plugin not available (srun --mpi=list)",
         MISSING,
         _is_false,
-        flag_when_missing=True,  # null (srun unusable) reports "not collected"
         harnesses=frozenset({"slurm"}),
     ),
     Rule(

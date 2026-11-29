@@ -14,10 +14,14 @@ EVAL_ROOT = runtime_paths.package_runtime_root()
 KEY = "software.mpi.srunPmixAvailable"
 
 
-def check(value, harness="slurm"):
+def checks(value, harness="slurm"):
     mpi = {} if value is ... else {"srunPmixAvailable": value}
     values = {"cluster": {"orchestrator": harness}, "audit_data": {"software": {"mpi": mpi}}}
-    return next(c for c in audit_report.evaluate(values, EVAL_ROOT) if c.key == KEY)
+    return [c for c in audit_report.evaluate(values, EVAL_ROOT) if c.key == KEY]
+
+
+def check(value, harness="slurm"):
+    return checks(value, harness)[0]
 
 
 def test_pmix_listed_passes():
@@ -34,10 +38,8 @@ def test_pmix_absent_fails_with_recommendation():
 
 
 @pytest.mark.parametrize("value", [None, ...])
-def test_unknown_is_not_collected_not_fail(value):
-    result = check(value)
-    assert result.status == audit_report.SKIPPED
-    assert result.observed == "not collected"
+def test_unknown_is_not_graded(value):
+    assert checks(value) == []
 
 
 def test_other_harnesses_are_not_graded():
