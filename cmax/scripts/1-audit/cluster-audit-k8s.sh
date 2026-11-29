@@ -1747,6 +1747,7 @@ RDMA_DP_DS=""
 if [[ -z "$NETWORK_NS" ]] && echo "$NODES_JSON" | jq -e '[.items[].status.allocatable // {} | to_entries[] | select((.key | test("^rdma/|^nvidia.com/rdma")) and .value != "0")] | length > 0' >/dev/null 2>&1; then
     RDMA_DP_DS=$(kubectl get ds -A -o json 2>/dev/null | jq -r '[.items[] | select((.status.numberReady // 0) > 0 and ([.spec.template.spec.containers[].image] | any(test("rdma-shared-dev-plugin|sriov-network-device-plugin")))) | "\(.metadata.namespace)/\(.metadata.name)"] | first // empty')
 fi
+print_section "Network Operator"
 if [[ -n "$RDMA_DP_DS" ]]; then
     NETWORK_OPERATOR_INSTALLED="provider-managed"
     NETWORK_NS="${RDMA_DP_DS%%/*}"
@@ -1764,7 +1765,6 @@ elif [[ -z "$NETWORK_NS" ]]; then
     fi
 else
     NETWORK_OPERATOR_INSTALLED="true"
-    print_section "Network Operator"
     print_info "Namespace: ${NETWORK_NS}"
 
     NET_OPERATOR_POD=$(kubectl get pods -n "$NETWORK_NS" -o json 2>/dev/null | jq -r '.items[] | select(.metadata.name | contains("network-operator")) | .metadata.name' | head -1)
