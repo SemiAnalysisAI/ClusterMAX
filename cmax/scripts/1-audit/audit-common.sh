@@ -1898,6 +1898,11 @@ build_audit_json() {
     },
     "ibPkeyCount": ${IB_PKEY_COUNT},
     "sharpAmKeyConfigured": ${SHARP_AM_KEY_CONFIGURED},
+    "slurmGpuDeviceIsolation": {
+      "status": "${SLURM_GPU_DEVICE_ISOLATION_STATUS:-not_applicable}",
+      "constrainDevices": "${SLURM_CONSTRAIN_DEVICES:-unknown}",
+      "taskPlugin": "${TASK_PLUGIN:-unknown}"
+    },
     "ufmSecuredBareMetalCloud": ${UFM_SECURED_PROFILE_JSON},
     "virtualization": {
       "type": "${WORKER_VIRT_TYPE:-unknown}",

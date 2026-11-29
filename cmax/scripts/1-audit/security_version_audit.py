@@ -956,7 +956,14 @@ def _ladder_verdict(
 
 
 def runc_verdict(version: str) -> Verdict:
-    return _ladder_verdict(version, "runc")
+    """Grade runc against its branch ladder and every advisory range.
+
+    runc keeps the last fixed release of a retired branch in the ladder. For
+    example, 1.2.8 is the highest fix on the 1.2 branch, and a later advisory
+    has a fix only on 1.3 and newer. The branch minimum alone would pass
+    1.2.8, so a release must also be outside every advisory range.
+    """
+    return _ladder_verdict(version, "runc", enforce_ranges=True)
 
 
 _CONTAINERD_RELEASE_RE = re.compile(r"v?(\d+\.\d+\.\d+\S*)")

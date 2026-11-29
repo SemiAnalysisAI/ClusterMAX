@@ -313,6 +313,59 @@ class Snap4VerdictTests(unittest.TestCase):
         verdict, _ = security.snap4_verdict(version)
         return verdict.status, verdict.minimum
 
+    def test_a_manifest_is_the_running_version_only_after_an_empty_list(self) -> None:
+        check = load_check_module()
+        host = {
+            "scanComplete": True,
+            "bluefield3Present": True,
+            "mode": "dpu",
+            "host": "dpu-1",
+        }
+
+        def grade(**read: object) -> tuple[dict, dict]:
+            payload = {
+                "via": "rshim-ssh",
+                "attempted": True,
+                "reached": True,
+                "running": [],
+                "runningWithoutVersion": False,
+                "error": None,
+            }
+            payload.update(read)
+            snap = check.decide_snap4(host, payload)
+            summary = check.summarize_snap4([{**host, "snap4": snap}])
+            return snap, security.snap4_container_result(summary)
+
+        snap, result = grade(
+            listed=False,
+            configured=["4.9.1"],
+            error="crictl ps did not answer, even under sudo -n",
+        )
+        self.assertEqual(snap["state"], "unknown")
+        self.assertNotEqual(result["status"], "pass")
+
+        snap, result = grade(
+            listed=True,
+            configured=["4.9.1"],
+            runningWithoutVersion=True,
+        )
+        self.assertEqual(snap["state"], "unknown")
+        self.assertEqual(snap["versions"], [])
+        self.assertNotEqual(result["status"], "pass")
+
+        _, result = grade(
+            listed=False,
+            configured=["4.9.0"],
+            error="crictl is not installed on the DPU",
+        )
+        self.assertEqual(result["status"], "fail")
+        self.assertEqual(result["version"], "4.9.0")
+
+        snap, result = grade(listed=True, configured=["4.9.1"])
+        self.assertEqual(snap["state"], "version")
+        self.assertEqual(snap["versions"], ["4.9.1"])
+        self.assertEqual(result["status"], "pass")
+
     def test_each_train_is_held_to_its_own_fix(self) -> None:
         self.assertEqual(self.grade("4.9.0"), ("fail", "4.9.1"))
         self.assertEqual(self.grade("4.9.1"), ("pass", "4.9.1"))

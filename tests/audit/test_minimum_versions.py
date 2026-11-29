@@ -75,9 +75,13 @@ def minimum_samples(name: str, block: dict) -> list[tuple[str, str | None, str, 
             for branch, minimum in sorted(block["branches"].items())
         ]
     if kind == "ladder":
+        # A retired branch keeps its last fixed release in the ladder. A later
+        # advisory range still holds that release, so it is not a passing
+        # sample. RuncLadderPolicyTests covers the retired branches.
         return [
             (f"{name}.{branch}", branch, minimum, previous_release(minimum), {})
             for branch, minimum in sorted(block["ladder"].items())
+            if not security._applicable_advisories(block, minimum)
         ]
     if kind == "trainMap":
         # The policy ignores the hardware-family prefix.

@@ -145,6 +145,9 @@ _PASS_ASSESSMENTS = {
     "security.pwnescape.status": (
         "Every audited worker and control-plane host meets the upstream or vendor PwnEscape patch requirements."
     ),
+    "security.slurmGpuDeviceIsolation.status": (
+        "Slurm restricts each job to the GPU devices in its allocation."
+    ),
     "security.kvmSvm.status": (
         "Every audited AMD KVM host that enables nested virtualization meets "
         "the fixed release for its kernel branch."
@@ -375,6 +378,11 @@ _REPRODUCTION_COMMANDS = {
         "`dpkg-query -W \"linux-image-$(uname -r)\"`; inspect "
         "`/sys/kernel/livepatch`; request provider patch evidence for each host "
         "that the audit could not read or that runs inside a guest"
+    ),
+    "security.slurmGpuDeviceIsolation.status": (
+        "on the Slurm login node: `scontrol show config | grep -E "
+        "'^(TaskPlugin|ConstrainDevices) '`; then compare "
+        "`srun --gres=gpu:1 nvidia-smi -L` with the GPU count of the node"
     ),
     "security.kvmSvm.status": (
         "on every physical KVM host: `uname -r`; "

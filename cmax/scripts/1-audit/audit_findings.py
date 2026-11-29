@@ -1286,6 +1286,24 @@ RULES: tuple[Rule, ...] = (
         _status_is("warning"),
         harnesses=frozenset({"slurm", "k8s"}),
     ),
+    # --- Slurm job isolation ----------------------------------------------
+    # Slurm restricts a job to its allocated GPU device files only when
+    # TaskPlugin includes task/cgroup and cgroup.conf sets ConstrainDevices=yes.
+    # The collector reports not_applicable when no GPU partition exists.
+    Rule(
+        "security.slurmGpuDeviceIsolation.status",
+        "Slurm does not restrict a job to its allocated GPU devices",
+        CONFIG,
+        _status_is("fail"),
+        harnesses=frozenset({"slurm"}),
+    ),
+    Rule(
+        "security.slurmGpuDeviceIsolation.status",
+        "Slurm GPU device isolation between jobs could not be verified",
+        CONFIG,
+        _status_is("unknown"),
+        harnesses=frozenset({"slurm"}),
+    ),
     # --- Slurm on Kubernetes ---------------------------------------------
     Rule(
         "slurm.slinkyControllerSeparate",
@@ -1787,6 +1805,8 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "k8s_scheduling.status": None,
     # CLI-only until the criteria catalog has a Slinky placement criterion.
     "slurm.slinkyControllerSeparate": None,
+    # CLI-only until the criteria catalog has a Slurm job isolation criterion.
+    "security.slurmGpuDeviceIsolation.status": None,
     "tenant_pod_defaults.status": None,
     "tenant_pod_defaults.checks.memlock.status": None,
     "tenant_pod_defaults.checks.shm.status": None,
@@ -2082,6 +2102,24 @@ def _finding_guidance(
         )
     if rule.key.startswith("tenant_pod_defaults.") or rule.key == "networking.rdmaType":
         detected, recommendation = _tenant_pod_guidance(audit, rule, value)
+        return detected, recommendation, (), ()
+    if rule.key == "security.slurmGpuDeviceIsolation.status":
+        payload = nested_get(audit, "security", "slurmGpuDeviceIsolation", default={})
+        payload = payload if isinstance(payload, dict) else {}
+        detected = (
+            f"TaskPlugin={payload.get('taskPlugin') or 'unknown'}, "
+            f"ConstrainDevices={payload.get('constrainDevices') or 'unknown'}"
+        )
+        if str(value).strip().lower() == "fail":
+            recommendation = (
+                "Set TaskPlugin to include task/cgroup in slurm.conf, set "
+                "ConstrainDevices=yes in cgroup.conf, and restart slurmd on every node."
+            )
+        else:
+            recommendation = (
+                "Ask the provider for the TaskPlugin value from slurm.conf and the "
+                "ConstrainDevices value from cgroup.conf."
+            )
         return detected, recommendation, (), ()
     component, observed, minimum = _version_context(audit, rule.key)
     component_name = _COMPONENT_NAMES.get(component, component)
