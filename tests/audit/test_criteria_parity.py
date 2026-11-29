@@ -29,7 +29,6 @@ KNOWN_GAPS = frozenset(
         "prolog-fast",  # healthChecks.prologFast is collected
         "resource-limits",  # resourceLimits.* is collected
         "idle-thermals",
-        "ib-tenant-isolation",
         "fabric-class",
         "helm-access",
         "gpu-drivers",

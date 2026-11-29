@@ -1478,15 +1478,28 @@ RULES: tuple[Rule, ...] = (
         guard=_pcie_acs_path_resolved,
     ),
     # --- Networking / fabric -------------------------------------------------
-    # No idle-thermals, fabric-class, or ib-tenant-isolation rules yet: the
-    # collectors emit only raw thermal readings (per-class idle ceilings such
-    # as Blackwell's 250 W / Grace-Blackwell's 300 W live in the slurm
-    # collector log, not the values JSON), only a real fabric class or
-    # "unknown" (never a "none" fail sentinel), and only "pass"/"unknown" for
-    # ibTenantIsolation (an ibhosts listing, not an isolation verdict). Rules
-    # for those criteria would either false-fail healthy Blackwell parts or
-    # never fail at all; they stay in the parity KNOWN_GAPS allowlist until
-    # the collectors emit graded verdict fields.
+    # No idle-thermals or fabric-class rules yet: the collectors emit only raw
+    # thermal readings (per-class idle ceilings such as Blackwell's 250 W /
+    # Grace-Blackwell's 300 W live in the slurm collector log, not the values
+    # JSON) and only a real fabric class or "unknown" (never a "none" fail
+    # sentinel). Rules for those criteria would either false-fail healthy
+    # Blackwell parts or never fail at all; they stay in the parity KNOWN_GAPS
+    # allowlist until the collectors emit graded verdict fields.
+    # ibTenantIsolation grades the worker's active IB PKey tables.
+    Rule(
+        "networking.ibTenantIsolation",
+        "InfiniBand ports carry only the default PKey; no tenant partition key isolates traffic",
+        CONFIG,
+        _status_is("fail"),
+        harnesses=frozenset({"slurm"}),
+    ),
+    Rule(
+        "networking.ibTenantIsolation",
+        "InfiniBand tenant PKey isolation could not be verified",
+        CONFIG,
+        _status_is("unknown"),
+        harnesses=frozenset({"slurm"}),
+    ),
     Rule(
         "networking.ncclAutoConfig",
         "NCCL auto-configuration is overridden in /etc/nccl.conf",
@@ -1868,6 +1881,7 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "networking.topologyConfigured": "topology-conf",
     "networking.hcaNamingValid": "hca-naming",
     "networking.ncclAutoConfig": "nccl-autoconfig",
+    "networking.ibTenantIsolation": "ib-tenant-isolation",
     "storage.rwxStatus": "csi-rwx",
     "healthChecks.nhcInstalled": "healthcheck-program",
     "healthChecks.monitoringStack.dcgmExporter": "monitoring-stack",

@@ -135,6 +135,7 @@ _CHECK_ANCHORS = {
     "networking.topologyConfigured": _ORCHESTRATION_TOPOLOGY,
     "networking.hcaNamingValid": "networking",
     "networking.ncclAutoConfig": _NETWORKING_NCCL_AUTOCONFIG,
+    "networking.ibTenantIsolation": "security-pkeys-set-for-infiniband-tenants",
     "storage.rwxStatus": _STORAGE_RWX,
     "healthChecks.nhcInstalled": _MONITORING_HEALTH,
     "healthChecks.monitoringStack.dcgmExporter": _MONITORING_GRAFANA,
