@@ -1715,7 +1715,6 @@ class FabricRuleTests(unittest.TestCase):
                     "networking.ibTenantIsolationStatus",
                     "networking.nicFabric.status",
                     "gpus.thermals.status",
-                    "networking.ibTenantIsolation",
                     "networking.nicFabric.computeFabricClass",
                     "gpus.thermals.idleTempMax",
                     "gpus.thermals.idlePowerMax",

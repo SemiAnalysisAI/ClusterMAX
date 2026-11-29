@@ -1807,7 +1807,7 @@ fi
 
 # IB Tenant Isolation - use worker check ibhosts data
 print_section "IB Tenant Isolation"
-IB_TENANT_ISOLATION="unknown"
+ib_tenant_isolation_verdict
 if [[ "$WORKER_CHECK_OK" == "true" ]]; then
     if [[ "${WORKER_IBHOSTS_COUNT:-0}" -gt 0 ]]; then
         print_info "ibhosts on compute node: ${WORKER_IBHOSTS_COUNT} hosts visible on fabric"
@@ -1816,7 +1816,6 @@ if [[ "$WORKER_CHECK_OK" == "true" ]]; then
         for line in "${IBHOSTS_LINES[@]}"; do
             [[ -n "$line" ]] && print_detail "  ${line}"
         done
-        IB_TENANT_ISOLATION="pass"
     else
         print_warn "ibhosts returned 0 results on compute node (ibhosts not installed or fabric unreachable)"
     fi
@@ -1827,11 +1826,16 @@ else
         IBHOSTS_COUNT=$(ibhosts 2>/dev/null | wc -l || echo "0")
         print_warn "ibhosts on HEAD NODE: ${IBHOSTS_COUNT} hosts (may be management fabric, not HPC)"
         echo "$IBHOSTS_OUT" | head -5 | while IFS= read -r line; do print_detail "  ${line}"; done
-        IB_TENANT_ISOLATION="pass"
     else
         print_warn "ibhosts not available; cannot verify tenant isolation"
     fi
 fi
+case "$IB_TENANT_ISOLATION" in
+    pass) print_info "IB tenant isolation: PKey partitioned (${IB_TENANT_ISOLATION_DETAIL})" ;;
+    fail) print_error "IB tenant isolation: only the default PKey (${IB_TENANT_ISOLATION_DETAIL})" ;;
+    not_applicable) print_detail "IB tenant isolation: ${IB_TENANT_ISOLATION_DETAIL}" ;;
+    *) print_warn "IB tenant isolation: unverified (${IB_TENANT_ISOLATION_DETAIL})" ;;
+esac
 
 # saquery (requires sudo; run from head node or any IB-connected node)
 SAQUERY_OUT=$(sudo -n saquery NodeRecord 2>/dev/null | grep NodeDescription | wc -l | tr -d '[:space:]' || echo "0")

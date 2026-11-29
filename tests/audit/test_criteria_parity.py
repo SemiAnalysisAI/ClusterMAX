@@ -28,7 +28,6 @@ KNOWN_GAPS = frozenset(
         "mpi-srun-pmix",  # software.mpi.srunPmixAvailable is collected
         "resource-limits",  # resourceLimits.* is collected
         "idle-thermals",
-        "ib-tenant-isolation",
         "fabric-class",
         "helm-access",
         "gpu-drivers",
