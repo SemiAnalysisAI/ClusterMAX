@@ -171,6 +171,7 @@ _PASS_ASSESSMENTS = {
         "perf_event_paranoid permits unprivileged perf profiling."
     ),
     "software.perf.kptrRestrict": "Kernel symbols are visible to perf.",
+    "gpus.thermals.status": "GPUs are cool and low-power at idle for their GPU class.",
     "gpus.pcieAcs.enabled": (
         "PCIe ACS is disabled on the GPU-NIC path, so peer-to-peer traffic is not redirected."
     ),
@@ -295,6 +296,8 @@ def _without_ubuntu_cve_evidence(audit: dict[str, Any]) -> dict[str, Any]:
 def _title(key: str) -> str:
     if key == "containers.pyxisRuntimeWorks":
         return "Containers / Pyxis CLI Available"
+    if key == "gpus.thermals.status":
+        return "GPUs / Idle Thermals"
     parts = key.split(".")
     if parts[-1] in {"status", "allowed", "configured", "installed"}:
         parts.pop()
@@ -345,6 +348,10 @@ _VERSION_SOURCE_KEYS: dict[str, str] = {
 }
 
 _REPRODUCTION_COMMANDS = {
+    "gpus.thermals.status": (
+        "on an idle worker: `nvidia-smi --query-gpu=name,temperature.gpu,power.draw --format=csv` "
+        "(AMD: `amd-smi metric`)"
+    ),
     "securityVersions.amdDriver.status": (
         "on the audited worker: compare `/sys/module/amdgpu/{version,srcversion}` "
         "with `modinfo amdgpu`; verify the owning package and its installed-version "
@@ -1404,7 +1411,7 @@ def evaluate(
                 )
             )
             continue
-        if key == "securityVersions.dpuHostIsolation.status" and observed == "fail" and failing:
+        if key in {"securityVersions.dpuHostIsolation.status", "gpus.thermals.status"} and observed == "fail" and failing:
             # The collector already completed the scan and established an
             # isolation-policy violation. CONFIG severity must not downgrade
             # its explicit failure into an inconclusive warning.

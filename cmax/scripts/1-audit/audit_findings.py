@@ -1477,15 +1477,18 @@ RULES: tuple[Rule, ...] = (
         _status_is("true"),
         guard=_pcie_acs_path_resolved,
     ),
+    Rule(
+        "gpus.thermals.status",
+        "GPUs run hot or draw extra power at idle for their GPU class",
+        CONFIG,
+        lambda value: str(value).strip().lower() in {"warn", "fail"},
+    ),
     # --- Networking / fabric -------------------------------------------------
-    # No idle-thermals, fabric-class, or ib-tenant-isolation rules yet: the
-    # collectors emit only raw thermal readings (per-class idle ceilings such
-    # as Blackwell's 250 W / Grace-Blackwell's 300 W live in the slurm
-    # collector log, not the values JSON), only a real fabric class or
+    # No fabric-class or ib-tenant-isolation rules yet: the
+    # collectors emit only a real fabric class or
     # "unknown" (never a "none" fail sentinel), and only "pass"/"unknown" for
     # ibTenantIsolation (an ibhosts listing, not an isolation verdict). Rules
-    # for those criteria would either false-fail healthy Blackwell parts or
-    # never fail at all; they stay in the parity KNOWN_GAPS allowlist until
+    # for those criteria would never fail at all; they stay in the parity KNOWN_GAPS allowlist until
     # the collectors emit graded verdict fields.
     Rule(
         "networking.ncclAutoConfig",
@@ -1858,6 +1861,7 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "gpus.gpuDirectRdmaPath": "gpudirect-rdma",
     "gpus.gpuDirectRdmaPath.nvidiaPeermemLegacy": "gpudirect-rdma",
     "gpus.pcieAcs.enabled": "pcie-acs",
+    "gpus.thermals.status": "idle-thermals",
     "gpu_controls.vboost.allowed": "vboost-control",
     "hbm_memory_exposure.status": None,
     "kubelet_cpu_manager_policy.status": None,
@@ -2082,6 +2086,13 @@ def _finding_guidance(
         return (
             str(payload.get("message") or value),
             "Review the per-node huge-page policy and pool evidence. Run allocation trials only on an explicitly approved idle host.",
+            (), (),
+        )
+    if rule.key == "gpus.thermals.status":
+        payload = nested_get(audit, "gpus", "thermals", default={})
+        return (
+            str(payload.get("message") or value),
+            "Check the hot or high-power GPUs for a leftover process, clocks pinned high, or poor airflow.",
             (), (),
         )
     if rule.key == "storage_config.status":

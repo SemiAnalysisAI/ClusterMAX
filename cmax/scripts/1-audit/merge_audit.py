@@ -523,6 +523,62 @@ def remap_criteria_checks(audit: dict[str, Any], harness: str) -> None:
         software["cudaVisibleDevicesStatus"] = "not_applicable"
 
 
+# Idle envelopes per GPU class: (pass C, pass W, warn C, warn W). A reading at
+# or above the warn bound fails. Blackwell and Grace parts idle higher than
+# Hopper, so one flat ceiling would fail healthy B200/GB300 nodes.
+_IDLE_ENVELOPES = {
+    "AMD Instinct": (65, 300, 80, 450),
+    "Grace superchip": (50, 250, 70, 350),
+    "Blackwell SXM": (50, 200, 70, 250),
+    "discrete NVIDIA": (45, 100, 60, 150),
+}
+
+
+def _float_or_none(value: Any) -> float | None:
+    try:
+        return float(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def grade_idle_thermals(audit: dict[str, Any]) -> None:
+    """Grade the idle GPU temperature and power sample against its GPU class."""
+    gpus = audit.get("gpus")
+    thermals = gpus.get("thermals") if isinstance(gpus, dict) else None
+    if not isinstance(thermals, dict):
+        return
+    temp = _float_or_none(thermals.get("idleTempMax"))
+    power = _float_or_none(thermals.get("idlePowerMax"))
+    if temp is None and power is None:
+        thermals["status"] = "unknown"
+        thermals["message"] = "No idle GPU temperature or power reading was collected."
+        return
+    model = str(gpus.get("model") or "unknown")
+    if _truthy(nested_get(gpus, "amd", "present")):
+        gpu_class = "AMD Instinct"
+    elif re.search(r"\bG[BH]\d{3}", model, re.I):
+        gpu_class = "Grace superchip"
+    elif re.search(r"(?<![A-Z])B[23]00", model.upper()):
+        gpu_class = "Blackwell SXM"
+    else:
+        gpu_class = "discrete NVIDIA"
+    pass_t, pass_p, warn_t, warn_p = _IDLE_ENVELOPES[gpu_class]
+    t, p = temp or 0.0, power or 0.0
+    if t < pass_t and p < pass_p:
+        status = "pass"
+    elif t < warn_t and p < warn_p:
+        status = "warn"
+    else:
+        status = "fail"
+    shown = f"{'?' if temp is None else f'{temp:g}'}C / {'?' if power is None else f'{power:g}'}W"
+    thermals["gpuClass"] = gpu_class
+    thermals["status"] = status
+    thermals["message"] = (
+        f"Hottest idle GPU {shown} on {model} ({gpu_class}): pass below "
+        f"{pass_t}C and {pass_p}W, warn below {warn_t}C and {warn_p}W, otherwise fail."
+    )
+
+
 def refine_rdma_fabric_from_topology(audit: dict[str, Any], nic_topology: dict[str, Any]) -> None:
     """Disambiguate a generic "rdma" fabric using the NIC link layer.
 
@@ -684,6 +740,7 @@ def build_values(
         remap_k8s_canonical(audit)
 
     remap_criteria_checks(audit, harness)
+    grade_idle_thermals(audit)
 
     primary_profile = nested_get(audit, "gpus", "primaryProfile", default={})
     if not isinstance(primary_profile, dict):
