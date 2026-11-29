@@ -1136,7 +1136,7 @@ RULES: tuple[Rule, ...] = (
         VERSION,
         _status_is("fail"),
         guard=_not_amd_gpu,
-        harnesses=frozenset({"slurm"}),
+        harnesses=frozenset({"slurm", "standalone"}),
     ),
     Rule(
         "software.ncu.installed",
@@ -1349,7 +1349,7 @@ RULES: tuple[Rule, ...] = (
         MISSING,
         _is_false,
         guard=_not_amd_gpu,
-        harnesses=SCALE_OUT_HARNESSES,
+        harnesses=ALL_HARNESSES,
     ),
     Rule(
         "healthChecks.dcgmInstalled",
@@ -1425,18 +1425,19 @@ RULES: tuple[Rule, ...] = (
         guard=_enroot_installed,
         harnesses=frozenset({"slurm"}),
     ),
+    # Docker and Apptainer are optional runtimes, so their absence only warns.
     Rule(
         "containers.dockerOnWorkers",
         "Docker not installed on worker nodes",
-        MISSING,
+        CONFIG,
         _is_false,
         guard=lambda audit: not _container_check_unavailable(audit),
-        harnesses=frozenset({"slurm"}),
+        harnesses=frozenset({"slurm", "standalone"}),
     ),
     Rule(
         "containers.singularity",
         "Singularity / Apptainer not installed",
-        MISSING,
+        CONFIG,
         _is_false,
         guard=lambda audit: not _container_check_unavailable(audit),
         harnesses=frozenset({"slurm"}),
