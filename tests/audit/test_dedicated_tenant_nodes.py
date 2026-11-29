@@ -87,6 +87,11 @@ class DedicatedTenantNodesTests(unittest.TestCase):
         self.assertEqual(self.mode(private, "kube-proxy calico-node"), "private")
         self.assertEqual(self.mode(private), "unknown")
         self.assertEqual(self.mode(host), "none")
+        # vCluster Standalone v0.38: no loft labels, a vcluster:// provider ID.
+        standalone = node({"kubernetes.io/os": "linux"})
+        standalone["items"][0]["spec"] = {"providerID": "vcluster://node-1"}
+        self.assertEqual(self.mode(standalone), "private")
+        self.assertEqual(self.mode(standalone, "kube-flannel-ds kube-proxy"), "private")
         self.assertEqual(self.mode({"items": []}), "unknown")
         self.assertEqual(self.mode(""), "unknown")
 

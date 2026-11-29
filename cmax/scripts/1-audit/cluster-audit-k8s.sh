@@ -887,6 +887,10 @@ VCLUSTER_FAKE_KUBELET=$(echo "$NODES_JSON" | jq -r '[.items[] | select((.metadat
 VCLUSTER_LOFT_KEYS=$(echo "$NODES_JSON" | jq -r '[.items[] | (.metadata.labels // {}), (.metadata.annotations // {}) | keys[] | select(startswith("vcluster.loft.sh"))] | unique | .[]' 2>/dev/null)
 # Vendor tenant-name label, e.g. v2.k8s.vessl.ai/vcluster-tenant-name.
 VCLUSTER_TENANT_NAME=$(echo "$NODES_JSON" | jq -r '[.items[].metadata.labels // {} | to_entries[] | select(.key | endswith("vcluster-tenant-name")) | .value] | first // ""')
+# vCluster sets a vcluster:// provider ID on private and Standalone nodes, which
+# carry no vcluster.loft.sh labels.
+VCLUSTER_PROVIDER_IDS=$(echo "$NODES_JSON" | jq -r '[.items[] | select((.spec.providerID // "") | startswith("vcluster://"))] | length' 2>/dev/null)
+[[ "${VCLUSTER_PROVIDER_IDS:-0}" =~ ^[1-9][0-9]*$ ]] || VCLUSTER_PROVIDER_IDS=0
 
 if [[ -n "$VCLUSTER_MANAGED_BY" ]]; then
     VCLUSTER_SIGNALS+=("label:vcluster.loft.sh/managed-by=${VCLUSTER_MANAGED_BY}")
@@ -902,6 +906,7 @@ fi
 if [[ -n "$VCLUSTER_TENANT_NAME" ]]; then
     VCLUSTER_SIGNALS+=("label:*vcluster-tenant-name=${VCLUSTER_TENANT_NAME}")
 fi
+(( VCLUSTER_PROVIDER_IDS > 0 )) && VCLUSTER_SIGNALS+=("provider-id:vcluster:// nodes=${VCLUSTER_PROVIDER_IDS}")
 
 # Corroborating (not sole-trigger) signal: virtual control plane minor ahead of
 # node kubelet minor. Normal upgrade skew is <= 1, so only flag a gap of >= 1
@@ -914,31 +919,32 @@ fi
 # Private-node evidence: the tenant runs its own CNI and kube-proxy on its own
 # nodes, and vCluster tunnels control-plane traffic to them with konnectivity.
 # Recorded as signals only; konnectivity alone is also used by GKE and others.
-KUBE_SYSTEM_DS=$(kubectl get daemonsets -n kube-system -o jsonpath='{.items[*].metadata.name}' 2>/dev/null || true)
+# Standalone runs flannel in its own kube-flannel namespace, so list all namespaces.
+CLUSTER_DS=$(kubectl get daemonsets -A -o jsonpath='{.items[*].metadata.name}' 2>/dev/null || true)
 KUBE_SYSTEM_DEPLOY=$(kubectl get deployments -n kube-system -o jsonpath='{.items[*].metadata.name}' 2>/dev/null || true)
 VCLUSTER_TENANT_CNI=""
-for ds in $KUBE_SYSTEM_DS; do
+for ds in $CLUSTER_DS; do
     case "$ds" in
         *flannel*|*calico*|*cilium*|*kube-router*|*weave*|*canal*) VCLUSTER_TENANT_CNI="$ds" ;;
     esac
 done
 VCLUSTER_TENANT_KUBE_PROXY="false"
-[[ " $KUBE_SYSTEM_DS " == *" kube-proxy "* ]] && VCLUSTER_TENANT_KUBE_PROXY="true"
+[[ " $CLUSTER_DS " == *" kube-proxy "* ]] && VCLUSTER_TENANT_KUBE_PROXY="true"
 VCLUSTER_KONNECTIVITY="false"
-[[ " $KUBE_SYSTEM_DS $KUBE_SYSTEM_DEPLOY " == *" konnectivity-agent "* ]] && VCLUSTER_KONNECTIVITY="true"
+[[ " $CLUSTER_DS $KUBE_SYSTEM_DEPLOY " == *" konnectivity-agent "* ]] && VCLUSTER_KONNECTIVITY="true"
 
 # Trigger on loft.sh evidence or a vendor tenant-name label; version skew alone
 # is recorded but never the sole trigger.
-if [[ -n "$VCLUSTER_LOFT_KEYS" || -n "$VCLUSTER_TENANT_NAME" ]]; then
+if [[ -n "$VCLUSTER_LOFT_KEYS" || -n "$VCLUSTER_TENANT_NAME" ]] || (( VCLUSTER_PROVIDER_IDS > 0 )); then
     VCLUSTER_DETECTED="true"
 fi
 if [[ -n "$VCLUSTER_HOST_SYNC_KEYS" ]] || { [[ "${VCLUSTER_FAKE_KUBELET:-0}" =~ ^[0-9]+$ ]] && (( VCLUSTER_FAKE_KUBELET > 0 )); }; then
     VCLUSTER_DETECTED="true"
     VCLUSTER_MODE="host-nodes"
 elif [[ "$VCLUSTER_DETECTED" == "true" ]]; then
-    # vCluster evidence without host-sync markers: private nodes when the tenant
-    # runs its own CNI on its nodes, otherwise not enough to say.
-    if [[ -n "$VCLUSTER_TENANT_CNI" ]]; then
+    # vCluster evidence without host-sync markers: private nodes when the nodes
+    # carry a vcluster:// provider ID or the tenant runs its own CNI.
+    if [[ -n "$VCLUSTER_TENANT_CNI" ]] || (( VCLUSTER_PROVIDER_IDS > 0 )); then
         VCLUSTER_MODE="private"
     else
         VCLUSTER_MODE="unknown"
