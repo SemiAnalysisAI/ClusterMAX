@@ -537,7 +537,8 @@
       "coverage": "partial",
       "harnesses": [
         "slurm",
-        "k8s"
+        "k8s",
+        "standalone"
       ]
     },
     {
@@ -567,7 +568,8 @@
       "coverage": "audit",
       "harnesses": [
         "slurm",
-        "k8s"
+        "k8s",
+        "standalone"
       ]
     },
     {
@@ -661,7 +663,8 @@
       "category": "Software Stack",
       "coverage": "audit",
       "harnesses": [
-        "slurm"
+        "slurm",
+        "standalone"
       ]
     },
     {
@@ -706,7 +709,8 @@
       "category": "Containers",
       "coverage": "audit",
       "harnesses": [
-        "slurm"
+        "slurm",
+        "standalone"
       ]
     },
     {
