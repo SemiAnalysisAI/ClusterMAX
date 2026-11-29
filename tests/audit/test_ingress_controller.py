@@ -23,7 +23,7 @@ def grade(controller):
     return next((c for c in audit_report.evaluate(values, ROOT) if c.key == KEY), None)
 
 
-def collect(classes: str | None, gateway: str = "", namespace: str = "") -> str:
+def collect(classes: str | None, gateway: str = "", namespace: str = "", empty: str = "") -> str:
     """Run the collector's ingress section against a stub kubectl."""
     text = (SCRIPTS / "cluster-audit-k8s.sh").read_text()
     section = text[text.index("# Ingress Controller detection"):text.index("# Count ingress resources")]
@@ -34,7 +34,8 @@ def collect(classes: str | None, gateway: str = "", namespace: str = "") -> str:
             "#!/bin/bash\n"
             'case "$2" in\n'
             f"  ingressclass) {'exit 1' if classes is None else f'cat {tmp}/classes.json'} ;;\n"
-            f'  pods) [[ "$4" == "{namespace or "-"}" ]] && echo pod/x ;;\n'
+            f'  namespace) [[ "$3" == "{namespace or "-"}" || "$3" == "{empty or "-"}" ]] ;;\n'
+            f'  pods) [[ "$4" == "{namespace or "-"}" ]] && echo pod/x; true ;;\n'
             f"  gatewayclass) printf %s '{gateway}' ;;\n"
             "esac\n"
         )
@@ -87,6 +88,7 @@ class IngressCollectorTests(unittest.TestCase):
 
     def test_empty_cluster_is_none(self) -> None:
         self.assertEqual(collect('{"items":[]}'), "none")
+        self.assertEqual(collect('{"items":[]}', empty="ingress-nginx"), "none")
 
     def test_failed_list_is_unknown(self) -> None:
         self.assertEqual(collect(None), "unknown")

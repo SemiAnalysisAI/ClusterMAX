@@ -2201,11 +2201,12 @@ if [[ "$INGRESS_CLASS_COUNT" -gt 0 ]]; then
     print_info "Default Class: ${INGRESS_CLASS}"
     print_detail "Controller: ${CONTROLLER_NAME}"
 else
-    # Check for common ingress namespaces with running pods (helm uninstall leaves the namespace)
-    if [[ -n "$(kubectl get pods -n ingress-nginx -o name 2>/dev/null)" ]]; then
+    # helm uninstall leaves an empty namespace, so it counts only with pods or unreadable pods.
+    ns_has_pods() { kubectl get namespace "$1" &>/dev/null || return 1; local p; p=$(kubectl get pods -n "$1" -o name 2>/dev/null) || p=unreadable; [[ -n "$p" ]]; }
+    if ns_has_pods ingress-nginx; then
         INGRESS_CONTROLLER="nginx"
         print_info "NGINX Ingress: Detected (namespace pods)"
-    elif [[ -n "$(kubectl get pods -n traefik -o name 2>/dev/null)" ]]; then
+    elif ns_has_pods traefik; then
         INGRESS_CONTROLLER="traefik"
         print_info "Traefik: Detected (namespace pods)"
     elif GATEWAY_CLASS=$(kubectl get gatewayclass -o jsonpath='{.items[0].spec.controllerName}' 2>/dev/null) && [[ -n "$GATEWAY_CLASS" ]]; then
