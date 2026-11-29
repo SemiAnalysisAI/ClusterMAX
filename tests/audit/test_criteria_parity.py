@@ -41,7 +41,6 @@ KNOWN_GAPS = frozenset(
         "network-operator",
         "vcluster-tenancy",
         "mpi-operator",
-        "workload-schedulers",
         "ingress-controller",
         "load-balancer",
         "rbac-access",

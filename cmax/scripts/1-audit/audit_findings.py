@@ -697,6 +697,20 @@ RULES: tuple[Rule, ...] = (
         _status_is("warning"),
         harnesses=frozenset({"k8s"}),
     ),
+    Rule(
+        "operators.workloadSchedulers",
+        "No GPU-aware scheduler (Kueue, Volcano, or Training Operator) detected",
+        CONFIG,
+        _status_is("none"),
+        harnesses=frozenset({"k8s"}),
+    ),
+    Rule(
+        "operators.workloadSchedulers",
+        "GPU-aware scheduler could not be verified",
+        CONFIG,
+        _status_is("unknown"),
+        harnesses=frozenset({"k8s"}),
+    ),
     # --- Advisory-backed host security versions -------------------------
     Rule(
         "securityVersions.nvidiaDriver.status",
@@ -1803,6 +1817,7 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "hugepage_allocation.status": "hugepage-allocation",
     "storage_config.status": None,
     "k8s_scheduling.status": None,
+    "operators.workloadSchedulers": "workload-schedulers",
     # CLI-only until the criteria catalog has a Slinky placement criterion.
     "slurm.slinkyControllerSeparate": None,
     # CLI-only until the criteria catalog has a Slurm job isolation criterion.
@@ -2098,6 +2113,18 @@ def _finding_guidance(
         return (
             "; ".join(messages) or str(payload.get("message") or value),
             "Check the recorded policy against the intended workload. A placement restriction does not establish a provider defect.",
+            (), (),
+        )
+    if rule.key == "operators.workloadSchedulers":
+        if _status_is("unknown")(value):
+            return (
+                "Kubernetes API discovery returned no resources",
+                "Run the audit with a kubeconfig that can list API resources, or ask the provider which scheduler is installed.",
+                (), (),
+            )
+        return (
+            "No Kueue, Volcano, or Kubeflow training job API is served",
+            "Ask the provider to install a gang or quota scheduler such as Kueue or Volcano for multi-node GPU jobs.",
             (), (),
         )
     if rule.key.startswith("tenant_pod_defaults.") or rule.key == "networking.rdmaType":

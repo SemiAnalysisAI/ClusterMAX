@@ -1771,6 +1771,45 @@ class DcgmRuleTests(unittest.TestCase):
         self.assertNotIn("healthChecks.dcgmSlurm", found)
 
 
+class WorkloadSchedulersRuleTests(unittest.TestCase):
+    def detect(self, value, orchestrator="k8s"):
+        values = {
+            "cluster": {"orchestrator": orchestrator},
+            "audit_data": {"operators": {"workloadSchedulers": value}},
+        }
+        return [
+            f for f in audit_findings.detect_findings(values)
+            if f.key == "operators.workloadSchedulers"
+        ]
+
+    def test_detected_scheduler_passes(self):
+        self.assertEqual(self.detect("kueue, volcano"), [])
+
+    def test_no_scheduler_warns(self):
+        (finding,) = self.detect("none")
+        self.assertEqual(finding.severity, audit_findings.CONFIG)
+        self.assertIn("No GPU-aware scheduler", finding.title)
+        self.assertIn("Kueue or Volcano", finding.recommendation)
+
+    def test_failed_discovery_is_unverified(self):
+        (finding,) = self.detect("unknown")
+        self.assertEqual(finding.severity, audit_findings.CONFIG)
+        self.assertIn("could not be verified", finding.title)
+
+    def test_missing_field_and_other_harnesses_are_silent(self):
+        values = {"cluster": {"orchestrator": "k8s"}, "audit_data": {"operators": {}}}
+        self.assertEqual(
+            [f for f in audit_findings.detect_findings(values) if f.key == "operators.workloadSchedulers"],
+            [],
+        )
+        self.assertEqual(self.detect("none", orchestrator="slurm"), [])
+
+    def test_maps_to_criterion(self):
+        self.assertEqual(
+            audit_findings.CHECK_CRITERIA["operators.workloadSchedulers"], "workload-schedulers"
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
 
