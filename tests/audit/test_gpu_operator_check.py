@@ -55,6 +55,14 @@ class GpuOperatorCheckTests(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(run.stdout.strip(), "ops-gpu")
 
+    def test_discovery_skips_empty_leftover_namespace(self) -> None:
+        function = bashtest.extract_function(K8S_SCRIPT, "find_gpu_operator_namespace")
+        for pods, found in (("true", ""), ("echo pod/x", "gpu-operator"), ("exit 1", "gpu-operator")):
+            kubectl = ('case "$2" in namespace) [[ "$3" == gpu-operator ]] ;; '
+                       f'pods) [[ "$4" == gpu-operator ]] && {{ {pods}; }} ;; *) exit 1 ;; esac')
+            run = bashtest.run_bash(function + "find_gpu_operator_namespace", stubs={"kubectl": kubectl})
+            self.assertEqual(run.stdout.strip(), found)
+
 
 if __name__ == "__main__":
     unittest.main()

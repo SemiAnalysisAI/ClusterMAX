@@ -942,19 +942,17 @@ print_header "4. GPU OPERATOR & GPU INVENTORY"
 # release name. The OPERATOR_POD match below ("gpu-operator") covers both, since
 # the AMD controller pod name also contains "gpu-operator".
 find_gpu_operator_namespace() {
-    local ns
-    for ns in gpu-operator gpu-operator-resources nvidia-gpu-operator nvidia kube-amd-gpu amd-gpu-operator gpu; do
-        if kubectl get namespace "$ns" &>/dev/null 2>&1; then
+    local ns pods
+    for ns in gpu-operator gpu-operator-resources nvidia-gpu-operator nvidia kube-amd-gpu amd-gpu-operator gpu \
+        $(kubectl get namespaces -o json 2>/dev/null | jq -r '.items[].metadata.name | select(test("gpu-operator|nvidia-gpu"; "i"))' 2>/dev/null || true); do
+        # helm uninstall leaves an empty namespace, so it counts only with pods or unreadable pods.
+        kubectl get namespace "$ns" &>/dev/null || continue
+        pods=$(kubectl get pods -n "$ns" -o name 2>/dev/null) || pods=unreadable
+        if [[ -n "$pods" ]]; then
             printf '%s\n' "$ns"
             return 0
         fi
     done
-    ns=$(kubectl get namespaces -o json 2>/dev/null \
-        | jq -r '[.items[].metadata.name | select(test("gpu-operator|nvidia-gpu"; "i"))] | first // empty' 2>/dev/null || true)
-    if [[ -n "$ns" ]]; then
-        printf '%s\n' "$ns"
-        return 0
-    fi
     # Operator deployed under a custom namespace name (helm component label).
     ns=$(kubectl get deployments -A -l app.kubernetes.io/component=gpu-operator \
         -o jsonpath='{.items[0].metadata.namespace}' 2>/dev/null || true)
