@@ -108,7 +108,7 @@ AUDIT_CATEGORIES = (
         "Show checks for Slurm workers, Pyxis, and Kubernetes kubelets.",
         # "slurm." covers scheduler-level checks such as accounting; container
         # runtimes on workers stay in the containers category above.
-        prefixes=('kubelet_cpu_manager_policy.', 'slurm.', 'tenant_pod_defaults.', 'k8s_scheduling.'),
+        prefixes=('kubelet_cpu_manager_policy.', 'slurm.', 'tenant_pod_defaults.', 'k8s_scheduling.', 'operators.'),
         keys=frozenset(
             {
                 "containers.workerCheckOk",

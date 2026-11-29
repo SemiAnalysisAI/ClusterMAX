@@ -84,6 +84,7 @@ _PASS_ASSESSMENTS = {
         "The Slinky slurmctld controller runs on a different Kubernetes node "
         "from every slurmd worker."
     ),
+    "operators.mpiOperator": "An MPIJob API (Kubeflow or provider-managed) is served, so MPIJob launches are available.",
     "tenant_pod_defaults.status": "The tenant pod check completed.",
     "tenant_pod_defaults.checks.memlock.status": "The tenant pod has sufficient locked memory.",
     "tenant_pod_defaults.checks.shm.status": "The tenant pod has sufficient shared memory.",
@@ -337,6 +338,7 @@ def _title(key: str) -> str:
         "Vboost": "vBoost",
         "Bmc": "BMC",
         "Ipmi": "IPMI",
+        "Mpi": "MPI",
         "Check": "Check",
     }.items():
         title = re.sub(rf"\b{source}\b", replacement, title, flags=re.IGNORECASE)
@@ -518,6 +520,7 @@ _UNVERIFIED_RECOMMENDATIONS = {
 _CONTEXT_OBSERVATION_KEYS = frozenset(
     {
         "containers.workerCheckOk",
+        "operators.mpiOperator",
         "containers.nvidiaContainerToolkit",
         "containers.pyxisRuntimeWorks",
         "gpu_controls.vboost.allowed",
@@ -620,6 +623,10 @@ def _version_observation(audit: dict[str, Any], key: str, value: Any) -> Any:
             return installed
         version = _nested(audit, "containers.nvidiaContainerToolkitVersion")
         return f"{installed}; version={version if version is not None else 'unknown'}"
+    if key == "operators.mpiOperator" and value is True:
+        api = _nested(audit, "operators.mpiOperatorApi")
+        if isinstance(api, str) and api not in ("", "none"):
+            return f"true; API group {api}"
     if key == "gpu_controls.vboost.allowed":
         vboost = _nested(audit, "gpu_controls.vboost")
         if isinstance(vboost, dict):

@@ -2588,12 +2588,27 @@ NODE_STORAGE_JSON+="]"
 print_header "7. ADDITIONAL COMPONENTS"
 
 print_section "Workload Orchestration"
-MPI_OPERATOR=$(kubectl get crd mpijobs.kubeflow.org &>/dev/null 2>&1 && echo "true" || echo "false")
+# Any served MPIJob kind counts (e.g. CoreWeave cw-mpijobs.hpc.coreweave.com).
+# Without discovery, a NotFound Kubeflow CRD still proves absence.
+if MPI_CRD_OUT=$(kubectl get crd mpijobs.kubeflow.org -o name 2>&1); then
+    MPI_OPERATOR="true" MPI_OPERATOR_API="kubeflow.org"
+elif MPI_API_OUT=$(kubectl api-resources --no-headers 2>/dev/null) || [[ -n "$MPI_API_OUT" ]]; then
+    MPI_OPERATOR_API=$(awk '$NF == "MPIJob" {split($(NF-2), v, "/"); print v[1]; exit}' <<<"$MPI_API_OUT")
+    [[ -n "$MPI_OPERATOR_API" ]] && MPI_OPERATOR="true" || MPI_OPERATOR="false"
+elif grep -qi "NotFound" <<<"$MPI_CRD_OUT"; then
+    MPI_OPERATOR="false"
+else
+    MPI_OPERATOR="unknown"
+fi
 KUEUE=$(kubectl get crd workloads.kueue.x-k8s.io &>/dev/null 2>&1 && echo "true" || echo "false")
 VOLCANO=$(kubectl get crd jobs.batch.volcano.sh &>/dev/null 2>&1 && echo "true" || echo "false")
 TRAINING_OPERATOR=$(kubectl get crd pytorchjobs.kubeflow.org &>/dev/null 2>&1 && echo "true" || echo "false")
 
-[[ "$MPI_OPERATOR" == "true" ]] && print_info "MPI Operator: Installed" || print_warn "MPI Operator: Not installed"
+case "$MPI_OPERATOR" in
+    true) print_info "MPI Operator: Installed" ;;
+    false) print_warn "MPI Operator: Not installed" ;;
+    *) print_warn "MPI Operator: Could not be checked" ;;
+esac
 [[ "$KUEUE" == "true" ]] && print_info "Kueue: Installed" || print_warn "Kueue: Not installed"
 [[ "$VOLCANO" == "true" ]] && print_info "Volcano: Installed" || print_warn "Volcano: Not installed"
 [[ "$TRAINING_OPERATOR" == "true" ]] && print_info "Training Operator: Installed" || print_warn "Training Operator: Not installed"
@@ -3810,7 +3825,8 @@ JSON_OUTPUT=$(cat <<EOF
       "namespace": "${NETWORK_NS:-none}",
       "version": "${NETWORK_OPERATOR_VERSION:-unknown}"
     },
-    "mpiOperator": ${MPI_OPERATOR},
+    "mpiOperator": $([[ "$MPI_OPERATOR" == "unknown" ]] && echo '"unknown"' || echo "$MPI_OPERATOR"),
+    "mpiOperatorApi": "${MPI_OPERATOR_API:-none}",
     "kueue": ${KUEUE},
     "volcano": ${VOLCANO},
     "trainingOperator": ${TRAINING_OPERATOR}

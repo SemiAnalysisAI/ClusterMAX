@@ -74,6 +74,7 @@ _CHECK_ANCHORS = {
     "storage_config.status": "storage",
     "k8s_scheduling.status": "orchestration",
     "slurm.slinkyControllerSeparate": "orchestration",
+    "operators.mpiOperator": "orchestration",
     "tenant_pod_defaults.status": "orchestration",
     "tenant_pod_defaults.checks.memlock.status": "lifecycle",
     "tenant_pod_defaults.checks.shm.status": "lifecycle",
