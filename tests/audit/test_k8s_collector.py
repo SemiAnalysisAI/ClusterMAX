@@ -778,3 +778,35 @@ def test_sriov_hostdev_resource_requires_an_rdma_selector(
         "-n", namespace or "nvidia-network-operator", "get", "configmap",
         "network-operator-sriovdp-config", "-o", "jsonpath={.data.config\\.json}",
     ]]
+
+
+# GPU-aware scheduler discovery
+def run_workload_schedulers(api_output: str | None) -> bashtest.BashRun:
+    body = "exit 1" if api_output is None else f"printf {api_output + chr(10)!r}"
+    snippet = "\n".join([
+        "set -euo pipefail",
+        "print_info() { :; }",
+        "KUEUE=false VOLCANO=false TRAINING_OPERATOR=false",
+        bashtest.extract_block(
+            SCRIPT,
+            "# GPU-aware scheduler: API discovery",
+            'print_info "GPU-aware scheduler:',
+        ),
+        'printf "%s|%s|%s|%s\\n" "$KUEUE" "$VOLCANO" "$TRAINING_OPERATOR" "${WORKLOAD_SCHEDULERS:-none}"',
+    ])
+    return bashtest.run_bash(snippet, stubs={"kubectl": body})
+
+
+@pytest.mark.parametrize(
+    ("api_output", "expected"),
+    [
+        ("pods\nworkloads.kueue.x-k8s.io\ntrainjobs.trainer.kubeflow.org", "true|false|true|kueue, training-operator"),
+        ("pods\njobs.batch.volcano.sh", "false|true|false|volcano"),
+        ("pods\nmpijobs.kubeflow.org", "false|false|false|none"),
+        (None, "null|null|null|unknown"),
+    ],
+)
+def test_workload_schedulers_use_api_discovery(api_output, expected) -> None:
+    run = run_workload_schedulers(api_output)
+    assert run.returncode == 0, run.stderr
+    assert run.stdout.strip() == expected
