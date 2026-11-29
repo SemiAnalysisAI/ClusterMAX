@@ -888,12 +888,16 @@ def _version_observation(audit: dict[str, Any], key: str, value: Any) -> Any:
     failing = [
         f"{cve} ({f.get('name', cve)}, minimum {f.get('minimum', 'unknown')})"
         for cve, f in (findings.items() if isinstance(findings, dict) else ())
-        if isinstance(f, dict) and f.get("auditStatus") == "fail" and f.get("minimum") != minimum
+        if isinstance(f, dict) and f.get("auditStatus") == "fail" and _vkey(f.get("minimum")) > _vkey(minimum)
     ]
     if failing:
-        # A CVE with a higher fix than the branch floor fails an at-floor version.
+        # Name only CVEs whose fix is above the shown minimum.
         observation += "; fails " + ", ".join(failing)
     return observation
+
+
+def _vkey(value: object) -> tuple[int, ...]:
+    return tuple(int(n) for n in re.findall(r"\d+", str(value or "")))
 
 
 _SLURM_REPRODUCTION_COMMANDS = {

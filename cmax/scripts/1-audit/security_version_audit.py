@@ -292,6 +292,21 @@ def nvidia_driver_verdict(version: str) -> Verdict:
             f"NVIDIA bulletin {retired} lists no update for R{branch}, so no R{branch} "
             f"release has the fix; upgrade to R{min(newer)} {target} or newer",
         )
+    unfixed = (block.get("unfixedBranches") or {}).get(str(branch)) or {}
+    target_branch = int(unfixed.get("upgradeTo") or 0)
+    if branch in minimums and target_branch in minimums and target_branch > branch:
+        # A researcher exploited releases the bulletin lists as fixed, so only
+        # the newer branch fixes this CVE and no release on this branch passes.
+        target = minimums[target_branch]
+        return Verdict(
+            version,
+            "fail",
+            target,
+            advisory,
+            f"{unfixed.get('cve')} is exploited on releases that NVIDIA lists as fixed, "
+            f"so no R{branch} release has a confirmed fix; upgrade to R{target_branch} "
+            f"{target} or newer",
+        )
     if branch not in minimums:
         lowest_branch = min(minimums)
         # A value that does not look like an NVIDIA driver branch must never

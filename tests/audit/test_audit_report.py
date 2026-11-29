@@ -1585,6 +1585,27 @@ class VersionDetailReportTests(unittest.TestCase):
             "fails CVE-2026-47501 (ForgePtr, minimum 615.71.09)",
         )
 
+    def test_failing_cve_below_the_shown_minimum_is_not_named(self) -> None:
+        by_key = self.evaluate_by_key(
+            {
+                "securityVersions": {
+                    "nvidiaDriver": {
+                        "status": "fail",
+                        "version": "595.71.05",
+                        "minimum": "615.71.09",
+                        "cveFindings": {
+                            "CVE-2026-47591": {"name": "NvRoot", "auditStatus": "fail", "minimum": "595.91.07"},
+                        },
+                    }
+                }
+            }
+        )
+
+        self.assertEqual(
+            by_key["securityVersions.nvidiaDriver.status"].observed,
+            "observed version 595.71.05; minimum version 615.71.09",
+        )
+
     def test_device_readings_are_labelled_per_device(self) -> None:
         by_key = self.evaluate_by_key(
             {

@@ -73,6 +73,7 @@ def minimum_samples(name: str, block: dict) -> list[tuple[str, str | None, str, 
         return [
             (f"{name}.{branch}", branch, minimum, previous_release(minimum), {})
             for branch, minimum in sorted(block["branches"].items())
+            if branch not in block.get("unfixedBranches", {})
         ]
     if kind == "ladder":
         # A retired branch keeps its last fixed release in the ladder. A later

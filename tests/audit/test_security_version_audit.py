@@ -161,20 +161,35 @@ class NvidiaDriverPolicyTests(unittest.TestCase):
         self.assertEqual({item["status"] for item in findings.values()}, {"unknown"})
 
     def test_driver_below_its_branch_minimum_version_fails(self) -> None:
-        minimum = read_minimum("components.nvidiaDriver.branches.580")
+        minimum = read_minimum("components.nvidiaDriver.branches.615")
         parts = [int(part) for part in minimum.split(".")]
         parts[-1] -= 1
         verdict = security.nvidia_driver_verdict(".".join(map(str, parts)))
         self.assertEqual(verdict.status, "fail")
-        self.assertEqual(verdict.minimum, read_minimum("components.nvidiaDriver.branches.580"))
+        self.assertEqual(verdict.minimum, minimum)
         self.assertEqual(verdict.advisory, read_minimum("components.nvidiaDriver.advisory"))
 
     def test_every_published_branch_minimum_passes_and_reports_its_minimum(self) -> None:
-        for branch, minimum in read_minimum("components.nvidiaDriver.branches").items():
+        branches = read_minimum("components.nvidiaDriver.branches")
+        unfixed = read_minimum("components.nvidiaDriver.unfixedBranches")
+        for branch, minimum in branches.items():
             with self.subTest(branch=branch):
                 verdict = security.nvidia_driver_verdict(minimum)
-                self.assertEqual(verdict.status, "pass")
-                self.assertEqual(verdict.minimum, minimum)
+                target = unfixed.get(branch, {}).get("upgradeTo")
+                self.assertEqual(verdict.status, "fail" if target else "pass")
+                self.assertEqual(verdict.minimum, branches[target] if target else minimum)
+
+    def test_forgeptr_leaves_r580_r595_and_r610_without_a_fix(self) -> None:
+        # Stealthium exploited 610.43.02 and 610.57.04; only R615 615.71.09 fixes ForgePtr.
+        unfixed = read_minimum("components.nvidiaDriver.unfixedBranches")
+        self.assertEqual(sorted(unfixed), ["580", "595", "610"])
+        for version in ("580.178.04", "595.91.07", "610.57.04", "610.99.01"):
+            with self.subTest(version=version):
+                verdict = security.nvidia_driver_verdict(version)
+                self.assertEqual(verdict.status, "fail")
+                self.assertEqual(verdict.minimum, "615.71.09")
+                self.assertIn("CVE-2026-47501", verdict.detail)
+        self.assertEqual(security.nvidia_driver_verdict("615.71.09").status, "pass")
 
     def test_unlisted_older_branch_requires_attestation(self) -> None:
         branches = {int(key) for key in read_minimum("components.nvidiaDriver.branches")}
