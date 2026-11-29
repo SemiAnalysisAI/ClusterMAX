@@ -143,6 +143,7 @@ _CHECK_ANCHORS = {
     "networking.ncclAutoConfig": _NETWORKING_NCCL_AUTOCONFIG,
     "networking.ibTenantIsolation": "security-pkeys-set-for-infiniband-tenants",
     "storage.rwxStatus": _STORAGE_RWX,
+    "storage.defaultClassStatus": _STORAGE_RWX,
     "healthChecks.nhcInstalled": _MONITORING_HEALTH,
     "healthChecks.prologFast": "orchestration",
     "healthChecks.monitoringStack.dcgmExporter": _MONITORING_GRAFANA,

@@ -2326,9 +2326,15 @@ fi
 print_header "6. STORAGE CONFIGURATION"
 
 print_section "Storage Classes"
-SC_JSON=$(kubectl get storageclass -o json 2>/dev/null)
-DEFAULT_SC=$(echo "$SC_JSON" | jq -r '.items[] | select(.metadata.annotations["storageclass.kubernetes.io/is-default-class"] == "true") | .metadata.name' | head -1)
-DEFAULT_SC=${DEFAULT_SC:-"none"}
+# An unreadable StorageClass list is unknown, not "no default class".
+if SC_JSON=$(kubectl get storageclass -o json 2>/dev/null); then
+    DEFAULT_SC=$(echo "$SC_JSON" | jq -r '.items[] | select(.metadata.annotations["storageclass.kubernetes.io/is-default-class"] == "true") | .metadata.name' | head -1)
+    DEFAULT_SC=${DEFAULT_SC:-"none"}
+else
+    SC_JSON='{"items":[]}'
+    DEFAULT_SC="unknown"
+    print_warn "Could not list StorageClasses"
+fi
 
 # Build storage class list for JSON
 STORAGE_CLASSES_JSON=$(echo "$SC_JSON" | jq '[.items[] | {name: .metadata.name, provisioner: .provisioner, default: (.metadata.annotations["storageclass.kubernetes.io/is-default-class"] == "true"), reclaimPolicy: .reclaimPolicy, volumeBindingMode: .volumeBindingMode}]')
@@ -2420,7 +2426,7 @@ print_section "Storage Provisioning Test"
 PVC_TEST_RESULT="skipped"
 PVC_TEST_MESSAGE=""
 
-if [[ "$DEFAULT_SC" != "none" ]]; then
+if [[ "$DEFAULT_SC" != "none" && "$DEFAULT_SC" != "unknown" ]]; then
     # Create a test namespace if needed
     TEST_NS="storage-audit-test"
     TEST_PVC="audit-test-pvc-$(date +%s)"
@@ -2445,7 +2451,7 @@ TESTPVC
 
         # Wait briefly for provisioning (max 10 seconds)
         for i in {1..10}; do
-            PVC_STATUS=$(kubectl get pvc -n "$TEST_NS" "$TEST_PVC" -o jsonpath='{.status.phase}' 2>/dev/null)
+            PVC_STATUS=$(kubectl get pvc -n "$TEST_NS" "$TEST_PVC" -o jsonpath='{.status.phase}' 2>/dev/null || true)
             if [[ "$PVC_STATUS" == "Bound" ]]; then
                 PVC_TEST_RESULT="passed"
                 PVC_TEST_MESSAGE="PVC bound in ${i}s"
@@ -2453,8 +2459,14 @@ TESTPVC
                 break
             elif [[ "$PVC_STATUS" == "Pending" ]]; then
                 # Check for events/errors
-                PVC_EVENTS=$(kubectl get events -n "$TEST_NS" --field-selector involvedObject.name="$TEST_PVC" -o json 2>/dev/null | jq -r '.items[-1].message // ""')
-                if [[ "$i" == "10" ]]; then
+                PVC_EVENTS=$(kubectl get events -n "$TEST_NS" --field-selector involvedObject.name="$TEST_PVC" -o json 2>/dev/null | jq -r '.items[-1].message // ""' || true)
+                PVC_REASON=$(kubectl get events -n "$TEST_NS" --field-selector involvedObject.name="$TEST_PVC",reason=ProvisioningFailed -o json 2>/dev/null | jq -r '.items | length' || echo 0)
+                if [[ "$i" == "10" && "${PVC_REASON:-0}" -gt 0 ]]; then
+                    PVC_TEST_RESULT="failed"
+                    PVC_TEST_MESSAGE="PVC provisioning failed: ${PVC_EVENTS}"
+                    print_warn "Provisioning: PVC provisioning failed"
+                    [[ -n "$PVC_EVENTS" ]] && print_detail "${PVC_EVENTS}"
+                elif [[ "$i" == "10" ]]; then
                     # Check if it's WaitForFirstConsumer (which is expected behavior)
                     BINDING_MODE=$(echo "$SC_JSON" | jq -r ".items[] | select(.metadata.name==\"$DEFAULT_SC\") | .volumeBindingMode")
                     if [[ "$BINDING_MODE" == "WaitForFirstConsumer" ]]; then
@@ -2472,8 +2484,9 @@ TESTPVC
             sleep 1
         done
 
+        [[ "$PVC_TEST_RESULT" == "skipped" ]] && PVC_TEST_MESSAGE="Test PVC could not be created or read"
         # Cleanup
-        kubectl delete pvc -n "$TEST_NS" "$TEST_PVC" &>/dev/null 2>&1
+        kubectl delete pvc -n "$TEST_NS" "$TEST_PVC" &>/dev/null 2>&1 || true
         kubectl delete namespace "$TEST_NS" &>/dev/null 2>&1 &
     else
         PVC_TEST_RESULT="skipped"
@@ -2483,7 +2496,8 @@ TESTPVC
 else
     PVC_TEST_RESULT="skipped"
     PVC_TEST_MESSAGE="No default storage class"
-    print_warn "Provisioning: Skipped (no default storage class)"
+    [[ "$DEFAULT_SC" == "unknown" ]] && PVC_TEST_MESSAGE="StorageClasses could not be listed"
+    print_warn "Provisioning: Skipped (${PVC_TEST_MESSAGE})"
 fi
 
 # Default storage class functional summary
@@ -2494,6 +2508,8 @@ STORAGE_ISSUES=()
 if [[ "$DEFAULT_SC" == "none" ]]; then
     STORAGE_ISSUES+=("No default storage class configured")
     print_warn "✗ No default storage class"
+elif [[ "$DEFAULT_SC" == "unknown" ]]; then
+    print_warn "? Default storage class could not be read"
 else
     print_info "✓ Default storage class: ${DEFAULT_SC}"
 fi
@@ -4026,10 +4042,10 @@ ${SECURITY_ADVISORY_JSON}
     "storageReady": ${STORAGE_READY},
     "pvcTest": {
       "result": "${PVC_TEST_RESULT}",
-      "message": "${PVC_TEST_MESSAGE}"
+      "message": $(printf '%s' "${PVC_TEST_MESSAGE}" | jq -Rs .)
     },
     "providers": $( [[ ${#STORAGE_PROVIDERS[@]} -gt 0 ]] && printf '%s\n' "${STORAGE_PROVIDERS[@]}" | jq -R . | jq -s . || echo '[]' ),
-    "classes": ${STORAGE_CLASSES_JSON},
+    "classes": ${STORAGE_CLASSES_JSON:-[]},
     "nodeStorage": ${NODE_STORAGE_JSON:-[]}
   }
 }
