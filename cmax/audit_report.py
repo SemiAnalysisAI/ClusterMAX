@@ -237,6 +237,9 @@ _PASS_ASSESSMENTS = {
     "networking.topologyConfigured": (
         "The scheduler has a topology configuration."
     ),
+    "networking.binPacking": (
+        "The scheduler has a bin packing policy that consolidates GPU jobs."
+    ),
     "networking.hcaNamingValid": (
         "The HCA and NIC device names use the expected naming convention."
     ),
@@ -446,6 +449,11 @@ _REPRODUCTION_COMMANDS = {
         "from the Kubernetes control plane: inspect `kubectl get nodes "
         "--show-labels` and run `kubectl api-resources | grep -Ei "
         "'topologies|hypernodes|jobsets'`"
+    ),
+    "networking.binPacking": (
+        "from the Kubernetes control plane: `kubectl get configmap -A -o yaml "
+        "| grep -Ei 'binpack|MostAllocated'`; then run `kubectl get "
+        "schedulingshards.kai.scheduler -o yaml | grep -A2 placementStrategy`"
     ),
     "software.cudaVisibleDevicesStatus": (
         "in a standard CUDA pod with one GPU: `printf '%s\\n' "
@@ -945,6 +953,11 @@ def _pass_assessment(key: str, observed: Any) -> str:
                 + " and ".join(paths)
                 + "."
             )
+    if key == "networking.binPacking" and str(observed).strip().lower() == "unknown":
+        return (
+            "The audit could not read the scheduler configuration, so bin "
+            "packing is unverified."
+        )
     return _PASS_ASSESSMENTS.get(
         key,
         "The collected evidence satisfies this check.",

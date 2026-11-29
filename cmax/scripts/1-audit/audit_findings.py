@@ -1321,6 +1321,13 @@ RULES: tuple[Rule, ...] = (
         harnesses=SCALE_OUT_HARNESSES,
     ),
     Rule(
+        "networking.binPacking",
+        "No bin packing scheduler policy detected (advisory)",
+        CONFIG,
+        _is_false,
+        harnesses=frozenset({"k8s"}),
+    ),
+    Rule(
         "networking.hcaNamingValid",
         "Non-standard HCA / NIC device naming",
         CONFIG,
@@ -1866,6 +1873,7 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "nccl_topo_file.status": "nccl-topo-file-container",
     "nccl_ib_qps.status": "nccl-ib-qps-entropy",
     "networking.topologyConfigured": "topology-conf",
+    "networking.binPacking": "bin-packing",
     "networking.hcaNamingValid": "hca-naming",
     "networking.ncclAutoConfig": "nccl-autoconfig",
     "storage.rwxStatus": "csi-rwx",
@@ -2372,6 +2380,12 @@ def _finding_guidance(
         recommendation = (
             "Add provider-defined block, rack, and host topology labels, then "
             "configure the workload scheduler to use them for distributed GPU jobs."
+        )
+    elif rule.key == "networking.binPacking":
+        detected = "No Volcano binpack plugin, KAI binpack placement, or MostAllocated scoring was detected."
+        recommendation = (
+            "Enable a least-free-first scheduler policy, such as the Volcano "
+            "binpack plugin, to reduce GPU fragmentation."
         )
     elif rule.key == "software.perf.perfEventParanoid":
         detected = f"kernel.perf_event_paranoid is {value}; the expected value is 1 or lower."
