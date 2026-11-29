@@ -334,6 +334,7 @@ def _title(key: str) -> str:
         "Vboost": "vBoost",
         "Bmc": "BMC",
         "Ipmi": "IPMI",
+        "Mpi": "MPI",
         "Check": "Check",
     }.items():
         title = re.sub(rf"\b{source}\b", replacement, title, flags=re.IGNORECASE)

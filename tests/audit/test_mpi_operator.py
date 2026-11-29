@@ -70,3 +70,7 @@ def test_not_collected_and_other_harnesses_are_quiet() -> None:
     values = {"cluster": {"orchestrator": "slurm"}, "audit_data": {"operators": {"mpiOperator": False}}}
     assert not [f for f in audit_findings.detect_findings(values) if f.key == "operators.mpiOperator"]
     assert audit_findings.CHECK_CRITERIA["operators.mpiOperator"] == "mpi-operator"
+
+
+def test_row_title() -> None:
+    assert audit_report._title("operators.mpiOperator") == "Operators / MPI Operator"
