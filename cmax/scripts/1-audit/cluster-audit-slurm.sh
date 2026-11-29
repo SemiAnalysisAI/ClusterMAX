@@ -1722,9 +1722,15 @@ fi
 # launch. PMIx is the standard interconnect.
 print_section "srun MPI plugins (--mpi=list)"
 SRUN_MPI_LIST=""
-SRUN_MPI_PMIX="false"
-SRUN_MPI_LIST=$(srun --mpi=list 2>&1 | tr -d '\r' | head -50 || true)
-if [[ -n "$SRUN_MPI_LIST" ]]; then
+# null = unknown: srun missing or --mpi=list failed, so no pmix verdict.
+SRUN_MPI_PMIX="null"
+SRUN_MPI_RC=1
+if command -v srun >/dev/null 2>&1; then
+    SRUN_MPI_LIST=$(srun --mpi=list 2>&1) && SRUN_MPI_RC=0
+    SRUN_MPI_LIST=$(printf '%s\n' "$SRUN_MPI_LIST" | tr -d '\r' | head -50)
+fi
+if [[ "$SRUN_MPI_RC" -eq 0 && -n "$SRUN_MPI_LIST" ]]; then
+    SRUN_MPI_PMIX="false"
     print_detail "srun --mpi=list output:"
     while IFS= read -r line; do
         [[ -z "$line" ]] && continue
@@ -1738,7 +1744,8 @@ if [[ -n "$SRUN_MPI_LIST" ]]; then
         print_detail "Install slurm-pmix or build SLURM with PMIx support, then restart slurmd"
     fi
 else
-    print_warn "srun --mpi=list: command produced no output (srun unavailable?)"
+    print_warn "srun --mpi=list: unavailable or failed; pmix support not verified"
+    if [[ -n "$SRUN_MPI_LIST" ]]; then print_detail "  $(head -1 <<< "$SRUN_MPI_LIST")"; fi
 fi
 
 # =============================================================================

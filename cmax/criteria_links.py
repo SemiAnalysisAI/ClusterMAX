@@ -124,6 +124,9 @@ _CHECK_ANCHORS = {
     "software.lmod.modulesStatus": _ORCHESTRATION_MODULES,
     "software.cudaVisibleDevicesStatus": _ORCHESTRATION_CUDA,
     "software.nccl.installed": "networking",
+    "software.mpi.srunPmixAvailable": (
+        "networking-mpi-distribution-using-higher-performance-hpc-x-mpirun"
+    ),
     "software.perf.installed": "monitoring",
     "software.perf.perfEventParanoid": "monitoring",
     "software.perf.kptrRestrict": "monitoring",

@@ -167,6 +167,7 @@ _PASS_ASSESSMENTS = {
     "containers.dockerOnWorkers": "Docker is installed on the worker nodes.",
     "containers.singularity": "Singularity or Apptainer is installed on the worker.",
     "software.nccl.installed": "NCCL is installed.",
+    "software.mpi.srunPmixAvailable": "srun --mpi=list reports the pmix plugin.",
     "software.perf.installed": "perf (Linux performance counters) is installed.",
     "computeNodeCpu.governors": (
         "No CPU on the inspected compute node uses the powersave governor."
