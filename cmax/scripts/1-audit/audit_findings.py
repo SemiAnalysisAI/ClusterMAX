@@ -1325,7 +1325,6 @@ RULES: tuple[Rule, ...] = (
         "No gang scheduler detected for all-or-nothing distributed job placement",
         MISSING,
         _is_false,
-        flag_when_missing=True,
         harnesses=frozenset({"k8s"}),
     ),
     Rule(

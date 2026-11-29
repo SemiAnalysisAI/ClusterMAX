@@ -68,9 +68,12 @@ class GangCheckTests(unittest.TestCase):
     def check(self, networking: dict, harness: str = "k8s"):
         values = {"audit_data": {"networking": networking}}
         return next(
-            c
-            for c in audit_report.evaluate(values, RUNTIME_ROOT, harness=harness)
-            if c.key == KEY
+            (
+                c
+                for c in audit_report.evaluate(values, RUNTIME_ROOT, harness=harness)
+                if c.key == KEY
+            ),
+            None,
         )
 
     def test_detected_passes(self) -> None:
@@ -86,10 +89,8 @@ class GangCheckTests(unittest.TestCase):
         check = self.check({"gangScheduling": "unknown"})
         self.assertEqual(check.status, audit_report.WARNING)
 
-    def test_not_collected_is_skipped(self) -> None:
-        check = self.check({"topologyAware": True})
-        self.assertEqual(check.status, audit_report.SKIPPED)
-        self.assertEqual(check.observed, "not collected")
+    def test_not_collected_is_silent(self) -> None:
+        self.assertIsNone(self.check({"topologyAware": True}))
 
     def test_slurm_is_not_applicable(self) -> None:
         check = self.check({"gangScheduling": False}, harness="slurm")
