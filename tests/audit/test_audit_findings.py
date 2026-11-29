@@ -969,7 +969,7 @@ class DetectFindingsTests(unittest.TestCase):
                 keyed = by_key(audit_findings.detect_findings({"audit_data": audit_data}))
                 self.assertIn(key, keyed)
                 if key == "containers.singularity":
-                    self.assertEqual(keyed[key].severity, audit_findings.CONFIG)
+                    self.assertEqual(keyed[key].severity, audit_findings.MISSING)
 
 
 class DpuAndDcgmFindingTests(unittest.TestCase):

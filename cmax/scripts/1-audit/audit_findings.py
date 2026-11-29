@@ -1425,11 +1425,10 @@ RULES: tuple[Rule, ...] = (
         guard=_enroot_installed,
         harnesses=frozenset({"slurm"}),
     ),
-    # Docker and Apptainer are optional runtimes, so their absence only warns.
     Rule(
         "containers.dockerOnWorkers",
         "Docker not installed on worker nodes",
-        CONFIG,
+        MISSING,
         _is_false,
         guard=lambda audit: not _container_check_unavailable(audit),
         harnesses=frozenset({"slurm", "standalone"}),
@@ -1437,7 +1436,7 @@ RULES: tuple[Rule, ...] = (
     Rule(
         "containers.singularity",
         "Singularity / Apptainer not installed",
-        CONFIG,
+        MISSING,
         _is_false,
         guard=lambda audit: not _container_check_unavailable(audit),
         harnesses=frozenset({"slurm"}),
