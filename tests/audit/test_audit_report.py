@@ -534,6 +534,27 @@ class AuditReportTests(unittest.TestCase):
                 }
                 self.assertEqual(by_key[key].status, status)
 
+    def test_rbac_summary_maps_to_report_statuses(self) -> None:
+        key = "access.rbac.summary"
+        for summary, status in (
+            ("pass", audit_report.PASS),
+            ("fail", audit_report.FAIL),
+            ("unknown", audit_report.WARNING),
+        ):
+            with self.subTest(summary=summary):
+                values = {
+                    "cluster": {"orchestrator": "k8s"},
+                    "audit_data": {"access": {"rbac": {"summary": summary}}},
+                }
+                by_key = {
+                    check.key: check
+                    for check in audit_report.evaluate(values, RUNTIME_ROOT, harness="k8s")
+                }
+                self.assertEqual(by_key[key].status, status)
+        values = {"cluster": {"orchestrator": "k8s"}, "audit_data": {"access": {}}}
+        by_key = {c.key: c for c in audit_report.evaluate(values, RUNTIME_ROOT, harness="k8s")}
+        self.assertNotEqual(by_key.get(key) and by_key[key].status, audit_report.PASS)
+
     def test_passes_show_collected_context_for_every_harness(self) -> None:
         values = {
             "audit_data": {
@@ -680,8 +701,6 @@ class AuditReportTests(unittest.TestCase):
             "nccl_topo_file.status",
             "networking.topologyConfigured",
             "gpus.gdrcopy.installed",
-            "healthChecks.monitoringStack.dcgmExporter",
-            "software.nvhpc.status",
         ):
             self.assertEqual(by_key[key].status, "skipped")
 
@@ -764,7 +783,7 @@ class AuditReportTests(unittest.TestCase):
 
         rendered = audit_report.format_check_specs(checks)
 
-        self.assertIn("[networking] Networking (7 checks)", rendered)
+        self.assertIn("[networking] Networking (11 checks)", rendered)
         self.assertIn("networking.hcaNamingValid", rendered)
         self.assertNotIn("[hardware]", rendered)
 
@@ -1541,6 +1560,29 @@ class VersionDetailReportTests(unittest.TestCase):
         self.assertEqual(
             check.observed,
             "observed version 570.100; minimum version 570.195.03",
+        )
+
+    def test_at_floor_fail_names_the_failing_cve(self) -> None:
+        by_key = self.evaluate_by_key(
+            {
+                "securityVersions": {
+                    "nvidiaDriver": {
+                        "status": "fail",
+                        "version": "580.178.04",
+                        "minimum": "580.178.04",
+                        "cveFindings": {
+                            "CVE-2026-47501": {"name": "ForgePtr", "auditStatus": "fail", "minimum": "615.71.09"},
+                            "CVE-2026-0001": {"name": "Other", "auditStatus": "pass", "minimum": "580.178.04"},
+                        },
+                    }
+                }
+            }
+        )
+
+        self.assertEqual(
+            by_key["securityVersions.nvidiaDriver.status"].observed,
+            "observed version 580.178.04; minimum version 580.178.04; "
+            "fails CVE-2026-47501 (ForgePtr, minimum 615.71.09)",
         )
 
     def test_device_readings_are_labelled_per_device(self) -> None:
