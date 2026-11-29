@@ -96,7 +96,8 @@ def _kubernetes_details(
         )
 
     access = _run(
-        [kubectl, "--request-timeout=8s", "cluster-info"],
+        # /version is readable by any authenticated user; cluster-info needs kube-system.
+        [kubectl, "--request-timeout=8s", "get", "--raw", "/version"],
         environ=environ,
         timeout=10.0,
     )

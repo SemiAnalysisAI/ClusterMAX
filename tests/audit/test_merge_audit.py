@@ -360,6 +360,26 @@ class K8sCanonicalRemapTests(unittest.TestCase):
         self.assertEqual(data["software"]["cudaVisibleDevicesStatus"], "pass")
         self.assertEqual(data["storage"]["rwxStatus"], "pass")
 
+    def test_default_storage_class_status(self) -> None:
+        cases = (
+            ({"defaultClass": "gp3"}, "pass"),
+            ({"defaultClass": "gp3", "pvcTest": {"result": "passed"}}, "pass"),
+            ({"defaultClass": "gp3", "pvcTest": {"result": "failed"}}, "fail"),
+            ({"defaultClass": "gp3", "pvcTest": {"result": "warning"}}, "warning"),
+            ({"defaultClass": "gp3", "pvcTest": {"result": "skipped"}}, "warning"),
+            ({"defaultClass": "none", "pvcTest": {"result": "skipped"}}, "fail"),
+            ({"defaultClass": "unknown"}, "unknown"),
+            ({}, "unknown"),
+        )
+        for storage, status in cases:
+            with self.subTest(storage=storage):
+                data = self._build(merge_fixture(storage=storage))
+                self.assertEqual(data["storage"]["defaultClassStatus"], status)
+        slurm = merge_audit.build_values(
+            merge_fixture(storage={"defaultClass": "none"}), harness="slurm", check_data={}
+        )["audit_data"]
+        self.assertEqual(slurm["storage"]["defaultClassStatus"], "not_applicable")
+
     def test_missing_worker_evidence_stays_unknown(self) -> None:
         audit = merge_fixture(
             networking={"rdmaType": "unknown"},

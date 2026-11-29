@@ -541,6 +541,7 @@ class AuditCommonTests(unittest.TestCase):
                 "kubectl": (
                     'if [[ "$*" == "get namespaces -o json" ]]; then '
                     f"cat <<'JSON'\n{namespaces}\nJSON\n"
+                    'elif [[ "$*" == *example-nvidia-gpu-operator* ]]; then echo pod/x; '
                     "else exit 1; fi"
                 )
             },

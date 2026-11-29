@@ -26,24 +26,9 @@ audit_findings = bashtest.load_python_script(AUDIT_SCRIPTS / "audit_findings.py"
 KNOWN_GAPS = frozenset(
     {
         "mpi-srun-pmix",  # software.mpi.srunPmixAvailable is collected
-        "prolog-fast",  # healthChecks.prologFast is collected
         "resource-limits",  # resourceLimits.* is collected
-        "idle-thermals",
-        "ib-tenant-isolation",
-        "helm-access",
         "gpu-drivers",
-        "cpu-power-governor",
-        "gang-scheduling",
-        "bin-packing",
-        "default-storage-class",
-        "gpu-operator",
-        "network-operator",
         "vcluster-tenancy",
-        "mpi-operator",
-        "workload-schedulers",
-        "ingress-controller",
-        "load-balancer",
-        "rbac-access",
     }
 )
 
