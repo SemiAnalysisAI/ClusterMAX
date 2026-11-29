@@ -169,6 +169,11 @@ def _nvidia_toolkit_confirmed(audit: dict[str, Any]) -> bool:
     return _is_true(nested_get(audit, "containers", "nvidiaContainerToolkit")) or _nvidia_runtime_configured(audit)
 
 
+def _governor_powersave(value: Any) -> bool:
+    """True when any CPU in the comma-joined governor set reports powersave."""
+    return "powersave" in {g.strip().lower() for g in str(value).split(",")}
+
+
 def _numeric_above(threshold: float) -> Callable[[Any], bool]:
     """Failing predicate for numeric sysctl-style fields.
 
@@ -1344,6 +1349,13 @@ RULES: tuple[Rule, ...] = (
         harnesses=frozenset({"slurm"}),
     ),
     Rule(
+        "healthChecks.prologFast",
+        "Slurm prolog is slow: a GPU-node srun took 30 s or longer",
+        CONFIG,
+        _is_false,
+        harnesses=frozenset({"slurm"}),
+    ),
+    Rule(
         "healthChecks.monitoringStack.dcgmExporter",
         "DCGM exporter not installed",
         MISSING,
@@ -1477,16 +1489,36 @@ RULES: tuple[Rule, ...] = (
         _status_is("true"),
         guard=_pcie_acs_path_resolved,
     ),
+    # --- CPU governor ---------------------------------------------------------
+    Rule(
+        "computeNodeCpu.governors",
+        "CPU frequency governor is powersave on a compute node",
+        CONFIG,
+        _governor_powersave,
+    ),
     # --- Networking / fabric -------------------------------------------------
-    # No idle-thermals, fabric-class, or ib-tenant-isolation rules yet: the
-    # collectors emit only raw thermal readings (per-class idle ceilings such
-    # as Blackwell's 250 W / Grace-Blackwell's 300 W live in the slurm
-    # collector log, not the values JSON), only a real fabric class or
-    # "unknown" (never a "none" fail sentinel), and only "pass"/"unknown" for
-    # ibTenantIsolation (an ibhosts listing, not an isolation verdict). Rules
-    # for those criteria would either false-fail healthy Blackwell parts or
-    # never fail at all; they stay in the parity KNOWN_GAPS allowlist until
-    # the collectors emit graded verdict fields.
+    # No idle-thermals or fabric-class rules yet: the collectors emit only raw
+    # thermal readings (per-class idle ceilings such as Blackwell's 250 W /
+    # Grace-Blackwell's 300 W live in the slurm collector log, not the values
+    # JSON) and only a real fabric class or "unknown" (never a "none" fail
+    # sentinel). Rules for those criteria would either false-fail healthy
+    # Blackwell parts or never fail at all; they stay in the parity KNOWN_GAPS
+    # allowlist until the collectors emit graded verdict fields.
+    # ibTenantIsolation grades the worker's active IB PKey tables.
+    Rule(
+        "networking.ibTenantIsolation",
+        "InfiniBand ports carry only the default PKey; no tenant partition key isolates traffic",
+        CONFIG,
+        _status_is("fail"),
+        harnesses=frozenset({"slurm"}),
+    ),
+    Rule(
+        "networking.ibTenantIsolation",
+        "InfiniBand tenant PKey isolation could not be verified",
+        CONFIG,
+        _status_is("unknown"),
+        harnesses=frozenset({"slurm"}),
+    ),
     Rule(
         "networking.ncclAutoConfig",
         "NCCL auto-configuration is overridden in /etc/nccl.conf",
@@ -1873,6 +1905,7 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "gpus.gpuDirectRdmaPath": "gpudirect-rdma",
     "gpus.gpuDirectRdmaPath.nvidiaPeermemLegacy": "gpudirect-rdma",
     "gpus.pcieAcs.enabled": "pcie-acs",
+    "computeNodeCpu.governors": "cpu-power-governor",
     "gpu_controls.vboost.allowed": "vboost-control",
     "hbm_memory_exposure.status": None,
     "kubelet_cpu_manager_policy.status": None,
@@ -1883,8 +1916,10 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "networking.topologyConfigured": "topology-conf",
     "networking.hcaNamingValid": "hca-naming",
     "networking.ncclAutoConfig": "nccl-autoconfig",
+    "networking.ibTenantIsolation": "ib-tenant-isolation",
     "storage.rwxStatus": "csi-rwx",
     "healthChecks.nhcInstalled": "healthcheck-program",
+    "healthChecks.prologFast": "prolog-fast",
     "healthChecks.monitoringStack.dcgmExporter": "monitoring-stack",
     "healthChecks.dcgmInstalled": "dcgm-healthchecks",
     "healthChecks.dcgmSlurm": "dcgm-healthchecks",
@@ -2394,11 +2429,28 @@ def _finding_guidance(
             "example, an end-of-life kernel), move to a supported kernel series "
             "that has the fix."
         )
+    elif rule.key == "healthChecks.prologFast":
+        sec = nested_get(audit, "healthChecks", "prologRuntimeSec")
+        detected = f"A GPU-node srun took {sec}s to return; the limit is 30 s."
+        recommendation = (
+            "Trim the Slurm Prolog and Epilog scripts so a full-node srun "
+            "returns in under 30 seconds."
+        )
     elif rule.key == "networking.topologyConfigured":
         detected = "No topology-aware scheduling configuration was detected."
         recommendation = (
             "Add provider-defined block, rack, and host topology labels, then "
             "configure the workload scheduler to use them for distributed GPU jobs."
+        )
+    elif rule.key == "computeNodeCpu.governors":
+        limit = nested_get(audit, "computeNodeCpu", "packagePowerLimitW")
+        detected = f"CPU frequency governors on the inspected compute node: {value}."
+        if not _missing_string(limit) and str(limit).lower() != "unknown":
+            detected += f" RAPL package power limit: {limit} W."
+        recommendation = (
+            "Set the cpufreq governor to performance on every CPU of every "
+            "compute node, persist it across reboots, and raise the RAPL or "
+            "cTDP package power limit to the CPU's maximum."
         )
     elif rule.key == "software.perf.perfEventParanoid":
         detected = f"kernel.perf_event_paranoid is {value}; the expected value is 1 or lower."

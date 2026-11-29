@@ -168,6 +168,9 @@ _PASS_ASSESSMENTS = {
     "containers.singularity": "Singularity or Apptainer is installed on the worker.",
     "software.nccl.installed": "NCCL is installed.",
     "software.perf.installed": "perf (Linux performance counters) is installed.",
+    "computeNodeCpu.governors": (
+        "No CPU on the inspected compute node uses the powersave governor."
+    ),
     "software.perf.perfEventParanoid": (
         "perf_event_paranoid permits unprivileged perf profiling."
     ),
@@ -245,6 +248,7 @@ _PASS_ASSESSMENTS = {
         "The Kubernetes cluster has working storage and ReadWriteMany capability."
     ),
     "healthChecks.nhcInstalled": "Node Health Check is installed.",
+    "healthChecks.prologFast": "A GPU-node srun returned in under 30 seconds.",
     "healthChecks.monitoringStack.dcgmExporter": "DCGM Exporter is installed.",
 }
 
@@ -347,6 +351,9 @@ _VERSION_SOURCE_KEYS: dict[str, str] = {
 }
 
 _REPRODUCTION_COMMANDS = {
+    "computeNodeCpu.governors": (
+        "on a compute node: `cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor | sort -u`"
+    ),
     "securityVersions.amdDriver.status": (
         "on the audited worker: compare `/sys/module/amdgpu/{version,srcversion}` "
         "with `modinfo amdgpu`; verify the owning package and its installed-version "
@@ -489,6 +496,11 @@ _REPRODUCTION_COMMANDS = {
 }
 
 _UNVERIFIED_RECOMMENDATIONS = {
+    "computeNodeCpu.governors": (
+        "The compute node exposes no cpufreq governor. Ask the provider to "
+        "attest the governor and package power limit, or run the audit on a "
+        "node with /sys/devices/system/cpu/cpu*/cpufreq readable."
+    ),
     "securityVersions.virtioNetBluefield.exposure": (
         "Complete the BlueField inventory on every GPU host. For each BlueField "
         "device, record whether it uses NIC or DPU mode and record the controller "
@@ -838,6 +850,15 @@ def _version_observation(audit: dict[str, Any], key: str, value: Any) -> Any:
             )
         else:
             observation += "; measured from the installed toolkit with nvcc"
+    findings = source.get("cveFindings")
+    failing = [
+        f"{cve} ({f.get('name', cve)}, minimum {f.get('minimum', 'unknown')})"
+        for cve, f in (findings.items() if isinstance(findings, dict) else ())
+        if isinstance(f, dict) and f.get("auditStatus") == "fail" and f.get("minimum") != minimum
+    ]
+    if failing:
+        # A CVE with a higher fix than the branch floor fails an at-floor version.
+        observation += "; fails " + ", ".join(failing)
     return observation
 
 
