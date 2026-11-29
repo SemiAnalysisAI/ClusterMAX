@@ -33,7 +33,6 @@ KNOWN_GAPS = frozenset(
         "bin-packing",
         "default-storage-class",
         "gpu-operator",
-        "network-operator",
         "vcluster-tenancy",
         "workload-schedulers",
     }

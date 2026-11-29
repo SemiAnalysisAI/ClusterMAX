@@ -1749,24 +1749,48 @@ print_header "5. NETWORK OPERATOR & RDMA CONFIGURATION"
 # Network Operator detection
 NETWORK_NS=""
 NETWORK_OPERATOR_VERSION=""
+NET_OP_DEPLOY_READ="true"
+# helm uninstall leaves an empty namespace, so it counts only with pods or unreadable pods.
 for ns in network-operator nvidia-network-operator mellanox; do
-    if kubectl get namespace "$ns" &>/dev/null 2>&1; then
+    kubectl get namespace "$ns" &>/dev/null || continue
+    NET_OP_PODS=$(kubectl get pods -n "$ns" -o name 2>/dev/null) || NET_OP_PODS=unreadable
+    if [[ -n "$NET_OP_PODS" ]]; then
         NETWORK_NS="$ns"
         break
     fi
 done
-
+# Custom Helm namespaces: find the operator Deployment by its image anywhere.
 if [[ -z "$NETWORK_NS" ]]; then
+    if NET_OP_DEPLOYS=$(kubectl get deployments -A -o json 2>/dev/null); then
+        NETWORK_NS=$(echo "$NET_OP_DEPLOYS" | jq -r '[.items[] | select([.spec.template.spec.containers[]?.image // ""] | any(test("/network-operator[:@]"))) | .metadata.namespace] | first // empty' 2>/dev/null || true)
+    else
+        NET_OP_DEPLOY_READ="false"
+    fi
+fi
+
+# Provider-managed RDMA stack: a ready RDMA device-plugin DaemonSet plus allocatable RDMA on nodes.
+RDMA_DP_DS=""
+if [[ -z "$NETWORK_NS" ]] && echo "$NODES_JSON" | jq -e '[.items[].status.allocatable // {} | to_entries[] | select((.key | test("^rdma/|^nvidia.com/rdma")) and .value != "0")] | length > 0' >/dev/null 2>&1; then
+    RDMA_DP_DS=$(kubectl get ds -A -o json 2>/dev/null | jq -r '[.items[] | select((.status.numberReady // 0) > 0 and ([.spec.template.spec.containers[].image] | any(test("rdma-shared-dev-plugin|sriov-network-device-plugin")))) | "\(.metadata.namespace)/\(.metadata.name)"] | first // empty')
+fi
+print_section "Network Operator"
+if [[ -n "$RDMA_DP_DS" ]]; then
+    NETWORK_OPERATOR_INSTALLED="provider-managed"
+    NETWORK_NS="${RDMA_DP_DS%%/*}"
+    print_info "Provider-managed RDMA stack: device plugin ${RDMA_DP_DS} with allocatable RDMA resources"
+elif [[ -z "$NETWORK_NS" ]]; then
     if kubectl api-resources 2>/dev/null | grep -q "nicclusterpolicies"; then
-        NETWORK_OPERATOR_INSTALLED="partial"
-        print_warn "NicClusterPolicy CRD exists but no namespace"
+        NETWORK_OPERATOR_INSTALLED="unknown"
+        print_warn "NicClusterPolicy CRD exists but no operator Deployment was found"
+    elif [[ "$NET_OP_DEPLOY_READ" != "true" ]]; then
+        NETWORK_OPERATOR_INSTALLED="unknown"
+        print_warn "Network Operator not verifiable (cannot list Deployments cluster-wide)"
     else
         NETWORK_OPERATOR_INSTALLED="false"
         print_warn "Network Operator not detected"
     fi
 else
     NETWORK_OPERATOR_INSTALLED="true"
-    print_section "Network Operator"
     print_info "Namespace: ${NETWORK_NS}"
 
     NET_OPERATOR_POD=$(kubectl get pods -n "$NETWORK_NS" -o json 2>/dev/null | jq -r '.items[] | select(.metadata.name | contains("network-operator")) | .metadata.name' | head -1)
@@ -3898,7 +3922,7 @@ JSON_OUTPUT=$(cat <<EOF
       "image": "${GPU_OPERATOR_IMAGE:-none}"
     },
     "networkOperator": {
-      "installed": $([ "$NETWORK_OPERATOR_INSTALLED" == "true" ] && echo "true" || echo "false"),
+      "installed": $(case "$NETWORK_OPERATOR_INSTALLED" in true) echo true ;; unknown|provider-managed) echo "\"$NETWORK_OPERATOR_INSTALLED\"" ;; *) echo false ;; esac),
       "namespace": "${NETWORK_NS:-none}",
       "version": "${NETWORK_OPERATOR_VERSION:-unknown}"
     },
