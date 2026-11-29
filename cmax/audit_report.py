@@ -84,6 +84,7 @@ _PASS_ASSESSMENTS = {
         "The Slinky slurmctld controller runs on a different Kubernetes node "
         "from every slurmd worker."
     ),
+    "operators.mpiOperator": "The MPIJob CRD (mpijobs.kubeflow.org) is served, so MPIJob launches are available.",
     "tenant_pod_defaults.status": "The tenant pod check completed.",
     "tenant_pod_defaults.checks.memlock.status": "The tenant pod has sufficient locked memory.",
     "tenant_pod_defaults.checks.shm.status": "The tenant pod has sufficient shared memory.",

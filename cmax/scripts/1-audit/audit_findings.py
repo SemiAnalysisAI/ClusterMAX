@@ -1495,6 +1495,20 @@ RULES: tuple[Rule, ...] = (
         harnesses=frozenset({"slurm"}),
     ),
     Rule(
+        "operators.mpiOperator",
+        "MPI Operator not installed: MPIJob CRD mpijobs.kubeflow.org not found",
+        MISSING,
+        _is_false,
+        harnesses=frozenset({"k8s"}),
+    ),
+    Rule(
+        "operators.mpiOperator",
+        "MPI Operator presence could not be checked: MPIJob CRD and API discovery unreadable",
+        CONFIG,
+        _status_is("unknown"),
+        harnesses=frozenset({"k8s"}),
+    ),
+    Rule(
         "tenant_pod_defaults.status",
         "Tenant default-pod check could not run; unprivileged workload defaults are unverified (not evidence of absence)",
         CONFIG,
@@ -1807,6 +1821,7 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "slurm.slinkyControllerSeparate": None,
     # CLI-only until the criteria catalog has a Slurm job isolation criterion.
     "security.slurmGpuDeviceIsolation.status": None,
+    "operators.mpiOperator": "mpi-operator",
     "tenant_pod_defaults.status": None,
     "tenant_pod_defaults.checks.memlock.status": None,
     "tenant_pod_defaults.checks.shm.status": None,
@@ -2098,6 +2113,18 @@ def _finding_guidance(
         return (
             "; ".join(messages) or str(payload.get("message") or value),
             "Check the recorded policy against the intended workload. A placement restriction does not establish a provider defect.",
+            (), (),
+        )
+    if rule.key == "operators.mpiOperator":
+        if _is_false(value):
+            return (
+                "mpijobs.kubeflow.org is not served",
+                "Install the Kubeflow MPI Operator so MPIJob launches work: https://github.com/kubeflow/mpi-operator",
+                (), (),
+            )
+        return (
+            "CRD read and API discovery both failed",
+            "Rerun with a kubeconfig that can read CRDs or API discovery, or ask the provider to confirm mpijobs.kubeflow.org is served.",
             (), (),
         )
     if rule.key.startswith("tenant_pod_defaults.") or rule.key == "networking.rdmaType":
