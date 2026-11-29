@@ -492,16 +492,37 @@ print_section "Client Tooling and RBAC"
 HELM_INSTALLED="false"
 HELM_VERSION="not-found"
 HELM_LIST_ACCESS="not-found"
+# status: pass (cluster-wide list), namespace (own namespace only), fail,
+# timeout (likely an interactive auth prompt), not-installed.
+HELM_STATUS="not-installed"
+helm_list() {
+    if command -v timeout >/dev/null 2>&1; then
+        timeout 60 helm list "$@" --max 1 </dev/null >/dev/null 2>&1
+    else
+        helm list "$@" --max 1 </dev/null >/dev/null 2>&1
+    fi
+}
 if command -v helm &>/dev/null; then
     HELM_INSTALLED="true"
-    HELM_VERSION=$(helm version --short 2>/dev/null | head -1 || echo "unknown")
+    HELM_VERSION=$(helm version --short 2>/dev/null | head -1 | tr -d '"\\' || echo "unknown")
     print_info "helm: ${HELM_VERSION}"
-    if helm list --all-namespaces --max 1 >/dev/null 2>&1; then
+    helm_rc=0
+    helm_list --all-namespaces || helm_rc=$?
+    if [[ $helm_rc -eq 0 ]]; then
         HELM_LIST_ACCESS="pass"
+        HELM_STATUS="pass"
         print_info "helm list --all-namespaces: PASS"
     else
         HELM_LIST_ACCESS="fail"
         print_warn "helm list --all-namespaces: FAILED"
+        if [[ $helm_rc -eq 124 ]]; then
+            HELM_STATUS="timeout"
+        elif helm_list; then
+            HELM_STATUS="namespace"
+            print_info "helm list (current namespace): PASS"
+        else
+            HELM_STATUS="fail"
+        fi
     fi
 else
     print_warn "helm: not found"
@@ -3725,7 +3746,8 @@ JSON_OUTPUT=$(cat <<EOF
     "helm": {
       "installed": ${HELM_INSTALLED},
       "version": "${HELM_VERSION}",
-      "listAllNamespaces": "${HELM_LIST_ACCESS}"
+      "listAllNamespaces": "${HELM_LIST_ACCESS}",
+      "status": "${HELM_STATUS}"
     },
     "rbac": {
       "summary": "${KUBECTL_RBAC_SUMMARY}",

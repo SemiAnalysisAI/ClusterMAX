@@ -198,6 +198,7 @@ _PASS_ASSESSMENTS = {
     "access.slurmCommandsOk": (
         "Core Slurm commands (sinfo / squeue / scontrol / sbatch / srun) are functional."
     ),
+    "access.helm.status": "helm lists releases with the audited kubeconfig.",
     "slurm.accounting.sacctAvailable": "Slurm job accounting (sacct) is available.",
     "software.nvhpc.status": (
         "The NVIDIA HPC SDK release is supported and its compiler, communication, "
