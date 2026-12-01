@@ -147,6 +147,16 @@ def test_unknown_or_invalid_vendor_records_cannot_grade(ubuntu_minimums, change)
     assert pwnescape.grade(ubuntu_facts())["status"] == "unknown"
 
 
+
+def test_an_end_of_life_row_reports_out_of_support(ubuntu_minimums):
+    path, data = ubuntu_minimums
+    data["components"]["ubuntuNoble"]["packages"]["linuxPwnescape"].update(
+        {"status": "ignored", "trackerNote": "end of life, was needs-triage"}
+    )
+    path.write_text(json.dumps(data))
+    result = pwnescape.grade(ubuntu_facts())
+    assert (result["status"], result["vendorStatus"]) == ("out-of-support", "ignored")
+
 def test_missing_and_unreadable_vendor_data_remain_unknown(ubuntu_minimums):
     path, data = ubuntu_minimums
     del data["components"]["ubuntuNoble"]["packages"]["linuxPwnescape"]

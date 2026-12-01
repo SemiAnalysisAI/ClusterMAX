@@ -2101,9 +2101,9 @@ apply_gpu_check_pod gpu-1 cuda:test
 class HostCheckVirtualizationTests(unittest.TestCase):
     ANCHORS = (
         "# --- Hypervisor security bulletins (read-only, never triggers a PoC) ---",
-        'echo "WORKER_IOMMU_GROUPS=${WORKER_IOMMU_GROUPS}"',
+        'echo "WORKER_PCIE_UNSAFE_GROUPS=$WORKER_PCIE_UNSAFE_GROUPS"',
     )
-    REAL_TOOLS = ("grep", "cat", "find", "wc", "tr", "uname")
+    REAL_TOOLS = ("grep", "cat", "find", "wc", "tr", "uname", "readlink")
     X86 = "printf 'x86_64\\n'"
 
     def tools_dir(self) -> Path:
@@ -2120,6 +2120,7 @@ class HostCheckVirtualizationTests(unittest.TestCase):
         *,
         cpuinfo: str | None = None,
         kvm_device: bool = False,
+        virtio_serial: bool = False,
         nested: str | None = None,
     ) -> Path:
         root = Path(tempfile.mkdtemp())
@@ -2130,6 +2131,9 @@ class HostCheckVirtualizationTests(unittest.TestCase):
         if kvm_device:
             (root / "dev").mkdir(parents=True, exist_ok=True)
             (root / "dev" / "kvm").write_text("")
+        if virtio_serial:
+            (root / "dev" / "virtio-ports").mkdir(parents=True, exist_ok=True)
+            (root / "dev" / "virtio-ports" / "org.qemu.guest_agent.0").write_text("")
         if nested is not None:
             parameters = root / "sys" / "module" / "kvm_intel" / "parameters"
             parameters.mkdir(parents=True)
@@ -2224,6 +2228,31 @@ class HostCheckVirtualizationTests(unittest.TestCase):
         facts = self.run_virt(root)
         self.assertEqual(facts["WORKER_NESTED_ENABLED"], "false")
         self.assertEqual(facts["WORKER_JANUSCAPE_EXPOSED"], "false")
+
+    def test_kvm_guest_with_a_virtio_serial_port_needs_the_host_version(self) -> None:
+        facts = self.run_virt(self.make_root(virtio_serial=True), detect_virt="printf 'kvm\\n'")
+        self.assertEqual(facts["WORKER_VIRTIO_SERIAL"], "true")
+        self.assertEqual(facts["WORKER_QEMU_CVE_2024_3446_STATUS"], "host-version-required")
+
+    def test_pcie_scan_counts_vfio_devices_and_unsafe_groups(self) -> None:
+        for shared, unsafe in ((False, "0"), (True, "1")):
+            root = self.make_root()
+            pci = root / "sys/bus/pci"
+            group = root / "sys/kernel/iommu_groups/5"
+            for name, driver in (("0000:01:00.0", "vfio-pci"), ("0000:02:00.0", "nvidia"))[: 1 + shared]:
+                device = pci / "devices" / name
+                (pci / "drivers" / driver).mkdir(parents=True, exist_ok=True)
+                (group / "devices").mkdir(parents=True, exist_ok=True)
+                device.mkdir(parents=True)
+                (device / "vendor").write_text("0x10de\n")
+                (device / "device").write_text("0x26b9\n")
+                (device / "driver").symlink_to(pci / "drivers" / driver)
+                (device / "iommu_group").symlink_to(group)
+                (group / "devices" / name).symlink_to(device)
+            facts = self.run_virt(root)
+            self.assertEqual(facts["WORKER_PCIE_SCAN_COMPLETE"], "true")
+            self.assertEqual(facts["WORKER_PCIE_VFIO_DEVICES"], "1")
+            self.assertEqual(facts["WORKER_PCIE_UNSAFE_GROUPS"], unsafe)
 
 
 class HostCheckGpuInventoryTests(unittest.TestCase):
