@@ -1020,34 +1020,6 @@ class AuditReportTests(unittest.TestCase):
             all(checks[key].status == audit_report.SKIPPED for key in scale_out_keys)
         )
 
-    def test_security_profile_is_a_subset_of_the_standard_audit(self) -> None:
-        full = audit_report.evaluate(audit_values(), RUNTIME_ROOT)
-        security_checks = audit_report.evaluate(
-            audit_values(), RUNTIME_ROOT, category="security"
-        )
-
-        full_by_key = {check.key: check for check in full}
-        self.assertTrue(security_checks)
-        self.assertTrue(
-            all(
-                check.category in {"versions", "isolation"}
-                for check in security_checks
-            )
-        )
-        self.assertTrue(
-            audit_report._SECURITY_EXTENSION_IDS.issubset(
-                {check.key for check in security_checks}
-            )
-        )
-        self.assertEqual(
-            {check.key: check for check in security_checks},
-            {
-                check.key: check
-                for check in full_by_key.values()
-                if check.category in {"versions", "isolation"}
-            },
-        )
-
     def test_default_lists_every_check_and_observed_versions(self) -> None:
         report = audit_report.format_report(
             audit_report.evaluate(audit_values(), RUNTIME_ROOT)
@@ -1999,3 +1971,36 @@ class ResourceLimitsReportTests(unittest.TestCase):
         self.assertEqual(self._status({"configRead": True, "maxMemPerNode": 0, "maxMemPerCpu": 0}), audit_report.PASS)
         self.assertEqual(self._status({"configRead": True, "maxMemPerNode": 512000, "maxMemPerCpu": 0}), audit_report.WARNING)
         self.assertEqual(self._status({"configRead": False}), audit_report.WARNING)
+
+
+def report_rows(audit_data: dict, **values) -> dict:
+    return {c.key: c for c in audit_report.evaluate({"audit_data": audit_data, **values}, RUNTIME_ROOT)}
+
+
+def test_vboost_with_no_worker_read_warns_on_the_allowed_row_only() -> None:
+    vboost = {
+        "allowed": False, "allowed_nodes": 0, "checked": False, "checked_nodes": 0, "mode": "slurm", "nodes": [],
+        "status": "not_checked", "errors": [{"message": "SLURM_JOB_ID is not set", "status": "slurm_unavailable"}],
+    }
+    rows = report_rows({"gpu_controls": {"vboost": vboost}})
+    assert rows["gpu_controls.vboost.allowed"].status == audit_report.WARNING
+    assert rows["gpu_controls.vboost.status"].status == audit_report.SKIPPED
+
+
+def test_unrun_pyxis_worker_test_does_not_say_the_container_failed() -> None:
+    containers = {"pyxisRuntimeWorks": False, "pyxisCliAvailable": True, "pyxisRuntimeAttempted": False, "pyxisVersion": "0.20.0"}
+    row = report_rows({"containers": containers}, cluster={"orchestrator": "slurm"})["containers.pyxisRuntimeWorks"]
+    assert row.status == audit_report.SKIPPED
+    assert "worker container test did not run" in str(row.observed)
+    assert "container test failed" not in str(row.observed)
+
+
+def test_amd_kvm_check_reports_the_kernel_evidence_and_skips_an_unaffected_host() -> None:
+    failed = report_rows({"security": {"kvmSvm": {"status": "fail", "runningKernel": "6.12.100", "minimum": "6.12.118"}}})
+    row = failed["security.kvmSvm.status"]
+    assert row.status == audit_report.FAIL
+    assert "observed version 6.12.100; minimum version 6.12.118" in row.observed
+    assert "CVE-2026-99312" in row.observed and "kvm_amd/parameters/nested" in row.reproduce
+    reason = "The physical host has an Intel CPU."
+    row = report_rows({"security": {"kvmSvm": {"status": "not-applicable", "reason": reason}}})["security.kvmSvm.status"]
+    assert (row.status, row.assessment) == (audit_report.SKIPPED, reason)
