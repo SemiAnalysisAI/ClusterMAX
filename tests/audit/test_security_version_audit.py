@@ -246,6 +246,20 @@ class NvidiaDriverPolicyTests(unittest.TestCase):
                 self.assertEqual(verdict.minimum, branches[str(newer)])
                 self.assertIn(f"bulletin {retired[branch]}", verdict.detail)
 
+    def test_r580_driver_is_below_its_branch_minimum_version(self) -> None:
+        verdict = security.nvidia_driver_verdict("580.126.09")
+        self.assertEqual(verdict.status, "fail")
+        self.assertEqual(verdict.minimum, read_minimum("components.nvidiaDriver.branches.615"))
+        self.assertEqual(verdict.advisory, read_minimum("components.nvidiaDriver.advisory"))
+
+    def test_observed_r610_fleet_below_the_new_minimum_grades_fail(self) -> None:
+        # R610 has no confirmed fix, so it reports the R615 minimum.
+        minimum = read_minimum("components.nvidiaDriver.branches.615")
+        verdict = security.nvidia_driver_verdict("610.43.02")
+        self.assertEqual(verdict.status, "fail")
+        self.assertEqual(verdict.minimum, minimum)
+
+
 class ContainerToolkitPolicyTests(unittest.TestCase):
     def test_minimum_and_cves_come_from_the_generated_table(self) -> None:
         minimum = read_minimum("components.nvidiaContainerToolkit.minimum")
@@ -2115,6 +2129,32 @@ class DpuHostIsolationTests(unittest.TestCase):
         self.assertEqual(record["internalCpuRshim"], "1")
         self.assertIn("--disable_port_owner", record["remediation"])
 
+    def test_unrestricted_configuration_records_its_basis_and_claims_no_escape(self) -> None:
+        result = security.dpu_host_isolation_result({
+            "scanComplete": True, "bluefield3Present": True,
+            "rshimHostAccess": {
+                "rshimRestricted": False, "internalCpuRshim": "0",
+                "rshimDeviceNode": False, "tmfifoNet0": False,
+            },
+        })
+        self.assertEqual(result["status"], "fail")
+        self.assertEqual(result["assessmentType"], "host-access-policy")
+        self.assertIs(result["dpuLoginTested"], False)
+        self.assertEqual(result["findingBasis"], "unrestricted-rshim-configuration")
+        self.assertIn("no DPU login or escape was attempted", result["detail"])
+
+    def test_a_present_host_interface_is_the_finding_basis(self) -> None:
+        result = security.dpu_host_isolation_result({
+            "scanComplete": True, "bluefield3Present": True,
+            "rshimHostAccess": {
+                "rshimRestricted": False, "internalCpuRshim": "0",
+                "rshimDeviceNode": True, "tmfifoNet0": False,
+            },
+        })
+        self.assertEqual(result["status"], "fail")
+        self.assertEqual(result["findingBasis"], "host-interface-present")
+        self.assertIn("does not prove usable RShim access or DPU login", result["detail"])
+
 
 class EvaluateTests(unittest.TestCase):
     def test_visible_missing_host_runtimes_are_not_applicable(self) -> None:
@@ -2383,6 +2423,12 @@ class GpuAbsentDriverPolicyTests(unittest.TestCase):
             security.main()
         payload = json.loads(buffer.getvalue())
         self.assertEqual(payload["nvidiaDriver"]["status"], "unknown")
+
+    def test_absence_also_takes_the_driver_cve_findings_out_of_scope(self) -> None:
+        record = self.evaluate_driver(nvidia_gpu_present=False)
+        for finding in record["cveFindings"].values():
+            self.assertEqual(finding["auditStatus"], "not_applicable")
+            self.assertEqual(finding["evidenceStatus"], "no-nvidia-gpu")
 
 
 if __name__ == "__main__":
