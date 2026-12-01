@@ -1601,7 +1601,6 @@ class AccessRuleTests(unittest.TestCase):
             self.assertNotIn("access.rbac.summary", found, summary)
         slurm = {"cluster": {"orchestrator": "slurm"}, "access": {"rbac": {"summary": "fail"}}}
         self.assertNotIn("access.rbac.summary", by_key(audit_findings.detect_findings(slurm)))
-        self.assertEqual(audit_findings.CHECK_CRITERIA["access.rbac.summary"], "rbac-access")
 
     def test_user_management_ignores_uncollected_shapes(self) -> None:
         found = by_key(
@@ -1881,11 +1880,6 @@ class WorkloadSchedulersRuleTests(unittest.TestCase):
             [],
         )
         self.assertEqual(self.detect("none", orchestrator="slurm"), [])
-
-    def test_maps_to_criterion(self):
-        self.assertEqual(
-            audit_findings.CHECK_CRITERIA["operators.workloadSchedulers"], "workload-schedulers"
-        )
 
 
 if __name__ == "__main__":

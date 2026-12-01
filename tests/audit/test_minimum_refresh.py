@@ -1139,7 +1139,7 @@ class ExtractorTest(unittest.TestCase):
             "UBUNTU-CVE-2026-902.json", "UBUNTU-CVE-2026-950.json",
             "UBUNTU-CVE-2026-951.json", "UBUNTU-CVE-2026-952.json",
         })
-        # The tracker search API is no longer read.
+        # The tracker search API is not read.
         self.assertFalse([url for url in self.stub.calls if "cves.json" in url])
 
     def test_tracker_files_parse_into_tracker_records(self) -> None:
@@ -1242,8 +1242,15 @@ class ExtractorTest(unittest.TestCase):
             self.assertEqual(len(fetch.__dict__["_git_clones"]), 1)
             for clone in fetch.__dict__["_git_clones"].values():
                 clone.cleanup()
-            with self.assertRaisesRegex(fr.MinimumRefreshError, "git clone exited"):
-                fr.Fetcher().grep_git_files((Path(tmp) / "none").as_uri(), "x", ("active",))
+            # A failed clone is retried after each delay, then stops the refresh.
+            fetch = fr.Fetcher()
+            fetch.git_retry_delays = (0, 0)
+            with (
+                self.assertLogs(fr.__name__, level="WARNING") as logs,
+                self.assertRaisesRegex(fr.MinimumRefreshError, "git clone exited"),
+            ):
+                fetch.grep_git_files((Path(tmp) / "none").as_uri(), "x", ("active",))
+            self.assertEqual(sum("retry git clone" in line for line in logs.output), 2)
 
     def test_the_tracker_fallback_dates_fixes_from_the_cve_notice_list(self) -> None:
         cve = "CVE-2026-12346"
@@ -2413,23 +2420,17 @@ class FailClosedTest(unittest.TestCase):
         self.assertIn("1.3.9", message)
         self.assertIn("1.3.6", message)
 
-    def test_a_release_candidate_replacing_a_stable_rung_fails_closed(self) -> None:
-        existing = baseline()
-        existing["components"]["runc"]["ladder"]["1.5"] = "1.5.0"
-        with self.assertRaises(fr.MinimumRefreshError) as caught:
-            fr.build_minimums(
-                generated="2026-07-30T00:00:00Z", existing=existing, fetch=StubFetcher()
-            )
-        self.assertIn("runc.1.5", str(caught.exception))
-
-    def test_a_lowered_firmware_train_fails_closed(self) -> None:
-        existing = baseline()
-        existing["components"]["connectxFirmware"]["trains"]["46"] = 9999
-        with self.assertRaises(fr.MinimumRefreshError) as caught:
-            fr.build_minimums(
-                generated="2026-07-30T00:00:00Z", existing=existing, fetch=StubFetcher()
-            )
-        self.assertIn("connectxFirmware.46", str(caught.exception))
+    def test_a_lowered_rung_or_train_fails_closed(self) -> None:
+        # A release candidate replacing a stable rung, and a lowered firmware train.
+        for component, table, key, value, label in (
+            ("runc", "ladder", "1.5", "1.5.0", "runc.1.5"),
+            ("connectxFirmware", "trains", "46", 9999, "connectxFirmware.46"),
+        ):
+            existing = baseline()
+            existing["components"][component][table][key] = value
+            with self.subTest(label), self.assertRaises(fr.MinimumRefreshError) as caught:
+                fr.build_minimums(generated="2026-07-30T00:00:00Z", existing=existing, fetch=StubFetcher())
+            self.assertIn(label, str(caught.exception))
 
     def test_a_lowered_minimum_fails_closed(self) -> None:
         existing = baseline()
