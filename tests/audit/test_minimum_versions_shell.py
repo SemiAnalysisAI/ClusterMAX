@@ -103,6 +103,12 @@ STANDALONE_NCT_GATE = (
 )
 
 
+K8S_NVIDIA_DRIVER_GATE = bashtest.extract_block(
+    K8S_COLLECTOR,
+    'NVIDIA_MAY_2026_DRIVER_VERSION="unknown"',
+    '[[ -n "$NVIDIA_MAY_2026_DRIVER_VERSION" ]] || NVIDIA_MAY_2026_DRIVER_VERSION="unknown"',
+)
+
 class TempDirMixin(unittest.TestCase):
     def temp_dir(self) -> Path:
         holder = tempfile.TemporaryDirectory()
@@ -767,6 +773,86 @@ class UbuntuKernelCveTests(TempDirMixin):
                     self.grade(minimum_table(), release, kernel),
                     ("not-applicable", "[]", "[]"),
                 )
+
+    def test_shipped_table_grades_the_kernels_it_lists(self) -> None:
+        shipped = json.loads((WORKLOAD / "minimum-versions.json").read_text())
+        for component, release in (
+            ("ubuntuJammy", "22.04"), ("ubuntuNoble", "24.04"), ("ubuntuResolute", "26.04"),
+        ):
+            packages = shipped["components"][component]["packages"]
+            rows = {
+                key: entry
+                for key, entry in packages.items()
+                if entry.get("kernelGroup") == "linuxSctpSendall"
+            }
+            if "linuxSctpSendall" not in rows:
+                with self.subTest(component=component, sync="pending"):
+                    status, _, _ = self.grade(shipped, release, "6.8.0-136-generic")
+                    self.assertIn(status, ("unknown", "not-applicable"))
+                continue
+            self.assertGreater(len(rows), 1, component)
+            for key, entry in rows.items():
+                self.assertNotIn("riscv", entry["package"])
+                if entry["status"] != "released":
+                    continue
+                kernel = f'{entry["kernelFamily"]}.0-{entry["abi"]}-{entry["kernelFlavors"][0]}'
+                with self.subTest(component=component, key=key):
+                    _, cves, _ = self.grade(shipped, release, kernel)
+                    self.assertNotIn("CVE-2026-46227", json.loads(cves))
+
+    def test_kubernetes_node_info_recovers_the_kernel_when_host_check_fails(self) -> None:
+        nodes = {
+            "items": [
+                {
+                    "status": {
+                        "nodeInfo": {
+                            "kernelVersion": "5.15.0-185-generic",
+                            "osImage": "Ubuntu 22.04.5 LTS",
+                        }
+                    }
+                }
+            ]
+        }
+        run = bashtest.run_bash(
+            f'source "{AUDIT_COMMON}"\n'
+            'HP_GUEST_KERNEL_RUNNING=unknown\nHP_OS_ID=unknown\nHP_OS_VERSION_ID=unknown\n'
+            'apply_k8s_nodeinfo_kernel_fallback "$NODES_JSON"\n'
+            'printf "%s\\n%s\\n%s\\n" "$HP_GUEST_KERNEL_RUNNING" "$HP_OS_ID" '
+            '"$HP_OS_VERSION_ID"\n',
+            env={"NODES_JSON": json.dumps(nodes)},
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(
+            run.stdout.splitlines(), ["5.15.0-185-generic", "ubuntu", "22.04"]
+        )
+
+    def test_kubernetes_node_info_accepts_mixed_ubuntu_point_releases(self) -> None:
+        nodes = {
+            "items": [
+                {
+                    "status": {
+                        "nodeInfo": {
+                            "kernelVersion": "5.15.0-185-generic",
+                            "osImage": f"Ubuntu 22.04.{point} LTS",
+                        }
+                    }
+                }
+                for point in (4, 5)
+            ]
+        }
+        run = bashtest.run_bash(
+            f'source "{AUDIT_COMMON}"\n'
+            'HP_GUEST_KERNEL_RUNNING=unknown\nHP_OS_ID=unknown\nHP_OS_VERSION_ID=unknown\n'
+            'apply_k8s_nodeinfo_kernel_fallback "$NODES_JSON"\n'
+            'printf "%s\\n%s\\n%s\\n" "$HP_GUEST_KERNEL_RUNNING" "$HP_OS_ID" '
+            '"$HP_OS_VERSION_ID"\n',
+            env={"NODES_JSON": json.dumps(nodes)},
+        )
+
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(
+            run.stdout.splitlines(), ["5.15.0-185-generic", "ubuntu", "22.04"]
+        )
 
 
 class FragnesiaAbiMinimumTests(TempDirMixin):
@@ -1444,6 +1530,41 @@ class DcgmVersionTests(TempDirMixin):
         self.assertEqual(verdicts["dcgm"]["version"], "4.6.0")
         self.assertEqual(verdicts["dcgmExporter"]["version"], "4.7.1")
 
+    def test_slurm_on_kubernetes_reads_the_exporter_tag_through_kubectl(self) -> None:
+        # Slinky runs dcgm-exporter as a pod; the port 9400 scan has no version.
+        pods = json.dumps({"items": [
+            {"metadata": {"name": "slurm-worker-gpu-0"},
+             "spec": {"nodeName": "gpu-node-1", "containers": [
+                 {"name": "slurmd", "image": "ghcr.io/slinkyproject/slurmd:25.05"}]}},
+            {"metadata": {"name": "nvidia-dcgm-exporter-abcde"},
+             "spec": {"nodeName": "gpu-node-1", "containers": [
+                 {"name": "nvidia-dcgm-exporter",
+                  "image": "nvcr.io/nvidia/k8s/dcgm-exporter:4.5.1-4.8.0-ubuntu22.04"}]}},
+        ]})
+        for case, slurm_node, kubectl_body, version, source in (
+            ("same cluster", "slurm-worker-gpu-0", f"echo '{pods}'", "4.8.0", "kubectl_image_tag"),
+            ("other cluster", "gpu-001", f"echo '{pods}'", "unknown", None),
+            ("no context", "slurm-worker-gpu-0", "exit 1", "unknown", None),
+        ):
+            with self.subTest(case=case):
+                run = bashtest.run_bash(
+                    f'source "{AUDIT_COMMON}"\n'
+                    f'WORKLOAD_DIR="{WORKLOAD}"\n'
+                    "dcgm_exporter_from_kubectl slurm\n"
+                    'build_security_version_audit "" 580.159.03 1.19.1 1.3.6 '
+                    "29.4.3 nvidia 13.1\n",
+                    stubs={"kubectl": kubectl_body, "sinfo": f"echo {slurm_node}"},
+                )
+                self.assertEqual(run.returncode, 0, run.stderr)
+                exporter = json.loads(run.stdout)["dcgmExporter"]
+                self.assertEqual(exporter["version"], version)
+                self.assertEqual(exporter["versionSource"], source)
+                if source:
+                    self.assertNotEqual(exporter["status"], "unknown")
+                else:
+                    self.assertEqual(exporter["status"], "unknown")
+                    self.assertTrue(exporter["versionUnavailableDetail"])
+
 
 class SecurityGpuVendorGateTests(unittest.TestCase):
 
@@ -1855,6 +1976,37 @@ class StandaloneExporterProcessDetectionTests(unittest.TestCase):
             self.detect(listening="0.0.0.0:9400", systemd_ok=False, pgrep_ok=False),
             "true",
         )
+
+
+class NvidiaBulletinDriverFieldTests(unittest.TestCase):
+    """security.nvidiaMay2026.driverVersion must not carry a non-NVIDIA driver."""
+    def driver_field(self, **variables: str) -> str:
+        assignments = "".join(f'{key}="{value}"\n' for key, value in variables.items())
+        run = bashtest.run_bash(
+            assignments
+            + K8S_NVIDIA_DRIVER_GATE
+            + 'printf "%s\\n" "$NVIDIA_MAY_2026_DRIVER_VERSION"\n'
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return run.stdout.strip()
+
+    def test_amd_host_reports_unknown_not_the_amdgpu_version(self) -> None:
+        self.assertEqual(
+            self.driver_field(GPU_VENDOR="amd", DRIVER_VERSION="6.16.13"), "unknown"
+        )
+
+    def test_nvidia_host_reports_the_driver_version(self) -> None:
+        self.assertEqual(
+            self.driver_field(GPU_VENDOR="nvidia", DRIVER_VERSION="580.159.03"),
+            "580.159.03",
+        )
+
+    def test_missing_driver_version_reports_unknown(self) -> None:
+        self.assertEqual(self.driver_field(GPU_VENDOR="nvidia"), "unknown")
+        self.assertEqual(self.driver_field(GPU_VENDOR="nvidia", DRIVER_VERSION=""), "unknown")
+
+    def test_unset_vendor_keeps_the_nvidia_default(self) -> None:
+        self.assertEqual(self.driver_field(DRIVER_VERSION="580.159.03"), "580.159.03")
 
 
 if __name__ == "__main__":
