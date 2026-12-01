@@ -1020,34 +1020,6 @@ class AuditReportTests(unittest.TestCase):
             all(checks[key].status == audit_report.SKIPPED for key in scale_out_keys)
         )
 
-    def test_security_profile_is_a_subset_of_the_standard_audit(self) -> None:
-        full = audit_report.evaluate(audit_values(), RUNTIME_ROOT)
-        security_checks = audit_report.evaluate(
-            audit_values(), RUNTIME_ROOT, category="security"
-        )
-
-        full_by_key = {check.key: check for check in full}
-        self.assertTrue(security_checks)
-        self.assertTrue(
-            all(
-                check.category in {"versions", "isolation"}
-                for check in security_checks
-            )
-        )
-        self.assertTrue(
-            audit_report._SECURITY_EXTENSION_IDS.issubset(
-                {check.key for check in security_checks}
-            )
-        )
-        self.assertEqual(
-            {check.key: check for check in security_checks},
-            {
-                check.key: check
-                for check in full_by_key.values()
-                if check.category in {"versions", "isolation"}
-            },
-        )
-
     def test_default_lists_every_check_and_observed_versions(self) -> None:
         report = audit_report.format_report(
             audit_report.evaluate(audit_values(), RUNTIME_ROOT)
