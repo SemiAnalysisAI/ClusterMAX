@@ -993,6 +993,288 @@ class DetectFindingsTests(unittest.TestCase):
                 if key == "containers.singularity":
                     self.assertEqual(keyed[key].severity, audit_findings.MISSING)
 
+    def test_storage_config_fail_carries_the_per_host_message(self) -> None:
+        message = "/scratch is missing on n2"
+        findings = findings_for(
+            {"storage_config": {"status": "fail", "message": message}}
+        )
+        keyed = by_key(findings)
+        self.assertIn("storage_config.status", keyed)
+        finding = keyed["storage_config.status"]
+        self.assertEqual(finding.severity, audit_findings.CONFIG)
+        self.assertEqual(finding.detected, message)
+        for status in ("pass", "not_applicable"):
+            quiet = findings_for(
+                {"storage_config": {"status": status}}
+            )
+            self.assertNotIn("storage_config.status", by_key(quiet))
+
+    def test_vboost_with_no_worker_read_warns_on_the_allowed_row(self) -> None:
+        audit_data = {
+            "gpu_controls": {
+                "vboost": {
+                    "checked": False,
+                    "allowed": False,
+                    "status": "not_checked",
+                    "errors": [{
+                        "message": "SLURM_JOB_ID is not set; no compute node was checked for vboost",
+                        "status": "slurm_unavailable",
+                    }],
+                }
+            }
+        }
+        keyed = by_key(findings_for(audit_data))
+        self.assertIn("gpu_controls.vboost.allowed", keyed)
+        self.assertNotIn("gpu_controls.vboost.status", keyed)
+
+    def test_pyxis_container_failure_is_not_reported_as_missing_options(self) -> None:
+        error = "error: pyxis: enroot-nsenter: failed to create user namespace: Permission denied"
+        findings = findings_for({"containers": {
+            "pyxisRuntimeWorks": False, "pyxisCliAvailable": True,
+            "pyxisRuntimeAttempted": True,
+            "pyxisRuntimeError": error,
+        }})
+        titles = [f.title for f in findings if f.key == "containers.pyxisRuntimeWorks"]
+        self.assertEqual(titles, ["Pyxis container test failed on a GPU worker"])
+        detected = [f.detected for f in findings if f.key == "containers.pyxisRuntimeWorks"]
+        self.assertEqual(detected, [error])
+
+    def test_unrun_pyxis_worker_test_is_not_a_container_failure(self) -> None:
+        for attempted in (False, None):
+            containers = {
+                "pyxisRuntimeWorks": False,
+                "pyxisCliAvailable": True,
+            }
+            if attempted is not None:
+                containers["pyxisRuntimeAttempted"] = attempted
+            titles = [
+                f.title
+                for f in findings_for({"containers": containers})
+                if f.key == "containers.pyxisRuntimeWorks"
+            ]
+            self.assertEqual(titles, [])
+
+    def test_missing_pyxis_options_keep_the_public_title(self) -> None:
+        for cli in (False, None):
+            containers = {"pyxisRuntimeWorks": False}
+            if cli is not None:
+                containers["pyxisCliAvailable"] = cli
+            titles = [f.title for f in findings_for({"containers": containers})
+                      if f.key == "containers.pyxisRuntimeWorks"]
+            self.assertEqual(titles, ["Slurm does not expose the Pyxis command-line options"])
+
+    def test_incomplete_vboost_fanout_is_reported_and_is_not_a_denial(self) -> None:
+        findings = findings_for(
+            {
+                "gpu_controls": {
+                    "vboost": {
+                        "checked": True,
+                        "allowed": None,
+                        "status": "incomplete",
+                        "errors": [
+                            {
+                                "message": (
+                                    "checked 1 of 3 GPU nodes due to "
+                                    "CLUSTERMAX_AUDIT_K8S_MAX_HOST_CHECKS"
+                                )
+                            }
+                        ],
+                    }
+                }
+            }
+        )
+        keyed = by_key(findings)
+
+        self.assertNotIn("gpu_controls.vboost.allowed", keyed)
+        self.assertIn("gpu_controls.vboost.status", keyed)
+        self.assertIn("checked 1 of 3 GPU nodes", keyed["gpu_controls.vboost.status"].detected)
+
+    def test_patched_security_values_do_not_flag(self) -> None:
+        audit_data = {
+            "security": {
+                "januscape": {"exposed": False},
+                "qemuCve20243446": {"status": "not-applicable"},
+                "vmscape": {"status": "not-applicable"},
+                "nvidiaMay2026": {"patched": True},
+            },
+        }
+        self.assertEqual(
+            findings_for(audit_data), []
+        )
+        audit_data["security"]["nvidiaMay2026"]["patched"] = False
+        audit_data["securityVersions"] = {
+            "nvidiaDriver": {
+                "status": "pass",
+                "gracePeriod": {"active": True},
+            }
+        }
+        self.assertEqual(
+            findings_for(audit_data), []
+        )
+
+    def test_kernel_cve_findings_show_the_running_kernel_and_fixed_minimum(self) -> None:
+        audit_data = {
+            "security": {
+                "pwnescape": {
+                    "status": "fail",
+                    "runningKernel": "6.17.0-1021-nvidia-64k",
+                    "minimum": "unknown",
+                    "reason": "Ubuntu marks linux on this release as vulnerable to "
+                    "CVE-2026-99999; no fixed package has been released.",
+                },
+                "sctpSendall": {
+                    "status": "fail",
+                    "runningKernel": "6.8.0-60-generic",
+                    "minimum": "6.8.0-90.91",
+                    "reason": "The running kernel is below the fix.",
+                },
+                "badEpoll": {
+                    "status": "unknown",
+                    "running": "6.17.0-1021-nvidia-64k",
+                    "minimum": "6.8.0-88",
+                    "detail": "The Ubuntu Noble generic floor does not grade a vendor kernel.",
+                },
+            }
+        }
+        keyed = by_key(findings_for(audit_data))
+        pwn = keyed["security.pwnescape.status"]
+        self.assertEqual(
+            pwn.detected,
+            "Fail; running kernel 6.17.0-1021-nvidia-64k; no fixed kernel released yet",
+        )
+        sctp = keyed["security.sctpSendall.status"]
+        self.assertEqual(
+            sctp.detected,
+            "Fail; running kernel 6.8.0-60-generic; fixed minimum 6.8.0-90.91",
+        )
+        self.assertTrue(
+            sctp.recommendation.startswith("Update the kernel to 6.8.0-90.91 or later, and reboot.")
+        )
+        epoll = keyed["security.badEpoll.status"]
+        self.assertEqual(
+            epoll.detected,
+            "Unknown; running kernel 6.17.0-1021-nvidia-64k; no fixed minimum applies to this kernel",
+        )
+
+    def test_coverage_gap_does_not_deny_a_minimum_for_the_read_kernel(self) -> None:
+        """A coverage gap names unread hosts. It does not ungrade the read kernel."""
+        findings = findings_for(
+            {
+                "security": {
+                    "sctpSendall": {
+                        "status": "coverage-incomplete",
+                        "runningKernel": "6.8.0-140-generic",
+                        "localKernelStatus": "pass",
+                        "minimum": "6.8.0-136",
+                        "reason": "The audit could not read 1 host(s): gpu-2.",
+                    }
+                }
+            }
+        )
+        finding = by_key(findings)["security.sctpSendall.status"]
+        self.assertIn("6.8.0-140-generic", finding.detected)
+        self.assertNotIn("no fixed minimum applies", finding.detected)
+        self.assertIn("gpu-2", finding.recommendation)
+
+    def test_hypervisor_unknown_wording_holds_for_a_proven_guest(self) -> None:
+        """"unknown" also covers a machine proved to be a guest."""
+        audit_data = {
+            "security": {
+                "qemuCve20243446": {"status": "unknown"},
+                "vmscape": {"status": "unknown"},
+            }
+        }
+        for finding in findings_for(audit_data):
+            with self.subTest(key=finding.key):
+                # Would be false on a machine the cpuinfo flag proved is a guest.
+                self.assertNotIn("could not be classified as a guest", finding.title)
+                self.assertNotIn("or as bare metal", finding.title)
+                # True in both states.
+                self.assertIn("could not be confirmed as a KVM/QEMU guest", finding.title)
+                self.assertIn("nor ruled out as one", finding.title)
+
+    def test_proven_bare_metal_still_produces_no_hypervisor_finding(self) -> None:
+        audit_data = {
+            "security": {
+                "qemuCve20243446": {"status": "not-applicable"},
+                "vmscape": {"status": "not-applicable"},
+            }
+        }
+        self.assertEqual(
+            findings_for(audit_data), []
+        )
+
+    def test_unread_host_kernel_fleet_reaches_the_findings_report(self) -> None:
+        """An unread host leaves Fragnesia and Januscape at coverage-incomplete."""
+        host_fleet = bashtest.load_python_script(
+            FINDINGS_PATH.parent / "host_fleet.py",
+            "host_fleet_for_findings",
+        )
+
+        def host(node: str, role: str = "worker", checked: bool = True, **extra: str) -> dict:
+            facts = {
+                "WORKER_GUEST_KERNEL_RUNNING": "6.8.0-140-generic",
+                "WORKER_VIRT_GUEST": "false",
+                "WORKER_VIRT_TYPE": "none",
+                "WORKER_OS_ID": "ubuntu",
+                "WORKER_OS_VERSION_ID": "24.04",
+                "WORKER_PWNESCAPE_LIVEPATCH": "none",
+                "WORKER_SCTP_SENDALL_LIVEPATCH": "none",
+                "WORKER_SCTP_SENDALL_SCTP_LOADED": "true",
+                "WORKER_SCTP_SENDALL_USERNS_MAX": "1000",
+                "WORKER_FRAGNESIA_ABI": "140",
+                "WORKER_FRAGNESIA_ABI_FLOOR": "136",
+                "WORKER_FRAGNESIA_STATUS": "pass",
+                "WORKER_NESTED_CPU_EXPOSED": "false",
+                "WORKER_KVM_DEVICE": "false",
+                "WORKER_NESTED_MODULE": "none",
+                "WORKER_NESTED_ENABLED": "false",
+                "WORKER_JANUSCAPE_EXPOSED": "false",
+                "WORKER_JANUSCAPE_STATUS": "pass",
+                "WORKER_HOSTNAME": node,
+                **extra,
+            }
+            return {
+                "node": node,
+                "role": role,
+                "checked": checked,
+                "facts": "\n".join(f"{key}={value}" for key, value in facts.items()) if checked else "",
+                "error": None if checked else "unreachable",
+            }
+
+        fleet = host_fleet.grade_fleet(
+            [host("gpu-1"), host("gpu-2", checked=False), host("cp-1", "control-plane")],
+            {"discovered": True, "detail": "found"},
+            "136",
+        )
+        self.assertEqual(fleet["fragnesia"]["status"], "coverage-incomplete")
+        self.assertEqual(fleet["januscape"]["status"], "coverage-incomplete")
+        self.assertEqual(fleet["januscape"]["exposed"], "unknown")
+        keyed = by_key(findings_for({"security": fleet}))
+        fragnesia = keyed["security.fragnesia.status"]
+        januscape = keyed["security.januscape.status"]
+        self.assertEqual(fragnesia.severity, audit_findings.CONFIG)
+        self.assertEqual(fragnesia.value, "coverage-incomplete")
+        self.assertIn("gpu-2", fragnesia.recommendation)
+        self.assertEqual(januscape.severity, audit_findings.CONFIG)
+        self.assertEqual(januscape.value, "coverage-incomplete")
+        self.assertIn("gpu-2", januscape.recommendation)
+        self.assertNotIn("security.januscape.exposed", keyed)
+
+        outside = host_fleet.grade_fleet(
+            [
+                host("gpu-1", WORKER_FRAGNESIA_STATUS="not-applicable"),
+                host("cp-1", "control-plane", WORKER_FRAGNESIA_STATUS="not-applicable"),
+            ],
+            {"discovered": True, "detail": "found"},
+            "136",
+        )
+        self.assertEqual(outside["fragnesia"]["status"], "not-applicable")
+        self.assertNotIn(
+            "security.fragnesia.status",
+            by_key(findings_for({"security": outside})),
+        )
+
 
 class DpuAndDcgmFindingTests(unittest.TestCase):
     @staticmethod
@@ -1883,6 +2165,136 @@ class WorkloadSchedulersRuleTests(unittest.TestCase):
         )
 
 
+class TenantPodDefaultsFindingTests(unittest.TestCase):
+
+    @staticmethod
+    @staticmethod
+    def _tenant_block(**overrides) -> dict:
+        checks = {
+            "memlock": {"status": "pass", "detail": "RLIMIT_MEMLOCK hard limit unlimited"},
+            "shm": {"status": "pass", "detail": "/dev/shm is 32768 MiB"},
+            "rdmaDevices": {"status": "present", "detail": "9 uverbs device(s)"},
+            "gdrcopyDevice": {"status": "present", "detail": "/dev/gdrdrv is visible"},
+            "tunedPodAdmission": {"status": "pass", "detail": "admitted"},
+        }
+        checks.update(overrides)
+        return {"status": "pass", "message": "", "checks": checks}
+
+    def test_a_clean_tenant_pod_raises_no_findings(self) -> None:
+        audit_data = {
+            "tenant_pod_defaults": self._tenant_block(),
+            "networking": {"rdmaType": "ib", "hostRdma": {"activePorts": 8}},
+            "gpus": {"gdrcopy": {"gdrdrvLoaded": True}},
+        }
+        self.assertEqual(findings_for(audit_data), [])
+
+    def test_every_tenant_pod_finding_is_a_config_warning(self) -> None:
+        audit_data = {
+            "tenant_pod_defaults": {
+                "status": "warning",
+                "message": "",
+                "checks": {
+                    "memlock": {"status": "warning", "detail": "RLIMIT_MEMLOCK hard limit is 8 MiB and CAP_IPC_LOCK is absent"},
+                    "shm": {"status": "warning", "detail": "/dev/shm is 64 MiB"},
+                    "rdmaDevices": {"status": "absent", "detail": "no /dev/infiniband device nodes"},
+                    "gdrcopyDevice": {"status": "absent", "detail": "/dev/gdrdrv is not visible"},
+                    "tunedPodAdmission": {"status": "warning", "detail": "admission rejected the tuned pod spec"},
+                },
+            },
+            "networking": {"rdmaType": "none", "hostRdma": {"activePorts": 8}},
+            "gpus": {"gdrcopy": {"gdrdrvLoaded": True}},
+        }
+        # fabric-class also fails rdmaType "none"; that row is not a tenant pod default.
+        findings = [f for f in findings_for(audit_data) if f.severity != audit_findings.MISSING]
+        # Five per-check rows, the aggregate warning row, and the unadvertised
+        # RDMA fabric row.
+        self.assertEqual(len(findings), 7)
+        for finding in findings:
+            self.assertEqual(finding.severity, audit_findings.CONFIG)
+
+    def test_the_memlock_detail_reaches_the_finding(self) -> None:
+        audit_data = {
+            "tenant_pod_defaults": self._tenant_block(
+                memlock={"status": "warning", "detail": "RLIMIT_MEMLOCK hard limit is 8 MiB and CAP_IPC_LOCK is absent"}
+            )
+        }
+        finding = by_key(findings_for(audit_data))["tenant_pod_defaults.checks.memlock.status"]
+        self.assertIn("8 MiB", finding.detected)
+        self.assertIn("LimitMEMLOCK=infinity", finding.recommendation)
+
+    def test_absent_rdma_devices_need_an_active_host_fabric(self) -> None:
+        tenant = self._tenant_block(
+            rdmaDevices={"status": "absent", "detail": "no /dev/infiniband device nodes"}
+        )
+        with_fabric = {
+            "tenant_pod_defaults": tenant,
+            "networking": {"rdmaType": "ib", "hostRdma": {"activePorts": 8}},
+        }
+        self.assertIn(
+            "tenant_pod_defaults.checks.rdmaDevices.status",
+            by_key(findings_for(with_fabric)),
+        )
+        without_fabric = {
+            "tenant_pod_defaults": tenant,
+            "networking": {"rdmaType": "none", "hostRdma": {"activePorts": 0}},
+        }
+        self.assertNotIn(
+            "tenant_pod_defaults.checks.rdmaDevices.status",
+            by_key(findings_for(without_fabric)),
+        )
+
+    def test_absent_gdrdrv_needs_the_host_module_loaded(self) -> None:
+        tenant = self._tenant_block(
+            gdrcopyDevice={"status": "absent", "detail": "/dev/gdrdrv is not visible"}
+        )
+        with_module = {
+            "tenant_pod_defaults": tenant,
+            "gpus": {"gdrcopy": {"gdrdrvLoaded": True}},
+        }
+        self.assertIn(
+            "tenant_pod_defaults.checks.gdrcopyDevice.status",
+            by_key(findings_for(with_module)),
+        )
+        without_module = {
+            "tenant_pod_defaults": tenant,
+            "gpus": {"gdrcopy": {"gdrdrvLoaded": False}},
+        }
+        self.assertNotIn(
+            "tenant_pod_defaults.checks.gdrcopyDevice.status",
+            by_key(findings_for(without_module)),
+        )
+
+    def test_an_unadvertised_fabric_is_a_finding_on_its_own(self) -> None:
+        audit_data = {"networking": {"rdmaType": "none", "hostRdma": {"activePorts": 8}}}
+        finding = by_key(findings_for(audit_data))["networking.rdmaType"]
+        self.assertEqual(finding.severity, audit_findings.CONFIG)
+        self.assertIn("8 active port(s)", finding.detected)
+
+    def test_an_advertised_fabric_is_silent(self) -> None:
+        audit_data = {"networking": {"rdmaType": "ib", "hostRdma": {"activePorts": 8}}}
+        self.assertNotIn("networking.rdmaType", by_key(findings_for(audit_data)))
+
+    def test_no_fabric_fails_fabric_class_only(self) -> None:
+        audit_data = {"networking": {"rdmaType": "none", "hostRdma": {"activePorts": 0}}}
+        rows = [f for f in findings_for(audit_data) if f.key == "networking.rdmaType"]
+        self.assertEqual([f.severity for f in rows], [audit_findings.MISSING])
+
+    def test_a_check_that_never_ran_asks_for_attestation(self) -> None:
+        audit_data = {
+            "tenant_pod_defaults": {"status": "unknown", "message": "the default tenant pod check did not run"}
+        }
+        note = by_key(findings_for(audit_data))["tenant_pod_defaults.status"]
+        self.assertEqual(note.severity, audit_findings.CONFIG)
+        self.assertIn("unverified", note.title)
+        self.assertIn("did not run", note.detected)
+
+    def test_not_applicable_and_pass_stay_silent(self) -> None:
+        for status in ("pass", "not_applicable"):
+            with self.subTest(status=status):
+                findings = findings_for({"tenant_pod_defaults": {"status": status, "message": ""}})
+                self.assertEqual(findings, [])
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -1948,3 +2360,7 @@ class ResourceLimitsRuleTests(unittest.TestCase):
     def test_missing_block_and_other_harnesses_are_silent(self) -> None:
         self.assertEqual(self._found(None), [])
         self.assertEqual(self._found({"configRead": True, "maxMemPerNode": 8192}, "k8s"), [])
+
+
+def findings_for(audit_data: dict) -> list:
+    return audit_findings.detect_findings({"audit_data": audit_data})
