@@ -240,6 +240,64 @@ def _read(
         raise TargetSelectionCancelled("audit canceled") from exc
 
 
+def _kubectl_contexts(
+    kubectl: str, environ: Mapping[str, str]
+) -> tuple[list[str], str]:
+    listed = _run([kubectl, "config", "get-contexts", "-o", "name"], environ=environ)
+    contexts = list(dict.fromkeys(
+        line.strip() for line in listed.stdout.splitlines() if line.strip()
+    ))
+    if listed.returncode != 0 or not contexts:
+        raise TargetSelectionError(
+            f"the selected kubeconfig has no contexts: {_command_error(listed)}"
+        )
+    current = _run([kubectl, "config", "current-context"], environ=environ)
+    return contexts, current.stdout.strip() if current.returncode == 0 else ""
+
+
+def _external_kubernetes_target(
+    target: security.SecurityTarget,
+    *,
+    reader: Reader,
+    stream: TextIO,
+    environ: MutableMapping[str, str],
+    context_changes: list[KubernetesContextChange],
+) -> security.SecurityTarget:
+    """Offer the kubeconfig contexts of a host outside any cluster."""
+    kubectl = shutil.which("kubectl")
+    try:
+        contexts, current = _kubectl_contexts(kubectl, environ) if kubectl else ([], "")
+    except TargetSelectionError:
+        return target
+    detected = target.harness == "k8s" and current in contexts
+    if not contexts or (detected and contexts == [current]):
+        return target
+    print("kubectl contexts:", file=stream)
+    for number, context in enumerate(contexts, start=1):
+        marker = " (current)" if context == current else ""
+        print(f"  {number}. {context}{marker}", file=stream)
+    none = len(contexts) + 1
+    print(f"  {none}. None of them", file=stream)
+    default = contexts.index(current) + 1 if detected else none
+    while True:
+        answer = _read(reader, f"Select the Kubernetes context to audit [1-{none}, default {default}]: ")
+        choice = int(answer) if answer.isdigit() else 0 if answer else default
+        if 1 <= choice <= none:
+            break
+        print(f"Enter a number from 1 to {none}.", file=stream)
+    if choice == none:
+        return security.detect_target("local") if target.harness == "k8s" else target
+    selected = contexts[choice - 1]
+    if selected != current:
+        switched = _run([kubectl, "config", "use-context", selected], environ=environ)
+        if switched.returncode != 0:
+            print(f"cmax: kubectl could not select '{selected}': {_command_error(switched)}", file=stream)
+            return target
+        context_changes.append((kubectl, current, dict(environ)))
+        print(f"Switched kubectl to context '{selected}'.", file=stream)
+    return security.SecurityTarget("k8s", "k8s", True)
+
+
 def _configured_kubernetes_target(
     *,
     reader: Reader,
@@ -264,24 +322,7 @@ def _configured_kubernetes_target(
         if entered:
             apply_kubeconfig(entered, environ=environ)
 
-        listed = _run(
-            [kubectl, "config", "get-contexts", "-o", "name"],
-            environ=environ,
-        )
-        contexts = list(
-            dict.fromkeys(
-                line.strip() for line in listed.stdout.splitlines() if line.strip()
-            )
-        )
-        if listed.returncode != 0 or not contexts:
-            raise TargetSelectionError(
-                f"the selected kubeconfig has no contexts: {_command_error(listed)}"
-            )
-        current_result = _run(
-            [kubectl, "config", "current-context"],
-            environ=environ,
-        )
-        current = current_result.stdout.strip() if current_result.returncode == 0 else ""
+        contexts, current = _kubectl_contexts(kubectl, environ)
 
         print("Kubernetes contexts:", file=stream)
         for number, context in enumerate(contexts, start=1):
@@ -476,6 +517,17 @@ def prepare_target(
     # None marks a skipped probe. A list marks a completed probe.
     probed_interfaces: list[str] | None = None
     try:
+        in_cluster = any(
+            target_environ.get(key) for key in ("SLURM_JOB_ID", "KUBERNETES_SERVICE_HOST")
+        )
+        if terminal and not (target.explicit or assume_yes or in_cluster or target.harness == "slurm"):
+            selected = _external_kubernetes_target(
+                target,
+                reader=ask,
+                stream=output,
+                environ=target_environ,
+                context_changes=context_changes,
+            )
         role = role_for(selected.harness)
         mixed = host_roles.may_have_both_interfaces(role)
         if not selected.explicit and selected.harness in {"slurm", "k8s"} and mixed:
