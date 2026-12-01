@@ -244,6 +244,22 @@ class CollectPlaneEvidenceTests(unittest.TestCase):
         self.assertEqual(out[1]["mlxconfig"]["reason"], "budget exhausted")
         self.assertEqual(out[1]["presentation"]["status"], "not determined")
 
+    def test_only_fabric_hcas_checked_and_absent_tools_recorded(self) -> None:
+        calls: list[list[str]] = []
+
+        def runner(command: Any, **_: Any):
+            calls.append(command)
+            raise FileNotFoundError(command[0])
+
+        out = nic.collect_plane_evidence(self.NICS, runner=runner, sysfs_root="/nonexistent")
+
+        self.assertEqual([e["ibdev"] for e in out], ["mlx5_ib0", "mlx5_ib1"])
+        for record in out:
+            self.assertEqual(record["mlxconfig"], {"status": "not determined", "reason": "tool not installed"})
+            self.assertEqual(record["presentation"]["status"], "not determined")
+        checked = {c[0] for c in calls}
+        self.assertEqual(checked, {"mlxconfig", "mlxlink", "ibnetdiscover"})
+
 
 class ToolDeviceTests(unittest.TestCase):
     def test_renamed_ibdev_resolves_to_pci_function(self) -> None:
@@ -362,6 +378,13 @@ class K8sPlaneBlockTests(unittest.TestCase):
     def test_rate_raws_from_hca_lines(self) -> None:
         text = "@@HCA@@\tmlx5_ib0\t800 Gb/sec (4X XDR)\tInfiniBand\t4: ACTIVE\n"
         self.assertEqual(nic._k8s_rate_raws(text), {"mlx5_ib0": "800 Gb/sec (4X XDR)"})
+
+    def test_port_lines_yield_sm_and_pkey_facts(self) -> None:
+        text = "@@PORT@@\tmlx5_0\t0x705\t0x1\t0x9002,0x7fff\n@@PORT@@\tmlx5_1\t\t\t\n"
+        self.assertEqual(
+            nic._parse_k8s_ports(text),
+            {"mlx5_0": {"lid": "0x705", "smLid": "0x1", "pkeys": ["0x9002", "0x7fff"]}},
+        )
 
 
 class PayloadTests(unittest.TestCase):
