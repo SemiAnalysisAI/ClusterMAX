@@ -68,6 +68,15 @@ def test_entry_points_load_by_name(monkeypatch) -> None:
     assert plugins.load.__wrapped__() == ("A", "B")
 
 
+def test_added_command_prog_is_cmax_name(monkeypatch) -> None:
+    monkeypatch.setattr(plugins, "load", lambda: (types.SimpleNamespace(
+        add_commands=lambda parser, sub: sub.add_parser("extra"),
+    ),))
+    parser = cli.build_parser()
+    sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+    assert sub.choices["extra"].prog == "cmax extra"
+
+
 def test_plugin_commands_run_and_are_listed(calls, capsys) -> None:
     assert cli.main(["bench", "--run-here", "x"]) == 7
     assert calls == [("bench", ["x"])]

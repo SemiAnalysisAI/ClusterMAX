@@ -98,6 +98,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(
         dest="command",
         required=True,
+        prog=parser.prog,
         parser_class=argparse.ArgumentParser,
     )
     sub.help = argparse.SUPPRESS
