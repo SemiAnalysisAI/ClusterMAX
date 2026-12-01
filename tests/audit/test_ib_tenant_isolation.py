@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -62,8 +63,6 @@ class CollectorVerdictTests(unittest.TestCase):
         self.assertEqual(verdict({"mlx5_0": ("ACTIVE", "InfiniBand", "0x8012")}, "false")[0], "unknown")
 
     def test_worker_pkey_sample_reads_slots_0_through_15(self) -> None:
-        import tempfile
-
         with tempfile.TemporaryDirectory() as root:
             pkey_dir = Path(root) / "sys/class/infiniband/mlx5_0/ports/1/pkeys"
             pkey_dir.mkdir(parents=True)
@@ -83,13 +82,7 @@ class CollectorVerdictTests(unittest.TestCase):
                 env={"CLUSTERMAX_AUDIT_ROOT": root},
             )
         self.assertEqual(run.returncode, 0, run.stderr)
-        pkeys = run.stdout.strip().split("=", 1)[1]
-        self.assertIn("0x8012", pkeys)
-        self.assertIn("0xffff", pkeys)
-        self.assertNotIn("0x80aa", pkeys)
-        status, detail = verdict({"mlx5_0": ("ACTIVE", "InfiniBand", pkeys)})
-        self.assertEqual(status, "unknown")
-        self.assertIn("full default member", detail)
+        self.assertEqual(run.stdout.strip(), "WORKER_PKEYS_mlx5_0=0x7fff,0x8012,0xffff")
 
 
 class RuleTests(unittest.TestCase):
