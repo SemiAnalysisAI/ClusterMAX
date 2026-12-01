@@ -275,57 +275,24 @@ class HbmMemoryExposureTests(unittest.TestCase):
         self.assertIn("kubelet_cpu_manager_policy: WARNING", stdout.getvalue())
         self.assertIn("WARNING: kubelet_cpu_manager_policy warning", stderr.getvalue())
 
-    def test_slurm_check_errors_do_not_create_cpu_manager_warning(self) -> None:
-        report = {
-            "host": "head-0",
-            "summary": {
-                "status": "pass",
-                "failures": [],
-                "warnings": [],
-                "message": "HBM is not exposed as ordinary system memory",
-            },
-            "kubelet_cpu_manager_policy": {
-                "status": "not_applicable",
-                "failures": [],
-                "warnings": [],
-                "message": "kubelet CPU Manager applies only to Kubernetes",
-            },
-        }
-        errors = ["SLURM_JOB_ID is not set; HBM check only checked the local host"]
-        with mock.patch.object(
-            hbm_memory_exposure, "run_slurm_check", return_value=([report], errors)
+    def test_check_errors_do_not_create_cpu_manager_warning(self) -> None:
+        for harness, cpu_status, error in (
+            ("slurm", "not_applicable", "SLURM_JOB_ID is not set; HBM check only checked the local host"),
+            ("k8s", "pass", "gpu-node-1: host check pod did not become Ready"),
         ):
-            result = hbm_memory_exposure.run_default_check("slurm")
-
-        self.assertEqual(result["hbm_memory_exposure"]["status"], "warning")
-        self.assertEqual(result["kubelet_cpu_manager_policy"]["status"], "not_applicable")
-        self.assertEqual(result["kubelet_cpu_manager_policy"]["warnings"], [])
-
-    def test_k8s_transport_errors_do_not_create_cpu_manager_warning(self) -> None:
-        report = {
-            "host": "gpu-node-0",
-            "summary": {
-                "status": "pass",
-                "failures": [],
-                "warnings": [],
-                "message": "HBM is not exposed as ordinary system memory",
-            },
-            "kubelet_cpu_manager_policy": {
-                "status": "pass",
-                "failures": [],
-                "warnings": [],
-                "message": "kubelet CPU Manager policy is static",
-            },
-        }
-        errors = ["gpu-node-1: host check pod did not become Ready"]
-        with mock.patch.object(
-            hbm_memory_exposure, "run_k8s_check", return_value=([report], errors)
-        ):
-            result = hbm_memory_exposure.run_default_check("k8s")
-
-        self.assertEqual(result["hbm_memory_exposure"]["status"], "warning")
-        self.assertEqual(result["kubelet_cpu_manager_policy"]["status"], "pass")
-        self.assertEqual(result["kubelet_cpu_manager_policy"]["warnings"], [])
+            report = {
+                "host": "node-0",
+                "summary": {"status": "pass", "failures": [], "warnings": [], "message": "ok"},
+                "kubelet_cpu_manager_policy": {
+                    "status": cpu_status, "failures": [], "warnings": [], "message": "ok"},
+            }
+            with self.subTest(harness=harness), mock.patch.object(
+                hbm_memory_exposure, f"run_{harness}_check", return_value=([report], [error])
+            ):
+                result = hbm_memory_exposure.run_default_check(harness)
+                self.assertEqual(result["hbm_memory_exposure"]["status"], "warning")
+                self.assertEqual(result["kubelet_cpu_manager_policy"]["status"], cpu_status)
+                self.assertEqual(result["kubelet_cpu_manager_policy"]["warnings"], [])
 
     def test_k8s_total_transport_failure_is_unknown_for_cpu_manager(self) -> None:
         errors = ["gpu-node-0: host check pod did not become Ready"]
