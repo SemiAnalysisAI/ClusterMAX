@@ -1874,6 +1874,10 @@ class PlainDisplay:
     def start(self) -> None:
         self.progress.start()
 
+    def print_above(self, text: str) -> None:
+        self.stream.write(text.rstrip("\n") + "\n")
+        self.stream.flush()
+
     def feed(self, line: str) -> None:
         if not self.progress.feed(line):
             return
@@ -1916,31 +1920,39 @@ def run_with_progress(
     env: dict[str, str] | None,
     progress: AuditProgress,
     stream: TextIO | None = None,
+    prepare: Callable[[LiveDisplay | PlainDisplay], None] | None = None,
 ) -> tuple[int, str]:
     """Run a collector, display its progress, and return its full output.
 
     The output is returned rather than printed because the audit wrapper
     persists it in `audit.out`. The caller decides which part an operator still
-    needs on screen.
+    needs on screen. `prepare` runs inside the started display before the
+    collector launches and may still change `env`.
     """
     target = stream if stream is not None else sys.stdout
     display = make_display(progress, stream=target)
     chunks: list[str] = []
-    proc = subprocess.Popen(
-        list(command),
-        cwd=str(cwd) if cwd is not None else None,
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        # The collector prints dmesg excerpts and raw vendor tool output, which
-        # can carry bytes that are not valid UTF-8. Strict decoding would raise
-        # inside the read loop and kill a healthy collector mid-run.
-        errors="replace",
-        bufsize=1,
-    )
-    assert proc.stdout is not None
     display.start()
+    try:
+        if prepare is not None:
+            prepare(display)
+        proc = subprocess.Popen(
+            list(command),
+            cwd=str(cwd) if cwd is not None else None,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            # The collector prints dmesg excerpts and raw vendor tool output, which
+            # can carry bytes that are not valid UTF-8. Strict decoding would raise
+            # inside the read loop and kill a healthy collector mid-run.
+            errors="replace",
+            bufsize=1,
+        )
+    except BaseException:
+        display.close(ok=False)
+        raise
+    assert proc.stdout is not None
     try:
         for line in proc.stdout:
             chunks.append(line)

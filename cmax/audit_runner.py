@@ -8,7 +8,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from cmax import audit_report, progress, report_style, runtime_paths, security
+from cmax import audit_report, k8s_topology, progress, report_style, runtime_paths, security
 
 # The Slurm collector prints this too, but the progress display hides
 # collector output, so the runner repeats it after the report.
@@ -38,6 +38,15 @@ def _audit_dir() -> Path:
         runs_root = Path(os.environ["CLUSTERMAX_RUNS_ROOT"]).expanduser().resolve()
         return runs_root / _slug() / timestamp / "audit"
     return Path.home() / ".clustermax" / "audit" / timestamp
+
+
+def _discover_k8s_topology(env: dict[str, str], display) -> None:
+    step = display.progress.running_step()
+    if step is not None:
+        step.detail = "Discovering Kubernetes GPU topology"
+    k8s_topology.apply(env, display.print_above)
+    if step is not None:
+        step.detail = ""
 
 
 def run(
@@ -86,6 +95,9 @@ def run(
         cwd=runtime_root,
         env=env,
         progress=tracker,
+        prepare=(lambda display: _discover_k8s_topology(env, display))
+        if selected_target.harness == "k8s"
+        else None,
     )
     if returncode:
         progress.print_failure_tail(output)
