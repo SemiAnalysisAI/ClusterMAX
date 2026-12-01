@@ -399,3 +399,12 @@ def test_unusable_cli_model_falls_back_to_host(tmp_path):
     assert detect_model(
         tmp_path, [("0x1002", "0x030200", "MI300X")],
         cli="echo 'GPU[0] : Card Series: unknown'") == "MI300X"
+
+
+def test_driver_component_is_independent_of_rocm(driver_block):
+    assert driver_block["programs"] == dict.fromkeys(
+        ("MI210", "MI250", "MI250X", "MI300A", "MI300X",
+         "MI308X", "MI325X", "MI350X", "MI355X"), "31.40")
+    assert driver_block["cves"] == ["CVE-2026-43603"]
+    rocm = security.minimum_versions.component("rocm")
+    assert all(source.get("aId") != "AMD-SB-6034" for source in rocm.get("sources") or [])
