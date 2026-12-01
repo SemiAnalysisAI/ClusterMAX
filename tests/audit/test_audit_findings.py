@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import bashtest
+import pytest
 import unittest
 from pathlib import Path
 
@@ -22,6 +23,10 @@ def titles(findings) -> set[str]:
 
 def by_key(findings) -> dict[str, object]:
     return {f.key: f for f in findings}
+
+
+def keyed(audit_data: dict) -> dict[str, object]:
+    return by_key(audit_findings.detect_findings({"audit_data": audit_data}))
 
 
 class DetectFindingsTests(unittest.TestCase):
@@ -1942,3 +1947,71 @@ class ResourceLimitsRuleTests(unittest.TestCase):
     def test_missing_block_and_other_harnesses_are_silent(self) -> None:
         self.assertEqual(self._found(None), [])
         self.assertEqual(self._found({"configRead": True, "maxMemPerNode": 8192}, "k8s"), [])
+
+
+HOST_FLEET = bashtest.load_python_script(FINDINGS_PATH.parent / "host_fleet.py", "host_fleet_for_findings")
+CLEAN_HOST = {
+    "WORKER_GUEST_KERNEL_RUNNING": "6.8.0-140-generic", "WORKER_VIRT_GUEST": "false", "WORKER_VIRT_TYPE": "none",
+    "WORKER_OS_ID": "ubuntu", "WORKER_OS_VERSION_ID": "24.04", "WORKER_PWNESCAPE_LIVEPATCH": "none",
+    "WORKER_SCTP_SENDALL_LIVEPATCH": "none", "WORKER_SCTP_SENDALL_SCTP_LOADED": "true",
+    "WORKER_SCTP_SENDALL_USERNS_MAX": "1000", "WORKER_FRAGNESIA_ABI": "140", "WORKER_FRAGNESIA_ABI_FLOOR": "136",
+    "WORKER_FRAGNESIA_STATUS": "pass", "WORKER_NESTED_CPU_EXPOSED": "false", "WORKER_KVM_DEVICE": "false",
+    "WORKER_NESTED_MODULE": "none", "WORKER_NESTED_ENABLED": "false", "WORKER_JANUSCAPE_EXPOSED": "false",
+    "WORKER_JANUSCAPE_STATUS": "pass",
+}
+
+
+def fleet_host(node: str, role: str = "worker", checked: bool = True, **extra: str) -> dict:
+    facts = {**CLEAN_HOST, "WORKER_HOSTNAME": node, **extra}
+    return {
+        "node": node, "role": role, "checked": checked, "error": None if checked else "unreachable",
+        "facts": "\n".join(f"{k}={v}" for k, v in facts.items()) if checked else "",
+    }
+
+
+def grade_fleet(*hosts: dict) -> dict:
+    return HOST_FLEET.grade_fleet(list(hosts), {"discovered": True, "detail": "found"}, "136")
+
+
+def test_an_unread_host_leaves_the_kernel_fleet_coverage_incomplete() -> None:
+    fleet = grade_fleet(fleet_host("gpu-1"), fleet_host("gpu-2", checked=False), fleet_host("cp-1", "control-plane"))
+    rows = keyed({"security": fleet})
+    assert "security.januscape.exposed" not in rows
+    for name in ("fragnesia", "januscape"):
+        row = rows[f"security.{name}.status"]
+        assert (row.severity, row.value) == (audit_findings.CONFIG, "coverage-incomplete")
+        assert "gpu-2" in row.recommendation
+    outside = grade_fleet(
+        fleet_host("gpu-1", WORKER_FRAGNESIA_STATUS="not-applicable"),
+        fleet_host("cp-1", "control-plane", WORKER_FRAGNESIA_STATUS="not-applicable"),
+    )
+    assert outside["fragnesia"]["status"] == "not-applicable"
+    assert "security.fragnesia.status" not in keyed({"security": outside})
+
+
+def test_incomplete_vboost_fanout_is_reported_and_is_not_a_denial() -> None:
+    cap = "checked 1 of 3 GPU nodes due to CLUSTERMAX_AUDIT_K8S_MAX_HOST_CHECKS"
+    vboost = {"checked": True, "allowed": None, "status": "incomplete", "errors": [{"message": cap}]}
+    rows = keyed({"gpu_controls": {"vboost": vboost}})
+    assert "gpu_controls.vboost.allowed" not in rows
+    assert cap in rows["gpu_controls.vboost.status"].detected
+
+
+@pytest.mark.parametrize(
+    "name, block, detected",
+    [
+        ("pwnescape", {"status": "fail", "runningKernel": "6.17.0-1021-nvidia-64k", "minimum": "unknown",
+                       "reason": "Ubuntu marks linux vulnerable; no fixed package has been released."},
+         "Fail; running kernel 6.17.0-1021-nvidia-64k; no fixed kernel released yet"),
+        ("sctpSendall", {"status": "fail", "runningKernel": "6.8.0-60-generic", "minimum": "6.8.0-90.91"},
+         "Fail; running kernel 6.8.0-60-generic; fixed minimum 6.8.0-90.91"),
+        ("badEpoll", {"status": "unknown", "running": "6.17.0-1021-nvidia-64k", "minimum": "6.8.0-88",
+                      "detail": "The Ubuntu Noble generic floor does not grade a vendor kernel."},
+         "Unknown; running kernel 6.17.0-1021-nvidia-64k; no fixed minimum applies to this kernel"),
+    ],
+)
+def test_kernel_cve_findings_show_the_running_kernel_and_fixed_minimum(name, block, detected) -> None:
+    row = keyed({"security": {name: block}})[f"security.{name}.status"]
+    assert row.detected == detected
+    if name == "sctpSendall":
+        assert row.recommendation.startswith("Update the kernel to 6.8.0-90.91 or later, and reboot.")
