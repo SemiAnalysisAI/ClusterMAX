@@ -26,9 +26,8 @@ The mark itself lives in `cmax/logo.py`. This module owns the wordmark fonts
 and the composition of the two.
 
 Every letter in a font is a fixed cell of `Font.width` columns and `Font.height`
-rows, so the composed word cannot misalign. The alternative is one pasted block
-of art, where a single stray space shifts a row and no test can see the shift.
-`Font.defects` states the shape rule, and `cmax/test_banner.py` asserts it.
+rows. `cmax/test_banner.py` checks the dimensions and characters of composed
+output so a malformed glyph cannot shift the wordmark.
 """
 
 from __future__ import annotations
@@ -87,8 +86,7 @@ class Font:
     """One fixed-cell letterform table.
 
     `width` and `height` describe every cell. `gap` is the blank columns placed
-    between two adjacent cells. `ink` is the single character a cell is drawn
-    with, and `defects` enforces that a cell contains nothing else.
+    between two adjacent cells. `ink` is the character used to draw each cell.
     """
 
     name: str
@@ -106,35 +104,6 @@ class Font:
 
     def covers(self, word: str) -> bool:
         return all(letter in self.glyphs for letter in word)
-
-    def defects(self) -> list[str]:
-        """Every letter whose cell is not exactly `height` by `width`.
-
-        Composition trusts each cell to be a rectangle of the declared size. A
-        cell that breaks the rule shifts every letter to its right, so the rule
-        is checked here and asserted by the tests rather than left to review.
-        """
-        found: list[str] = []
-        for letter, rows in sorted(self.glyphs.items()):
-            if len(rows) != self.height:
-                found.append(
-                    f"{self.name} {letter}: has {len(rows)} rows, "
-                    f"needs {self.height}"
-                )
-            for index, row in enumerate(rows):
-                if len(row) != self.width:
-                    found.append(
-                        f"{self.name} {letter}: row {index} is {len(row)} "
-                        f"columns, needs {self.width}"
-                    )
-                unexpected = set(row) - {self.ink, " "}
-                if unexpected:
-                    found.append(
-                        f"{self.name} {letter}: row {index} has "
-                        f"{sorted(unexpected)!r}, needs only {self.ink!r} "
-                        f"and a space"
-                    )
-        return found
 
     def compose(self, word: str) -> list[str]:
         """The word as `height` lines, with no color and no indent."""
@@ -351,31 +320,6 @@ def select_font(
         if font.measure(word) <= width:
             return font
     return None
-
-
-def logo_defects() -> list[str]:
-    """The mark's own shape defects plus this module's composition rule.
-
-    The mark is drawn beside the block wordmark, so the two must be the same
-    height or the rows cannot be joined. That rule belongs here, because only
-    this module knows what the mark is drawn next to.
-    """
-    found = logo.defects()
-    if logo.HEIGHT != BLOCK_FONT.height:
-        found.append(
-            f"logo is {logo.HEIGHT} rows and the block font is "
-            f"{BLOCK_FONT.height}"
-        )
-    return found
-
-
-def glyph_defects() -> list[str]:
-    """Shape defects across every defined font and the mark."""
-    found: list[str] = []
-    for font in FONTS:
-        found.extend(font.defects())
-    found.extend(logo_defects())
-    return found
 
 
 def compose(word: str = WORD, font: Font = BLOCK_FONT) -> list[str]:

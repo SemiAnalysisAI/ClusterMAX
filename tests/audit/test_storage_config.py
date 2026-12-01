@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 CHECK_PATH = (
     Path(__file__).resolve().parents[2]
@@ -227,6 +230,17 @@ class StorageConfigTests(unittest.TestCase):
         self.assertEqual(payload["status"], "unknown")
         self.assertIn("SLURM_JOB_ID is not set", payload["message"])
         self.assert_error_is_visible_in_finding(payload, "SLURM_JOB_ID is not set")
+
+    def test_non_utf8_df_output_stays_a_host_report(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            df = Path(tmp) / "df"
+            df.write_text("#!/bin/sh\nprintf 'Filesystem Type Size Used Avail Use%% Mounted on\\n/dev/sda1 ext4 10G 1G 9G 10%% /bad\\200path\\n'\n")
+            df.chmod(0o755)
+            with mock.patch.dict(os.environ, {"PATH": tmp + os.pathsep + os.environ["PATH"]}):
+                report = storage.worker_report()
+        self.assertIsNone(report["error"])
+        self.assertEqual(report["df"][0]["fstype"], "ext4")
+        self.assertIn("\ufffd", report["df"][0]["target"])
 
 
 if __name__ == "__main__":

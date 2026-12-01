@@ -314,8 +314,10 @@ def classify_health_body(status: int | None, body: str) -> str:
     return ""
 
 
-def interpret_admin_status(status: int | None) -> bool:
-    """True when the admin delete endpoint is routed and unauthenticated."""
+def interpret_admin_status(status: int | None, body: str = "") -> bool:
+    """Read-only route candidate; not proof that a deletion would be permitted."""
+    if status == 400 and "client sent an http request to an https server" in body.lower():
+        return False
     return status in (200, 400, 405)
 
 
@@ -469,8 +471,8 @@ def _check_prometheus(
         # The finding is an unauthenticated delete API, so the probe is always
         # sent without a credential, and credential retries skip it.
         result["requests"] += 1
-        status, _body, _headers = spend_request(budget, base + ADMIN, "")
-        if interpret_admin_status(status):
+        status, body, _headers = spend_request(budget, base + ADMIN, "")
+        if interpret_admin_status(status, body):
             result["admin_api_exposed"] = True
     return result
 
