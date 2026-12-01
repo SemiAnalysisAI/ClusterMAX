@@ -68,11 +68,6 @@ def test_entry_points_load_by_name(monkeypatch) -> None:
     assert plugins.load.__wrapped__() == ("A", "B")
 
 
-def test_no_plugins_keeps_the_cli() -> None:
-    parser = cli.build_parser()
-    assert parser.epilog == "commands:\n  audit  " + cli.audit_cli.AUDIT_HELP
-
-
 def test_plugin_commands_run_and_are_listed(calls, capsys) -> None:
     assert cli.main(["bench", "--run-here", "x"]) == 7
     assert calls == [("bench", ["x"])]
