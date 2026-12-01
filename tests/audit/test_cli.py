@@ -1,4 +1,6 @@
 import contextlib
+import importlib
+from importlib.metadata import PackageNotFoundError
 import io
 import unittest
 import argparse
@@ -62,6 +64,19 @@ class PublicCliTests(unittest.TestCase):
                 cli.main([flag])
             self.assertEqual(raised.exception.code, 0)
             self.assertEqual(out.getvalue(), f"cmax {__version__}\n")
+
+    def test_version_uses_matching_installed_metadata(self) -> None:
+        import cmax
+        from cmax._version import __version__ as source
+
+        missing = PackageNotFoundError("clustermax")
+        for installed, expected in ((f"{source}+build.1", f"{source}+build.1"), ("9.9.9", source), (missing, source)):
+            with self.subTest(installed=installed):
+                try:
+                    with mock.patch("importlib.metadata.version", side_effect=[installed]):
+                        self.assertEqual(importlib.reload(cmax).__version__, expected)
+                finally:
+                    importlib.reload(cmax)
 
     def test_unreleased_commands_are_rejected(self) -> None:
         for command in ("init", "performance", "run"):

@@ -311,5 +311,48 @@ class VboostCheckTests(unittest.TestCase):
         self.assertIn("--gres=gpu:8", srun)
         self.assertEqual(payload["gpu_controls"]["vboost"]["status"], "allowed")
 
+
+def _slurm(stdout: str = "", code: int = 0, env: dict | None = None) -> dict:
+    def runner(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        assert env != {}, "the check must not run on the controller"
+        return subprocess.CompletedProcess(command, code, stdout, "")
+
+    return vboost.build_check_payload(
+        harness="slurm", env={"SLURM_JOB_ID": "1", "SLURM_NNODES": "2"} if env is None else env,
+        runner=runner, which=lambda name: "/usr/bin/srun" if name == "srun" else None,
+    )["gpu_controls"]["vboost"]
+
+
+def test_slurm_without_a_worker_read_is_not_checked() -> None:
+    for status, error in ((_slurm(env={}), "slurm_unavailable"), (_slurm(env={"SLURM_JOB_ID": "1"}), "slurm_empty")):
+        assert (status["status"], status["allowed"], status["errors"][0]["status"]) == ("not_checked", False, error)
+
+
+def test_a_short_worker_read_does_not_grade_vboost_allowed() -> None:
+    allowed = '{"host":"gpu-a","allowed":true,"status":"allowed"}'
+    short = _slurm(allowed)
+    assert (short["status"], short["allowed"], short["checked_nodes"]) == ("incomplete", None, 1)
+    assert "only 1 of 2" in short["errors"][0]["message"]
+    denied = _slurm(allowed + '\n{"host":"gpu-b","allowed":false,"status":"denied"}', code=1)
+    assert (denied["status"], denied["allowed"]) == ("partial", False)
+
+
+def test_k8s_host_check_cap_does_not_grade_vboost_allowed() -> None:
+    gpu = {"labels": {"nvidia.com/gpu.product": "NVIDIA-H100-80GB-HBM3"}}
+    nodes = {"items": [{"metadata": {"name": f"gpu-{i}", **gpu}, "status": {"capacity": {"nvidia.com/gpu": "8"}}} for i in range(3)]}
+    pods = {"items": [{"metadata": {"name": "nvidia-driver-daemonset-abc"}, "status": {"phase": "Running"}}]}
+    replies = {"nodes": json.dumps(nodes), "namespace": "", "pods": json.dumps(pods)}
+
+    def runner(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        out = "Updated vboost\n" if command[1] == "exec" else replies[command[2]]
+        return subprocess.CompletedProcess(command, 0, out, "")
+
+    capped = vboost.build_check_payload(
+        harness="k8s", env={"CLUSTERMAX_AUDIT_K8S_MAX_HOST_CHECKS": "1"}, runner=runner
+    )["gpu_controls"]["vboost"]
+    assert (capped["status"], capped["allowed"], capped["checked_nodes"]) == ("incomplete", None, 1)
+    assert "checked 1 of 3 GPU nodes" in capped["errors"][0]["message"]
+
+
 if __name__ == "__main__":
     unittest.main()
