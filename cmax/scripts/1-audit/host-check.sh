@@ -2605,18 +2605,16 @@ for dev in $(ls /sys/class/infiniband/ 2>/dev/null | grep -v bond); do
     echo "WORKER_IB_HCA_TYPE_${dev}=${hca_type}"
     echo "WORKER_IB_FW_VER_${dev}=${fw_ver}"
 
-    # PKeys. Some clusters expose many inactive PKey slots, and a few sysfs
-    # reads can block long enough to make the audit check look hung. Sample the
-    # first slots on active ports only; tenant/default PKeys normally appear
-    # there, and this keeps the check bounded.
+    # PKeys. A port can expose 128 slots, and a few sysfs reads can block.
+    # Read slots 0 through 15 by index on active ports. Directory order is
+    # lexicographic, so a 16-name cap does not select those slots.
+    # CLUSTERMAX_AUDIT_ROOT re-roots the read for tests. It is unset on a node.
     pkeys=""
     if [[ "$state" == "ACTIVE" ]]; then
-        pkey_seen=0
-        for pf in /sys/class/infiniband/${dev}/ports/1/pkeys/*; do
-            pkey_seen=$((pkey_seen + 1))
-            [[ "$pkey_seen" -gt 16 ]] && break
-            idx="${pf##*/}"
-            [[ "$idx" =~ ^[0-9]+$ && "$idx" -gt 15 ]] && continue
+        ib_pkey_dir="${CLUSTERMAX_AUDIT_ROOT:-}/sys/class/infiniband/${dev}/ports/1/pkeys"
+        for ((idx=0; idx<=15; idx++)); do
+            pf="${ib_pkey_dir}/${idx}"
+            [[ -e "$pf" ]] || continue
             v=$(timeout 1s cat "$pf" 2>/dev/null | tr -d '[:space:]' || true)
             [[ "$v" != "0x0000" && -n "$v" ]] && pkeys="${pkeys}${v},"
         done

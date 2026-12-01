@@ -1542,7 +1542,7 @@ RULES: tuple[Rule, ...] = (
         guard=lambda audit: _not_amd_gpu(audit) and _dcgm_installed(audit),
         harnesses=frozenset({"slurm"}),
     ),
-    # --- Access and identity (dashboard criteria parity, PR batch 1) --------
+    # --- Access and identity ---------------------------------------------------
     Rule(
         "access.sudoAvailable",
         "Passwordless sudo is not available to the audited user",
@@ -2095,15 +2095,9 @@ def classify_suppression(key: str, audit: dict[str, Any]) -> tuple[str, str]:
 
 
 
-# Check-key -> dashboard criterion id (dashboard/src/data/audit-criteria.ts on
-# master, vendored as criteria-checks.json next to this file). Several check
-# keys can serve one criterion. None marks a CLI-only check with no criteria
-# page row today: the DCGM security floor, the Tier-0 HBM and
-# kubelet CPU Manager platform checks, the worker-vantage meta check, and
-# CUDA_VISIBLE_DEVICES (the criteria page lists cuda-visible-devices as a
-# manual item). tests/audit/test_criteria_parity.py enforces that every rule
-# key and security extension id appears here and that every mapped id exists
-# in the vendored catalog.
+# Check-key -> criterion id in criteria-checks.json next to this file. Several
+# check keys can serve one criterion. None marks a CLI-only check with no
+# catalog row. tests/audit/test_criteria_parity.py enforces the mapping.
 CHECK_CRITERIA: dict[str, str | None] = {
     "securityVersions.amdDriver.status": "security-amd-driver",
     "qemu-virtio-serial": "security-qemu-virtio-serial",
@@ -2132,13 +2126,12 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "securityVersions.nvidiaContainerToolkit.status": "security-nvidia-container-toolkit",
     "securityVersions.cudaToolkit.status": "cuda-toolkit-security",
     "securityVersions.runc.status": "security-runc",
-    "securityVersions.containerd.status": None,
+    "securityVersions.containerd.status": "security-containerd",
     "securityVersions.docker.status": "security-docker",
     "securityVersions.connectxFirmware.status": "security-connectx-firmware",
     "securityVersions.dcgm.status": None,
     "securityVersions.dcgmExporter.status": "security-dcgm-exporter",
-    # CLI-only until the criteria catalog has a SNAP-4 criterion.
-    "securityVersions.snap4Container.status": None,
+    "securityVersions.snap4Container.status": "security-snap4-container",
     "securityVersions.virtioNetBluefield.status": "security-virtio-net-bluefield",
     "securityVersions.virtioNetBluefield.exposure": "security-virtio-net-bluefield",
     "securityVersions.dpuHostIsolation.status": "security-dpu-host-isolation",
