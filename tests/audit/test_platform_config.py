@@ -1978,6 +1978,7 @@ class PlatformCheckEntrypointTests(unittest.TestCase):
             include_rdma_iommu=True,
         )
 
+
 SLURM_ONE_NODE = {"SLURM_JOB_ID": "1", "SLURM_NNODES": "1"}
 
 

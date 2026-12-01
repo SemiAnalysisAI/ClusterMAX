@@ -311,9 +311,6 @@ class VboostCheckTests(unittest.TestCase):
         self.assertIn("--gres=gpu:8", srun)
         self.assertEqual(payload["gpu_controls"]["vboost"]["status"], "allowed")
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 def _slurm(stdout: str = "", code: int = 0, env: dict | None = None) -> dict:
     def runner(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
@@ -355,3 +352,7 @@ def test_k8s_host_check_cap_does_not_grade_vboost_allowed() -> None:
     )["gpu_controls"]["vboost"]
     assert (capped["status"], capped["allowed"], capped["checked_nodes"]) == ("incomplete", None, 1)
     assert "checked 1 of 3 GPU nodes" in capped["errors"][0]["message"]
+
+
+if __name__ == "__main__":
+    unittest.main()
