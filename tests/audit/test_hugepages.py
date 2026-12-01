@@ -268,3 +268,14 @@ def test_kubernetes_node_name_replaces_pod_uts_hostname(tmp_path, monkeypatch):
     assert hp.collect_host(tmp_path)["host"] == "slurm-node-a"
     monkeypatch.delenv("SLURMD_NODENAME")
     assert hp.collect_host(tmp_path)["host"] == "clustermax-hbm-0a1b2c3d"
+
+
+def test_hosts_sharing_a_kernel_hostname_keep_separate_verdicts(monkeypatch, tmp_path):
+    write(tmp_path, "proc/sys/kernel/hostname", "localhost")
+    reports = []
+    for node, thp in (("node-a", "always madvise [never]"), ("node-b", "always [madvise] never")):
+        write(tmp_path, f"{hp.THP}/enabled", thp)
+        monkeypatch.setenv("NODE_NAME", node)
+        reports.append(hp.collect_host(tmp_path))
+    assert [(r["host"], r["thp_madvise"]["status"]) for r in reports] == [("node-a", "neutral"), ("node-b", "pass")]
+    assert hp.aggregate(reports, [])["thp_madvise"]["status"] == "neutral"

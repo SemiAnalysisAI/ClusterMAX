@@ -389,13 +389,10 @@ def test_model_fallback_preserves_mixed_and_unidentified_devices(tmp_path, fixtu
     assert security.amd_driver_verdict(model, evidence("31.30")).status == "fail"
 
 
-def test_existing_cli_model_still_takes_precedence(tmp_path):
-    assert detect_model(
-        tmp_path, [("0x1002", "0x030200", "MI300X")],
-        cli="echo 'GPU[0] : Card Series: AMD Instinct MI355X'") == "AMD-Instinct-MI355X"
-
-
-def test_unusable_cli_model_falls_back_to_host(tmp_path):
-    assert detect_model(
-        tmp_path, [("0x1002", "0x030200", "MI300X")],
-        cli="echo 'GPU[0] : Card Series: unknown'") == "MI300X"
+@pytest.mark.parametrize("series, model", [
+    ("AMD Instinct MI355X", "AMD-Instinct-MI355X"),  # a usable CLI model wins
+    ("unknown", "MI300X"),  # an unusable one falls back to the host
+])
+def test_cli_model_precedence(tmp_path, series, model):
+    cli = f"echo 'GPU[0] : Card Series: {series}'"
+    assert detect_model(tmp_path, [("0x1002", "0x030200", "MI300X")], cli=cli) == model
