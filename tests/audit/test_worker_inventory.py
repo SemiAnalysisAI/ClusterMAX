@@ -1,16 +1,22 @@
 from __future__ import annotations
 
+import unittest
 from pathlib import Path
 
 import pytest
 
 import bashtest
+from cmax import audit_report, runtime_paths
 
 
 WORKLOAD = Path(__file__).resolve().parents[2] / "cmax/scripts/1-audit"
 HOST_CHECK = WORKLOAD / "host-check.sh"
 SLURM = WORKLOAD / "cluster-audit-slurm.sh"
 STANDALONE = WORKLOAD / "cluster-audit-standalone.sh"
+RUNTIME_ROOT = runtime_paths.package_runtime_root()
+merge_audit = bashtest.load_python_script(WORKLOAD / "merge_audit.py", "merge_audit_worker_inventory")
+audit_findings = bashtest.load_python_script(WORKLOAD / "audit_findings.py", "audit_findings_worker_inventory")
+PASS, WARNING, FAIL, SKIPPED = audit_report.PASS, audit_report.WARNING, audit_report.FAIL, audit_report.SKIPPED
 PRINT_STUBS = dict.fromkeys(
     ("print_section", "print_info", "print_detail", "print_warn"), ""
 )
@@ -238,3 +244,194 @@ def test_nhc_scope(worker_ok: str, installed: str, path: str, checks: int, host:
     assert run.returncode == 0, run.stderr
     assert run.stdout.strip().endswith(expected)
 
+
+def facts(run: bashtest.BashRun) -> dict[str, str]:
+    assert run.returncode == 0, run.stderr
+    return dict(line.split("=", 1) for line in run.stdout.splitlines() if "=" in line)
+
+
+def graded(key: str, audit_data: dict, cluster: dict | None = None):
+    values = {"audit_data": audit_data, **({"cluster": cluster} if cluster else {})}
+    found = [f for f in audit_findings.detect_findings(values) if f.key == key]
+    row = next((c for c in audit_report.evaluate(values, RUNTIME_ROOT) if c.key == key), None)
+    return found, row
+
+
+DRIVER, GOVERNOR, THERMALS = "gpus.driverVersion", "computeNodeCpu.governors", "gpus.thermals.status"
+SLURM_CLUSTER = {"orchestrator": "slurm"}
+
+
+def driver(version: str, pci: str | None = "8", worker: bool = True) -> dict:
+    gpus = {"driverVersion": version, **({"pciDeviceCount": pci} if pci is not None else {})}
+    return {"gpus": gpus, "software": {"workerCheckOk": worker}}
+
+
+def thermals(model: str, temp, power, amd: bool = False, **extra) -> dict:
+    t = {k: v for k, v in (("idleTempMax", temp), ("idlePowerMax", power)) if v is not None}
+    audit = {"gpus": {"model": model, "amd": {"present": amd}, "thermals": {**t, **extra}}}
+    merge_audit.grade_idle_thermals(audit)
+    return audit
+
+
+class WorkerGradingTests(unittest.TestCase):
+    def test_grading(self) -> None:
+        cases = [
+            (DRIVER, driver("570.133.20"), None, 0, PASS),
+            (DRIVER, driver("6.10.5"), None, 0, PASS),
+            (DRIVER, driver("unknown"), None, 1, FAIL),
+            # nvidia-smi error text on stdout is not a driver version.
+            (DRIVER, driver("NVIDIA-SMI has failed because it couldn't communicate"), None, None, FAIL),
+            (DRIVER, driver("unknown", pci="0"), None, None, SKIPPED),
+            (DRIVER, driver("unknown", pci=None), None, 0, SKIPPED),
+            (DRIVER, driver("unknown", pci="unknown"), None, 0, SKIPPED),
+            (DRIVER, driver("unknown", worker=False), None, 0, SKIPPED),
+            (GOVERNOR, {"computeNodeCpu": {"governors": "performance"}}, SLURM_CLUSTER, 0, PASS),
+            (GOVERNOR, {"computeNodeCpu": {"governors": "powersave"}}, SLURM_CLUSTER, 1, WARNING),
+            (GOVERNOR, {"computeNodeCpu": {"governors": "unknown"}}, SLURM_CLUSTER, 0, WARNING),
+            (GOVERNOR, {}, None, 0, None),
+            # Only warn and fail grades raise a finding.
+            (THERMALS, thermals("NVIDIA-H100", "32", "75"), None, 0, PASS),
+            (THERMALS, thermals("NVIDIA-H100", "38", "120"), None, 1, WARNING),
+            (THERMALS, thermals("NVIDIA-H100", "38", "400"), None, 1, FAIL),
+            (THERMALS, thermals("NVIDIA-H100", "unknown", "unknown"), None, 0, WARNING),
+            (THERMALS, thermals("NVIDIA-H100", None, None), None, 0, WARNING),
+        ]
+        for key, audit_data, cluster, n_findings, status in cases:
+            with self.subTest(key=key, audit_data=audit_data):
+                found, row = graded(key, audit_data, cluster)
+                if n_findings is not None:
+                    self.assertEqual(len(found), n_findings)
+                self.assertEqual(row and row.status, status)
+                if key == DRIVER and status == PASS:
+                    self.assertEqual(row.observed, audit_data["gpus"]["driverVersion"])
+
+    def test_powersave_finding_shows_governors_and_power_limit(self) -> None:
+        for governors in ("powersave", "performance,powersave"):
+            cpu = {"computeNodeCpu": {"governors": governors, "packagePowerLimitW": "300"}}
+            (finding,), _ = graded(GOVERNOR, cpu, SLURM_CLUSTER)
+            self.assertIn(governors, finding.detected)
+            self.assertIn("300 W", finding.detected)
+
+    def test_idle_thermal_envelopes(self) -> None:
+        cases = [
+            ("NVIDIA-H100-80GB-HBM3", "32", "75", False, "pass"),
+            ("NVIDIA-H100-80GB-HBM3", "38", "120", False, "warn"),
+            ("NVIDIA-H100-80GB-HBM3", "38", "176.96", False, "fail"),
+            ("NVIDIA-H200", "65", "80", False, "fail"),
+            # Blackwell SXM is not graded on the Hopper envelope.
+            ("NVIDIA-B200", "35", "140", False, "pass"),
+            ("NVIDIA-B300-SXM6-AC", "40", "220", False, "warn"),
+            ("NVIDIA-B200", "40", "400", False, "fail"),
+            ("NVIDIA GB300", 38, 176.96, False, "pass"),
+            ("NVIDIA-GB200", "40", "300", False, "warn"),
+            ("NVIDIA GB300", 45, 620, False, "fail"),
+            ("AMD-Instinct-MI355X", "57", "250", True, "pass"),
+            ("AMD-Instinct-MI300X", "70", "250", True, "warn"),
+            ("AMD-Instinct-MI300X", "85", "250", True, "fail"),
+            ("NVIDIA-H100", "unknown", "unknown", False, "unknown"),
+            ("NVIDIA-H100", None, None, False, "unknown"),
+            ("NVIDIA-H100", None, "60", False, "pass"),
+        ]
+        for model, temp, power, amd, status in cases:
+            with self.subTest(model=model, temp=temp, power=power):
+                self.assertEqual(thermals(model, temp, power, amd)["gpus"]["thermals"]["status"], status)
+        busy = thermals("NVIDIA-H100-80GB-HBM3", "63", "693", busyCount="8")
+        self.assertEqual(busy["gpus"]["thermals"]["status"], "unknown")
+        self.assertIn("35C / 140W", thermals("NVIDIA-B200", "35", "140")["gpus"]["thermals"]["message"])
+
+
+GPU_BLOCK = bashtest.extract_block(HOST_CHECK, "# --- GPU ---", 'echo "WORKER_GPU_COUNT=0"') + "\nfi\n"
+
+
+def gpu_facts(tmp_path: Path, devices: dict[str, tuple[str, str]], module: str = "", smi: str | None = None) -> dict:
+    pci = tmp_path / "sys" / "bus" / "pci" / "devices"
+    pci.mkdir(parents=True)
+    for name, (vendor, cls) in devices.items():
+        (pci / name).mkdir()
+        (pci / name / "vendor").write_text(vendor + "\n")
+        (pci / name / "class").write_text(cls + "\n")
+    if module:
+        (tmp_path / "proc" / "driver" / "nvidia").mkdir(parents=True)
+        (tmp_path / "proc" / "driver" / "nvidia" / "version").write_text(
+            f"NVRM version: NVIDIA UNIX Open Kernel Module for x86_64  {module}  Release Build  (dvs-builder@U16)\n")
+    stubs = {"nvidia-smi": smi} if smi is not None else {}
+    return facts(bashtest.run_bash(GPU_BLOCK, stubs=stubs, env={"CLUSTERMAX_AUDIT_ROOT": str(tmp_path)}))
+
+
+def test_gpu_count_includes_gpu_pci_functions_only(tmp_path: Path) -> None:
+    found = gpu_facts(tmp_path, {
+        "0000:18:00.0": ("0x10de", "0x030200"),  # H100
+        "0000:2a:00.0": ("0x1002", "0x120000"),  # AMD accelerator
+        "0000:07:00.0": ("0x10de", "0x068000"),  # NVSwitch bridge
+        "0000:03:00.0": ("0x1a03", "0x030000"),  # BMC VGA
+    })
+    assert (found["WORKER_GPU_PCI_COUNT"], found["WORKER_DRIVER_VERSION"]) == ("2", "unknown")
+
+
+@pytest.mark.parametrize("module, smi, version", [
+    # An nvidia-smi error falls back to the loaded module.
+    ("570.133.20", "echo \"NVIDIA-SMI has failed because it couldn't communicate\"; exit 9", "570.133.20"),
+    ("", "echo 580.95.05", "580.95.05"),
+])
+def test_driver_version_collection(tmp_path: Path, module: str, smi: str, version: str) -> None:
+    assert gpu_facts(tmp_path, {}, module, smi)["WORKER_DRIVER_VERSION"] == version
+
+
+_KERNEL_GUARD = 'if [[ "$WORKER_GUEST_KERNEL_RUNNING" != unknown \\\n'
+KERNEL_BLOCK = bashtest.extract_block(
+    HOST_CHECK, "if command -v dpkg-query >/dev/null 2>&1; then\n    WORKER_GUEST_KERNEL_NEWEST_INSTALLED=$(", "\nfi\n")
+# extract_block runs to the end of the guard line after the closing fi; drop it.
+assert KERNEL_BLOCK.endswith(_KERNEL_GUARD), KERNEL_BLOCK
+KERNEL_BLOCK = KERNEL_BLOCK[: -len(_KERNEL_GUARD)]
+
+
+@pytest.mark.parametrize("rows, newest", [
+    # A held vendor kernel counts as installed.
+    ("hi linux-image-6.17.0-1021-nvidia-64k\nun linux-image-generic", "6.17.0-1021-nvidia-64k"),
+    # Uninstalled packages and other flavors do not.
+    ("un linux-image-6.17.0-1021-nvidia-64k\nii linux-image-6.8.0-147-generic", "unknown"),
+])
+def test_guest_kernel_inventory(rows: str, newest: str) -> None:
+    run = bashtest.run_bash(
+        KERNEL_BLOCK + 'printf "%s\\n" "$WORKER_GUEST_KERNEL_NEWEST_INSTALLED"',
+        stubs={"dpkg-query": f"printf '{rows}'"}, env={"WORKER_GUEST_KERNEL_FLAVOR": "nvidia-64k"},
+    )
+    assert run.returncode == 0, run.stderr
+    assert run.stdout.strip() == newest
+
+
+DCGM_PROBE = bashtest.extract_block(HOST_CHECK, "# Read-only DCGM health-watches probe", "timeout 60 dcgmi diag -r 1")
+
+
+@pytest.mark.parametrize("watch, rc, ok, query", [
+    ("On", 0, "true", "active-watches"),
+    ("Off", 0, "false", "no-watches"),
+    ("On", 1, "false", "failed"),
+])
+def test_dcgm_health_probe_is_read_only(watch: str, rc: int, ok: str, query: str) -> None:
+    # Setting watches (dcgmi health -s) can make a site health checker drain the node.
+    table = f"'| PCIe | {watch} |' '| NVLINK | {watch} |' '| IMEX | Off |'"
+    run = bashtest.run_bash(DCGM_PROBE, stubs={
+        "dcgmi": f'[[ "$1" == health ]] && {{ printf "%s\\n" {table}; exit {rc}; }}; exit 0'})
+    found = facts(run)
+    assert (found["WORKER_DCGM_HEALTH_OK"], found["WORKER_DCGM_HEALTH_QUERY"]) == (ok, query)
+    calls = run.calls("dcgmi")
+    assert ["health", "-g", "0", "-f"] in calls
+    assert not any({"-s", "--set", "--clear"} & set(argv) for argv in calls)
+
+
+@pytest.mark.parametrize("collector", ["cluster-audit-slurm.sh", "cluster-audit-standalone.sh"])
+def test_collectors_distinguish_dcgm_watch_states(collector: str) -> None:
+    block = bashtest.extract_block(
+        WORKLOAD / collector, 'if [[ "$WORKER_DCGM_HEALTH_OK" == "true" ]]; then', 'case "$DCGM_DIAG_R1" in')
+    for ok, query, printer, word in (
+        ("true", "active-watches", "print_info", "Active"),
+        ("false", "failed", "print_warn", "Could not read"),
+        ("false", "no-watches", "print_warn", "Not enabled"),
+    ):
+        run = bashtest.run_bash(
+            f"WORKER_DCGM_HEALTH_OK={ok}\nWORKER_DCGM_HEALTH_QUERY={query}\nDCGM_HEALTH_WATCHES_ENABLED=false\n"
+            f"DCGM_DIAG_R1=pass\nDCGM_DIAG_R2=skipped\nset +e\n{block}\nesac\n", stubs=PRINT_STUBS)
+        assert run.returncode == 0, run.stderr
+        (message,), = run.calls(printer)
+        assert word in message, (collector, query)

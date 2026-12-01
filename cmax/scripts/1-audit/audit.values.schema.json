@@ -1,0 +1,401 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "audit.values.json",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "runner",
+    "cluster",
+    "audit_data"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "runner": {
+      "const": "audit"
+    },
+    "cluster": {
+      "type": "object",
+      "required": [
+        "gpu_model",
+        "nodes",
+        "gpus_per_node",
+        "gpu_memory_mb",
+        "total_cpus",
+        "total_memory_gb",
+        "driver_version",
+        "cuda_version",
+        "nccl_version",
+        "gpu_direct_rdma",
+        "orchestrator",
+        "region",
+        "audited_at"
+      ],
+      "properties": {
+        "gpu_model": {
+          "$ref": "#/definitions/text"
+        },
+        "nodes": {
+          "$ref": "#/definitions/count"
+        },
+        "gpus_per_node": {
+          "$ref": "#/definitions/count"
+        },
+        "gpu_memory_mb": {
+          "$ref": "#/definitions/count"
+        },
+        "total_cpus": {
+          "$ref": "#/definitions/count"
+        },
+        "total_memory_gb": {
+          "$ref": "#/definitions/count"
+        },
+        "driver_version": {
+          "$ref": "#/definitions/text"
+        },
+        "cuda_version": {
+          "$ref": "#/definitions/text"
+        },
+        "slurm_version": {
+          "$ref": "#/definitions/text"
+        },
+        "nccl_version": {
+          "$ref": "#/definitions/text"
+        },
+        "gpu_direct_rdma": {
+          "type": "boolean"
+        },
+        "orchestrator": {
+          "enum": [
+            "slurm",
+            "k8s",
+            "standalone"
+          ]
+        },
+        "region": {
+          "$ref": "#/definitions/text"
+        },
+        "latitude": {
+          "type": "number",
+          "minimum": -90,
+          "maximum": 90
+        },
+        "longitude": {
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180
+        },
+        "audited_at": {
+          "$ref": "#/definitions/timestamp"
+        }
+      }
+    },
+    "audit_data": {
+      "type": "object",
+      "properties": {
+        "k8s_scheduling": {
+          "$ref": "#/definitions/k8sScheduling"
+        },
+        "thp_madvise": {
+          "$ref": "#/definitions/hugepageCheck"
+        },
+        "static_hugepages": {
+          "$ref": "#/definitions/hugepageCheck"
+        },
+        "hugepage_allocation": {
+          "$ref": "#/definitions/hugepageCheck"
+        },
+        "securityVersions": {
+          "$ref": "#/definitions/securityVersions"
+        },
+        "security": {
+          "if": {
+            "type": "object"
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "versions": {
+                "$ref": "#/definitions/securityVersions"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "text": {
+      "type": "string",
+      "minLength": 1
+    },
+    "nonBlank": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "timestamp": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}(:?\\d{2})?)$"
+    },
+    "evidenceStatus": {
+      "enum": [
+        "pass",
+        "neutral",
+        "unknown",
+        "skipped",
+        "incomplete",
+        "error"
+      ]
+    },
+    "hugepageCheck": {
+      "type": "object",
+      "required": [
+        "status",
+        "message",
+        "errors",
+        "hosts"
+      ],
+      "properties": {
+        "status": {
+          "$ref": "#/definitions/evidenceStatus"
+        },
+        "message": {
+          "type": "string"
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "hosts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "status",
+              "message"
+            ],
+            "properties": {
+              "status": {
+                "$ref": "#/definitions/evidenceStatus"
+              },
+              "message": {
+                "type": "string"
+              },
+              "total_bytes": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "total_gb": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "total_gib": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0
+              }
+            }
+          }
+        }
+      }
+    },
+    "k8sScheduling": {
+      "type": "object",
+      "required": [
+        "collectedAt",
+        "namespace",
+        "resources",
+        "controllerConfigs",
+        "findings",
+        "status",
+        "message"
+      ],
+      "properties": {
+        "collectedAt": {
+          "$ref": "#/definitions/timestamp"
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "resources": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "resource",
+              "namespace",
+              "status",
+              "complete",
+              "items"
+            ],
+            "properties": {
+              "resource": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "collected",
+                  "empty",
+                  "absent",
+                  "forbidden",
+                  "error"
+                ]
+              },
+              "complete": {
+                "type": "boolean"
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "detail": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "controllerConfigs": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "key",
+              "message"
+            ],
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "status": {
+          "enum": [
+            "pass",
+            "warning"
+          ]
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    },
+    "securityVersions": {
+      "$comment": "A graded verdict records its minimum. Collectors that emit virtioNetBluefield or dpuHostIsolation also record floorsMetadata.",
+      "if": {
+        "type": "object"
+      },
+      "then": {
+        "properties": {
+          "floorsMetadata": true
+        },
+        "additionalProperties": {
+          "if": {
+            "type": "object",
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "enum": [
+                  "pass",
+                  "warn",
+                  "fail"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "minimum"
+            ],
+            "properties": {
+              "minimum": {
+                "$ref": "#/definitions/nonBlank"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "if": {
+          "type": "object",
+          "anyOf": [
+            {
+              "required": [
+                "virtioNetBluefield"
+              ]
+            },
+            {
+              "required": [
+                "dpuHostIsolation"
+              ]
+            }
+          ]
+        },
+        "then": {
+          "required": [
+            "floorsMetadata"
+          ],
+          "properties": {
+            "floorsMetadata": {
+              "type": "object",
+              "anyOf": [
+                {
+                  "required": [
+                    "generated"
+                  ],
+                  "properties": {
+                    "generated": {
+                      "$ref": "#/definitions/nonBlank"
+                    }
+                  }
+                },
+                {
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/definitions/nonBlank"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "type": "object"
+      }
+    }
+  }
+}

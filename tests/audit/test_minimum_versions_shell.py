@@ -1182,22 +1182,14 @@ class K8sCheckDeliveryTests(TempDirMixin):
         )
 
     def test_piped_minimum_grades_the_worker(self) -> None:
-        run = self.deliver(minimum_table(fragnesia_abi=200))
-
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertIn("WORKER_FRAGNESIA_ABI_FLOOR=200", run.stdout)
-        self.assertIn("WORKER_FRAGNESIA_STATUS=fail", run.stdout)
-        self.assertIn("WORKER_UBUNTU_KERNEL_ABI_FLOOR=210", run.stdout)
-        self.assertIn("WORKER_UBUNTU_KERNEL_MINIMUM_STATUS=fail", run.stdout)
-
-    def test_lower_piped_minimum_passes_the_same_worker(self) -> None:
-        run = self.deliver(minimum_table(fragnesia_abi=140))
-
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertIn("WORKER_FRAGNESIA_ABI_FLOOR=140", run.stdout)
-        self.assertIn("WORKER_FRAGNESIA_STATUS=pass", run.stdout)
-        self.assertIn("WORKER_UBUNTU_KERNEL_ABI_FLOOR=210", run.stdout)
-        self.assertIn("WORKER_UBUNTU_KERNEL_MINIMUM_STATUS=fail", run.stdout)
+        for abi, status in ((200, "fail"), (140, "pass")):
+            with self.subTest(abi=abi):
+                run = self.deliver(minimum_table(fragnesia_abi=abi))
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertIn(f"WORKER_FRAGNESIA_ABI_FLOOR={abi}", run.stdout)
+                self.assertIn(f"WORKER_FRAGNESIA_STATUS={status}", run.stdout)
+                self.assertIn("WORKER_UBUNTU_KERNEL_ABI_FLOOR=210", run.stdout)
+                self.assertIn("WORKER_UBUNTU_KERNEL_MINIMUM_STATUS=fail", run.stdout)
 
     def test_unresolvable_table_pipes_unknown_and_keeps_running(self) -> None:
         run = self.deliver(None)
@@ -1838,23 +1830,14 @@ class StandaloneExporterProcessDetectionTests(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         return run.stdout.strip()
 
-    def test_a_process_only_exporter_is_detected(self) -> None:
-        self.assertEqual(
-            self.detect(listening="127.0.0.1:22", systemd_ok=False, pgrep_ok=True),
-            "true",
-        )
-
-    def test_a_host_with_no_exporter_anywhere_stays_false(self) -> None:
-        self.assertEqual(
-            self.detect(listening="127.0.0.1:22", systemd_ok=False, pgrep_ok=False),
-            "false",
-        )
-
-    def test_a_published_port_is_still_detected(self) -> None:
-        self.assertEqual(
-            self.detect(listening="0.0.0.0:9400", systemd_ok=False, pgrep_ok=False),
-            "true",
-        )
+    def test_exporter_detection(self) -> None:
+        for listening, pgrep_ok, expected in (
+            ("127.0.0.1:22", True, "true"),  # process only
+            ("127.0.0.1:22", False, "false"),  # no exporter anywhere
+            ("0.0.0.0:9400", False, "true"),  # published port
+        ):
+            with self.subTest(listening=listening, pgrep_ok=pgrep_ok):
+                self.assertEqual(self.detect(listening=listening, systemd_ok=False, pgrep_ok=pgrep_ok), expected)
 
 
 if __name__ == "__main__":
