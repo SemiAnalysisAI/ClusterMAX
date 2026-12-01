@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import errno
 import hashlib
 import importlib.util
@@ -1092,6 +1094,22 @@ class ContainerCheckTests(unittest.TestCase):
         self.assertFalse(result["available"])
         self.assertIn("image import failed", result["stderr"])
 
+    def test_the_launcher_adds_no_mount_of_its_own(self) -> None:
+        """A bind mount here would manufacture the pass the check looks for."""
+        def runner(command, **kwargs):
+            return subprocess.CompletedProcess(command, 0, stdout="check=done\n", stderr="")
+
+        result = platform_config.run_container_check(
+            harness="slurm",
+            env={"SLURM_JOB_ID": "42"},
+            candidates=["/etc/nccl/topo.xml"],
+            runner=runner,
+        )
+        self.assertIs(result["container_mounts_added"], False)
+        for argument in result["launcher_argv"]:
+            self.assertNotIn("--mount", argument)
+            self.assertNotIn("--container-mounts", argument)
+
 class NcclIbQpsTests(unittest.TestCase):
     def _host(self, root: Path, env: dict[str, str], *, rdma: bool = True) -> dict:
         write_bare_metal(root)
@@ -1485,6 +1503,32 @@ class LocalFallbackVantageTests(unittest.TestCase):
             )
             self.assertEqual(payload["vm_iommu"]["status"], "warning")
 
+    def test_slurm_command_streams_the_platform_check_source(self) -> None:
+        captured: dict[str, Any] = {}
+        host = json.dumps({"host": "gpu-0"}) + "\n"
+
+        def run_command(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+            captured["command"] = command
+            captured["input_text"] = kwargs.get("input_text")
+            return subprocess.CompletedProcess(command, 0, host, "")
+
+        with mock.patch.dict(
+            os.environ,
+            {"SLURM_JOB_ID": "1", "SLURM_NNODES": "1"},
+            clear=True,
+        ), mock.patch.object(
+            platform_config,
+            "run_command",
+            side_effect=run_command,
+        ):
+            reports, _ = platform_config.run_slurm_check("slurm")
+
+        self.assertEqual([report["host"] for report in reports], ["gpu-0"])
+        self.assertIn("--input=all", captured["command"])
+        self.assertNotIn(
+            str(Path(platform_config.__file__).resolve()), captured["command"]
+        )
+
 class FabricTierCountTests(unittest.TestCase):
 
     def test_scontrol_levels_give_an_exact_tier_count(self) -> None:
@@ -1579,6 +1623,17 @@ class FabricShapeTests(unittest.TestCase):
     def test_the_threshold_is_exclusive_at_its_own_value(self) -> None:
         self.assertIs(self._shape(fabric_tiers=0, node_count=64)[0], False)
         self.assertIs(self._shape(fabric_tiers=0, node_count=65)[0], True)
+
+    def test_an_exact_tier_count_beats_the_node_count(self) -> None:
+        self.assertEqual(self._shape(fabric_tiers=1, node_count=512), (False, "topology (single tier)"))
+        self.assertEqual(self._shape(fabric_tiers=2, node_count=2), (True, "topology (2 tiers)"))
+
+    def test_the_node_count_stands_in_when_no_topology_was_read(self) -> None:
+        self.assertEqual(self._shape(fabric_tiers=0, node_count=128), (True, "node count (128 > 64)"))
+        self.assertEqual(self._shape(fabric_tiers=0, node_count=8), (False, "node count (8 <= 64)"))
+
+    def test_neither_reading_is_unknown_not_flat(self) -> None:
+        self.assertEqual(self._shape(fabric_tiers=0, node_count=0), (None, "no topology or node-count data"))
 
 class NoPyxisClassificationTests(unittest.TestCase):
 
@@ -1772,6 +1827,29 @@ class ContainerCheckSkipTests(unittest.TestCase):
             self.assertEqual(calls, [])
             self.assertNotIn("nccl_topo_file", payload)
 
+    def test_a_slurm_host_topology_file_still_starts_the_container_check(self) -> None:
+        calls: list[dict] = []
+
+        def record(**kwargs):
+            calls.append(kwargs)
+            return {"available": True, "topo_file_env": "", "topo_files_readable": [], "completed": True}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_bare_metal(root)
+            write(root / "etc/nccl/topo.xml", "<system version=\"1\"/>\n")
+            with mock.patch.object(platform_config, "run_container_check", side_effect=record):
+                with mock.patch.object(platform_config, "collect_host", return_value=collect(root)):
+                    with mock.patch.dict(os.environ, {"SLURM_JOB_ID": "1", "SLURM_NNODES": "1"}, clear=True):
+                        with mock.patch.object(platform_config, "run_slurm_check", return_value=([collect(root)], [])):
+                            payload = platform_config.run_default_check("slurm")
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(
+            calls[0]["candidates"],
+            ["/etc/nccl/topo.xml", platform_config.NCCL_DEFAULT_TOPO_FILE],
+        )
+        self.assertEqual(payload["nccl_topo_file"]["container"]["available"], True)
+
 class AggregationTests(unittest.TestCase):
     def _summary_report(self, host: str, status: str) -> dict:
         return {"host": host, "summaries": {"vm_iommu": platform_config.summary(status, f"{status} on {host}")}}
@@ -1831,6 +1909,99 @@ class AggregationTests(unittest.TestCase):
                 [("0000:07:00.0", "gpu", "12")],
             )
             self.assertTrue(evidence["virtualization"]["detected"])
+
+    def test_payload_carries_all_four_check_keys(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_bare_metal(root)
+            payload = platform_config.build_payload(
+                reports=[collect(root)],
+                errors=[],
+                container={"available": False, "reason": "standalone harness"},
+                node_count=1,
+            )
+            self.assertEqual(
+                sorted(payload),
+                ["arm_smmu_virtualization", "nccl_ib_qps", "nccl_topo_file", "vm_iommu"],
+            )
+            for key, value in payload.items():
+                with self.subTest(key=key):
+                    self.assertIn(value["status"], {"pass", "warning", "fail", "not_applicable", "unknown"})
+                    self.assertTrue(value["message"])
+
+    def test_an_unread_host_does_not_clear_the_platform_checks(self) -> None:
+        """A sample that passes must not clear the hosts the fan-out never read."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_bare_metal(root)
+            write(root / "proc/cmdline", "ro iommu=pt\n")
+            write_pci_device(root, "0000:07:00.0", vendor="0x10de", pci_class="0x030200", group="12")
+            report = collect(root, hostname="node-0")
+            cap = "checked 1 of 3 GPU nodes due to CLUSTERMAX_AUDIT_K8S_MAX_HOST_CHECKS"
+            payload = platform_config.build_payload(
+                reports=[report],
+                errors=[cap],
+                container={"available": False, "reason_code": "no_host_topo_file"},
+                node_count=3,
+            )
+            for key in ("vm_iommu", "arm_smmu_virtualization", "nccl_topo_file", "nccl_ib_qps"):
+                with self.subTest(key=key):
+                    self.assertEqual(payload[key]["status"], "unknown")
+                    self.assertEqual(payload[key]["message"], cap)
+
+            warned = {
+                **report,
+                "summaries": {
+                    **report["summaries"],
+                    "vm_iommu": platform_config.summary(
+                        "warning",
+                        "full DMA translation",
+                        warnings=["IOMMU mode is translated"],
+                    ),
+                },
+            }
+            warned_payload = platform_config.build_payload(
+                reports=[warned],
+                errors=[cap],
+                container={"available": False, "reason_code": "no_host_topo_file"},
+                node_count=3,
+            )
+            self.assertEqual(warned_payload["vm_iommu"]["status"], "warning")
+            self.assertIn("full DMA translation", warned_payload["vm_iommu"]["message"])
+
+            noted = platform_config.build_payload(
+                reports=[report],
+                errors=["no Slurm topology data; the fabric tier count is not known"],
+                container={"available": False, "reason_code": "no_host_topo_file"},
+                node_count=3,
+            )
+            self.assertEqual(noted["vm_iommu"]["status"], "pass")
+
+    def test_scheduler_node_name_keeps_each_iommu_verdict(self) -> None:
+        """Cloned images can share one kernel hostname."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            warn_root = root / "warn"
+            pass_root = root / "pass"
+            write_vm_guest(warn_root)
+            write(warn_root / "proc/cmdline", "ro intel_iommu=on\n")
+            write(warn_root / "proc/sys/kernel/hostname", "localhost\n")
+            (warn_root / "sys/class/iommu/dmar0").mkdir(parents=True)
+            write_pci_device(warn_root, "0000:07:00.0", vendor="0x10de", pci_class="0x030200", group="12")
+            write_bare_metal(pass_root)
+            write(pass_root / "proc/cmdline", "ro iommu=pt\n")
+            write(pass_root / "proc/sys/kernel/hostname", "localhost\n")
+            write_pci_device(pass_root, "0000:07:00.0", vendor="0x10de", pci_class="0x030200", group="12")
+
+            warned = collect(warn_root, hostname="", env={"SLURMD_NODENAME": "node-a"})
+            passed = collect(pass_root, hostname="", env={"SLURMD_NODENAME": "node-b"})
+            folded = platform_config.aggregate_check("vm_iommu", [warned, passed], [])
+            self.assertEqual(folded["status"], "warning")
+            self.assertEqual(folded["hosts"]["node-a"]["status"], "warning")
+            self.assertEqual(folded["hosts"]["node-b"]["status"], "pass")
+
+            named = collect(pass_root, hostname="", env={"NODE_NAME": "node-k"})
+            self.assertEqual(named["host"], "node-k")
 
 CHECK_ROOT = (
     Path(__file__).resolve().parents[2]
