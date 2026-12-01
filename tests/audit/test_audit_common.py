@@ -657,6 +657,43 @@ class AuditCommonTests(unittest.TestCase):
         )
         return json.loads(result.stdout)
 
+    def test_pyxis_check_accepts_successful_runtime_output(self) -> None:
+        output = "pyxis: imported docker image\nworker: /bin/true completed"
+        self.assertEqual(
+            self.run_helper("pyxis_check_output_has_failure", output),
+            "false",
+        )
+
+    def test_pyxis_check_detects_zero_exit_semantic_failures(self) -> None:
+        for output in (
+            "error: pyxis: container start failed with error code: 1",
+            "error: pyxis: couldn't start container",
+            "error: pyxis: failed to import docker image",
+            "enroot-nsenter: failed to create user namespace: Permission denied",
+            "enroot-aufs2ovlfs: failed to create ovlfs whiteout: Operation not permitted",
+        ):
+            with self.subTest(output=output):
+                self.assertEqual(
+                    self.run_helper("pyxis_check_output_has_failure", output),
+                    "true",
+                )
+
+    def test_pyxis_check_extracts_definitive_failure_lines(self) -> None:
+        output = "\n".join(
+            (
+                "pyxis: imported docker image",
+                "error: pyxis: container start failed with error code: 1",
+                "error: pyxis: couldn't start container",
+            )
+        )
+        self.assertEqual(
+            self.run_helper("pyxis_check_failure_lines", output).splitlines(),
+            [
+                "error: pyxis: container start failed with error code: 1",
+                "error: pyxis: couldn't start container",
+            ],
+        )
+
     def test_ufm_secured_profile_requires_manual_verification_for_infiniband(self) -> None:
         profile = self.run_ufm_profile_helper("infiniband")
 
@@ -728,6 +765,92 @@ class AuditCommonTests(unittest.TestCase):
             candidates = self.run_helper("find_host_nccl_candidates", str(root))
 
             self.assertEqual(candidates.splitlines(), [str(host_lib)])
+
+    def test_worker_mount_namespace_collector_records_findmnt_json(self) -> None:
+        function = bashtest.extract_function(
+            COMMON_PATH.parent / "host-check.sh",
+            "collect_slurm_mount_namespace",
+        )
+        inventory = {
+            "filesystems": [
+                {
+                    "source": "/dev/sda[/var/lib/slurm]",
+                    "target": "/etc/slurm",
+                    "fstype": "ext4",
+                    "options": "rw,context=a=b",
+                }
+            ]
+        }
+        payload = json.dumps(inventory, separators=(",", ":"))
+        run = bashtest.run_bash(
+            function + "\ncollect_slurm_mount_namespace",
+            stubs={"findmnt": f"printf '%s\\n' '{payload}'"},
+        )
+
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(
+            json.loads(run.stdout.removeprefix("WORKER_MOUNTS_JSON=")), inventory
+        )
+        self.assertEqual(
+            run.calls("findmnt"),
+            [["-J", "-l", "-o", "SOURCE,TARGET,FSTYPE,OPTIONS"]],
+        )
+
+    def test_pyxis_check_image_matches_detected_gpu_vendor(self) -> None:
+        function = bashtest.extract_function(
+            COMMON_PATH, "select_pyxis_check_image"
+        )
+        rocm_image = "registry.example#rocm/pytorch@sha256:amd"
+        ngc_image = "registry.example#nvidia/pytorch@sha256:nvidia"
+
+        amd = bashtest.run_bash(
+            function + "\nselect_pyxis_check_image",
+            env={
+                "AMD_GPUS_PRESENT": "true",
+                "CLUSTERMAX_CONTAINER_ROCM_PYTORCH": rocm_image,
+                "CLUSTERMAX_CONTAINER_NGC_PYTORCH": ngc_image,
+            },
+        )
+        nvidia = bashtest.run_bash(
+            function + "\nselect_pyxis_check_image",
+            env={
+                "AMD_GPUS_PRESENT": "false",
+                "CLUSTERMAX_CONTAINER_ROCM_PYTORCH": rocm_image,
+                "CLUSTERMAX_CONTAINER_NGC_PYTORCH": ngc_image,
+            },
+        )
+        override = bashtest.run_bash(
+            function + "\nselect_pyxis_check_image",
+            env={
+                "AMD_GPUS_PRESENT": "true",
+                "CLUSTERMAX_PYXIS_CHECK_IMAGE": "custom#check:latest",
+                "CLUSTERMAX_CONTAINER_ROCM_PYTORCH": rocm_image,
+            },
+        )
+
+        self.assertEqual(amd.returncode, 0, amd.stderr)
+        self.assertEqual(amd.stdout.strip(), rocm_image)
+        self.assertEqual(nvidia.returncode, 0, nvidia.stderr)
+        self.assertEqual(nvidia.stdout.strip(), ngc_image)
+        self.assertEqual(override.returncode, 0, override.stderr)
+        self.assertEqual(override.stdout.strip(), "custom#check:latest")
+
+    def test_pyxis_worker_test_requires_cli_and_a_gpu_partition(self) -> None:
+        script = 'source "$1"; pyxis_worker_test_should_run "$2" "$3"'
+        cases = (
+            ("true", "gpu", 0),
+            ("true", "", 1),
+            ("false", "gpu", 1),
+        )
+        for cli, partition, expected in cases:
+            with self.subTest(cli=cli, partition=partition):
+                result = subprocess.run(
+                    ["bash", "-c", script, "bash", str(COMMON_PATH), cli, partition],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(result.returncode, expected, result.stderr)
 
 
 class CollectorSafetyTests(unittest.TestCase):
@@ -1686,6 +1809,24 @@ EOF""",
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn("survived=ok conf=[]", run.stdout)
 
+    def test_slurm_uses_worker_check_and_a_real_pyxis_container(self) -> None:
+        script = (COMMON_PATH.parent / "cluster-audit-slurm.sh").read_text()
+
+        self.assertIn('bash -s < "$WORKLOAD_DIR/host-check.sh"', script)
+        self.assertIn('bash -s < "$WORKLOAD_DIR/container-check.sh"', script)
+        self.assertNotIn('mktemp "${HOME}/', script)
+        self.assertIn('--container-image="$PYXIS_CHECK_IMAGE"', script)
+        self.assertIn('PYXIS_CHECK_JOB_NAME="cmax-audit-pyxis-', script)
+        self.assertIn(
+            'if PYXIS_CHECK_OUTPUT=$(timeout --signal=TERM --kill-after=30s',
+            script,
+        )
+        self.assertIn('--job-name="$PYXIS_CHECK_JOB_NAME"', script)
+        self.assertIn('--name="$PYXIS_CHECK_JOB_NAME"', script)
+        self.assertIn('scancel "$leftover_job_id"', script)
+        self.assertIn("--no-container-mount-home --container-remap-root --no-container-entrypoint /bin/true", script)
+        self.assertIn('"workerCheckOk": ${CONTAINER_WORKER_CHECK_OK:-false}', COMMON_PATH.read_text())
+
 
 class SlurmJobGpusPerNodeTests(unittest.TestCase):
     FUNCTION = bashtest.extract_function(COMMON_PATH, "slurm_job_gpus_per_node")
@@ -1738,6 +1879,70 @@ class SlurmJobGpusPerNodeTests(unittest.TestCase):
 
 
 class SecurityBulletinIntegrationTests(unittest.TestCase):
+    K8S_SCRIPT = COMMON_PATH.parent / "cluster-audit-k8s.sh"
+
+    def run_gpu_smi_check_with_policy(
+        self, driver: str, policy: str
+    ) -> bashtest.BashRun:
+        # Runs the k8s GPU check pod payload in-process with the policy env.
+        function = bashtest.extract_function(self.K8S_SCRIPT, "run_gpu_smi_check")
+        return bashtest.run_bash(
+            function
+            + f"""
+K8S_AUDIT_CHECK_NS=clustermax-audit
+K8S_AUDIT_GPU_CHECK_IMAGE=cuda-image
+nvidia_driver_floors() {{ printf '%s\\n' '{policy}'; }}
+apply_gpu_check_pod() {{ echo gpu-check-pod; }}
+cleanup_audit_check_pod() {{ :; }}
+check_deadline() {{ shift; "$@"; }}
+run_gpu_smi_check worker-0
+""",
+            stubs={
+                "kubectl": bashtest.exec_from("env"),
+                "nvidia-smi": f"""
+case "$*" in
+  *--query-gpu=driver_version*) echo {driver} ;;
+  *--query-gpu=name*) echo "NVIDIA H100" ;;
+  *--query-gpu=memory.total*) echo 81559 ;;
+  *) echo "CUDA Version: 13.0" ;;
+esac
+""",
+            },
+        )
+
+    def gpu_smi_patched(self, driver: str, policy: str):
+        run = self.run_gpu_smi_check_with_policy(driver, policy)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        facts = dict(
+            line.split("=", 1)
+            for line in run.stdout.splitlines()
+            if line.startswith("WORKER_")
+        )
+        return facts["WORKER_NVIDIA_MAY_2026_PATCHED"], run.calls("kubectl")
+
+    def run_host_check_patch_fact(self, driver: str, floors: str) -> str:
+        block = bashtest.extract_block(
+            HOST_CHECK_PATH,
+            "WORKER_NVIDIA_MAY_2026_PATCHED=unknown",
+            'echo "WORKER_NVIDIA_MAY_2026_PATCHED=',
+        )
+        nvidia_smi = (
+            'if [[ "$*" == "--query-gpu=driver_version --format=csv,noheader" ]]; '
+            f"then printf '{driver}\\n'; exit 0; fi\n"
+            "exit 1"
+        )
+        run = bashtest.run_bash(
+            block,
+            stubs={"nvidia-smi": nvidia_smi},
+            env={"CLUSTERMAX_NVIDIA_BRANCH_FLOORS": floors},
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return dict(
+            line.split("=", 1)
+            for line in run.stdout.splitlines()
+            if line.startswith("WORKER_NVIDIA_MAY_2026_PATCHED")
+        )["WORKER_NVIDIA_MAY_2026_PATCHED"]
+
     def run_nvlink_probe(
         self,
         topology_body: str,
@@ -1872,6 +2077,77 @@ class SecurityBulletinIntegrationTests(unittest.TestCase):
                 self.assertIs(
                     self.collector_januscape_exposed(collector, "false"), False
                 )
+
+    def test_k8s_gpu_pod_grades_the_nvidia_bulletin_from_the_injected_floors(self) -> None:
+        cases = (
+            ("580.126.09", "580=580.178.04 615=615.71.09", "false"),
+            ("580.178.04", "580=580.178.04 615=615.71.09", "true"),
+            ("580.178.05", "580=580.178.04 615=615.71.09", "true"),
+            ("615.71.09", "580=580.178.04 615=615.71.09", "true"),
+            ("615.71.08", "580=580.178.04 615=615.71.09", "false"),
+            ("570.100.00", "570=570.211.01 580=580.178.04", "false"),
+            ("590.48.01", "590=590.48.01", "true"),
+            ("580.173.02", "580=580.170.00", "true"),
+            ("580.173.02", "580=580.180.00", "false"),
+            ("580.178.04-rc1", "580=580.178.04 615=615.71.09", "true"),
+            ("580.not-a-version", "580=580.178.04 615=615.71.09", "false"),
+            ("not-a-version", "580=580.178.04 615=615.71.09", "unknown"),
+            ("620.05.00", "580=580.178.04 615=615.71.09", "unknown"),
+            ("580.178.04", "", "unknown"),
+            ("580.178.04", "580=580.178.04.0", "true"),
+            ("580.178.4", "580=580.178.04", "true"),
+        )
+        for driver, policy, expected in cases:
+            with self.subTest(driver=driver, policy=policy):
+                patched, _ = self.gpu_smi_patched(driver, policy)
+                self.assertEqual(patched, expected)
+
+    def test_k8s_gpu_pod_sends_the_policy_to_the_pod(self) -> None:
+        _, calls = self.gpu_smi_patched("580.178.04", "580=580.178.04 615=615.71.09")
+        self.assertTrue(calls, "kubectl was never invoked")
+        argv = calls[0]
+        self.assertIn("env", argv)
+        self.assertIn("CLUSTERMAX_NVIDIA_BRANCH_FLOORS=580=580.178.04 615=615.71.09", argv)
+
+    def test_host_check_patch_fact_follows_the_injected_floors(self) -> None:
+        self.assertEqual(
+            self.run_host_check_patch_fact("580.159.03", "580=580.178.04"), "false"
+        )
+        self.assertEqual(
+            self.run_host_check_patch_fact("580.159.03", "580=580.159.03"), "true"
+        )
+        self.assertEqual(
+            self.run_host_check_patch_fact("580.159.03", ""), "unknown"
+        )
+        self.assertEqual(
+            self.run_host_check_patch_fact("580.178.04-rc1", "580=580.178.04"), "true"
+        )
+        self.assertEqual(
+            self.run_host_check_patch_fact("not-a-version", "580=580.178.04"), "unknown"
+        )
+        self.assertEqual(
+            self.run_host_check_patch_fact("580.178.04", "580=580.178.04.0"), "true"
+        )
+        self.assertEqual(
+            self.run_host_check_patch_fact("580.178.4", "580=580.178.04"), "true"
+        )
+
+    def test_host_check_stdin_delivers_the_whole_policy(self) -> None:
+        function = bashtest.extract_function(self.K8S_SCRIPT, "host_check_stdin")
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "host-check.sh").write_text(
+                'printf "policy=[%s]\\n" "${CLUSTERMAX_NVIDIA_BRANCH_FLOORS:-}"\n'
+            )
+            run = bashtest.run_bash(
+                function
+                + f"""
+WORKLOAD_DIR="{tmp}"
+nvidia_driver_floors() {{ printf '%s\\n' '580=580.178.04 615=615.71.09'; }}
+host_check_stdin | bash -s
+"""
+            )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("policy=[580=580.178.04 615=615.71.09]", run.stdout)
 
 
 class K8sTopologyAuditTests(unittest.TestCase):
@@ -2101,9 +2377,9 @@ apply_gpu_check_pod gpu-1 cuda:test
 class HostCheckVirtualizationTests(unittest.TestCase):
     ANCHORS = (
         "# --- Hypervisor security bulletins (read-only, never triggers a PoC) ---",
-        'echo "WORKER_IOMMU_GROUPS=${WORKER_IOMMU_GROUPS}"',
+        'echo "WORKER_PCIE_UNSAFE_GROUPS=$WORKER_PCIE_UNSAFE_GROUPS"',
     )
-    REAL_TOOLS = ("grep", "cat", "find", "wc", "tr", "uname")
+    REAL_TOOLS = ("grep", "cat", "find", "wc", "tr", "uname", "readlink")
     X86 = "printf 'x86_64\\n'"
 
     def tools_dir(self) -> Path:
@@ -2120,6 +2396,7 @@ class HostCheckVirtualizationTests(unittest.TestCase):
         *,
         cpuinfo: str | None = None,
         kvm_device: bool = False,
+        virtio_serial: bool = False,
         nested: str | None = None,
     ) -> Path:
         root = Path(tempfile.mkdtemp())
@@ -2130,6 +2407,9 @@ class HostCheckVirtualizationTests(unittest.TestCase):
         if kvm_device:
             (root / "dev").mkdir(parents=True, exist_ok=True)
             (root / "dev" / "kvm").write_text("")
+        if virtio_serial:
+            (root / "dev" / "virtio-ports").mkdir(parents=True, exist_ok=True)
+            (root / "dev" / "virtio-ports" / "org.qemu.guest_agent.0").write_text("")
         if nested is not None:
             parameters = root / "sys" / "module" / "kvm_intel" / "parameters"
             parameters.mkdir(parents=True)
@@ -2224,6 +2504,55 @@ class HostCheckVirtualizationTests(unittest.TestCase):
         facts = self.run_virt(root)
         self.assertEqual(facts["WORKER_NESTED_ENABLED"], "false")
         self.assertEqual(facts["WORKER_JANUSCAPE_EXPOSED"], "false")
+
+    def test_absent_detect_virt_is_unknown_and_warns_on_both_bulletins(self) -> None:
+        facts = self.run_virt(self.make_root())
+        self.assertEqual(facts["WORKER_VIRT_TYPE"], "unknown")
+        self.assertEqual(facts["WORKER_VIRT_GUEST"], "unknown")
+        self.assertEqual(facts["WORKER_VIRT_DETECTION"], "none")
+        self.assertEqual(facts["WORKER_QEMU_CVE_2024_3446_STATUS"], "unknown")
+        self.assertEqual(facts["WORKER_VMSCAPE_STATUS"], "unknown")
+
+    def test_kvm_guest_with_a_virtio_serial_port_is_unchanged(self) -> None:
+        facts = self.run_virt(
+            self.make_root(virtio_serial=True), detect_virt="printf 'kvm\\n'"
+        )
+        self.assertEqual(facts["WORKER_VIRTIO_SERIAL"], "true")
+        self.assertEqual(
+            facts["WORKER_QEMU_CVE_2024_3446_STATUS"], "host-version-required"
+        )
+
+    def pcie_root(self, *, shared_group: bool) -> Path:
+        root = self.make_root()
+        vfio = root / "sys/bus/pci/drivers/vfio-pci"
+        nvidia = root / "sys/bus/pci/drivers/nvidia"
+        group = root / "sys/kernel/iommu_groups/5/devices"
+        device = root / "sys/bus/pci/devices/0000:01:00.0"
+        for path in (vfio, nvidia, group, device):
+            path.mkdir(parents=True, exist_ok=True)
+        # A device without vendor and device ids makes the scan incomplete.
+        (device / "vendor").write_text("0x10de\n")
+        (device / "device").write_text("0x26b9\n")
+        (device / "driver").symlink_to(vfio)
+        (device / "iommu_group").symlink_to(root / "sys/kernel/iommu_groups/5")
+        (group / "0000:01:00.0").symlink_to(device)
+        if shared_group:
+            peer = root / "sys/bus/pci/devices/0000:02:00.0"
+            peer.mkdir(parents=True, exist_ok=True)
+            (peer / "vendor").write_text("0x10de\n")
+            (peer / "device").write_text("0x26b9\n")
+            (peer / "driver").symlink_to(nvidia)
+            (group / "0000:02:00.0").symlink_to(peer)
+        return root
+
+    def test_pcie_scan_counts_vfio_devices_and_unsafe_groups(self) -> None:
+        safe = self.run_virt(self.pcie_root(shared_group=False))
+        self.assertEqual(safe["WORKER_PCIE_SCAN_COMPLETE"], "true")
+        self.assertEqual(safe["WORKER_PCIE_VFIO_DEVICES"], "1")
+        self.assertEqual(safe["WORKER_PCIE_UNSAFE_GROUPS"], "0")
+        shared = self.run_virt(self.pcie_root(shared_group=True))
+        self.assertEqual(shared["WORKER_PCIE_VFIO_DEVICES"], "1")
+        self.assertEqual(shared["WORKER_PCIE_UNSAFE_GROUPS"], "1")
 
 
 class HostCheckGpuInventoryTests(unittest.TestCase):
@@ -2365,6 +2694,77 @@ class BuildSecurityAuditGpuAbsenceTests(unittest.TestCase):
     def test_a_check_without_the_keys_keeps_the_driver_unknown(self) -> None:
         security = self.build_security("WORKER_SECURITY_NIC_INVENTORY_COMPLETE=true")
         self.assertEqual(security["nvidiaDriver"]["status"], "unknown")
+
+    def test_a_named_host_without_a_scan_keeps_the_driver_unknown(self) -> None:
+        absent = [
+            "WORKER_SECURITY_GPU_INVENTORY_COMPLETE=true",
+            "WORKER_SECURITY_NVIDIA_GPU_PRESENT=false",
+        ]
+        cases = {
+            "one host omits the scan": (
+                ["WORKER_HOSTNAME=node-a", *absent, "WORKER_HOSTNAME=node-b"],
+                "unknown",
+            ),
+            "every named host reports absence": (
+                ["WORKER_HOSTNAME=node-a", *absent, "WORKER_HOSTNAME=node-b", *absent],
+                "not_applicable",
+            ),
+        }
+        for label, (lines, expected) in cases.items():
+            with self.subTest(label):
+                security = self.build_security("\n".join(lines))
+                self.assertEqual(security["nvidiaDriver"]["status"], expected)
+
+
+class AuditToLowerPortabilityTests(unittest.TestCase):
+    """audit_to_lower must lowercase without the bash 4 `${var,,}` expansion."""
+    def _lower(self, value: str) -> str:
+        function = bashtest.extract_function(COMMON_PATH, "audit_to_lower")
+        run = bashtest.run_bash(function + f'\naudit_to_lower {value!r}')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return run.stdout
+
+    def test_lowercases_mixed_case_status_tokens(self) -> None:
+        self.assertEqual(self._lower("NEEDED"), "needed")
+        self.assertEqual(self._lower("Pending"), "pending")
+        self.assertEqual(self._lower("FIXED"), "fixed")
+
+    def test_passes_through_lowercase_and_slashes(self) -> None:
+        self.assertEqual(self._lower("n/a"), "n/a")
+
+    def test_empty_input_yields_empty_output(self) -> None:
+        self.assertEqual(self._lower(""), "")
+
+    def test_real_grade_block_classifies_mixed_case_status(self) -> None:
+        grade = bashtest.extract_function(COMMON_PATH, "grade_ubuntu_kernel_cves")
+        table = {
+            "schemaVersion": 1,
+            "components": {
+                "ubuntuNoble": {
+                    "packages": {
+                        "linuxOpenvswitchNestedActions": {
+                            "allowUnfixed": True,
+                            "cve": "CVE-2026-0001",
+                            "package": "linux",
+                            "status": "Needed",
+                        },
+                    },
+                },
+            },
+        }
+        with tempfile.TemporaryDirectory() as holder:
+            table_path = Path(holder) / "minimum-versions.json"
+            table_path.write_text(json.dumps(table))
+            run = bashtest.run_bash(
+                f'AUDIT_COMMON_DIR="{AUDIT_SCRIPTS}"\n'
+                + grade
+                + '\ngrade_ubuntu_kernel_cves ubuntu 24.04 6.8.0-138-generic\n'
+                + 'printf "%s|%s" "$UBUNTU_KERNEL_CVE_STATUS" '
+                + '"$UBUNTU_KERNEL_VULNERABLE_CVES_JSON"',
+                env={"CLUSTERMAX_MINIMUM_VERSIONS": str(table_path)},
+            )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout.strip(), 'fail|["CVE-2026-0001"]')
 
 
 if __name__ == "__main__":
