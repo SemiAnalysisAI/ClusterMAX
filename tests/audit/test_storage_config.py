@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import os
+import stat
+import tempfile
+
 import importlib.util
 import json
 import subprocess
@@ -227,6 +231,57 @@ class StorageConfigTests(unittest.TestCase):
         self.assertEqual(payload["status"], "unknown")
         self.assertIn("SLURM_JOB_ID is not set", payload["message"])
         self.assert_error_is_visible_in_finding(payload, "SLURM_JOB_ID is not set")
+
+    def test_k8s_host_check_cap_does_not_pass(self) -> None:
+        nodes = {"items": [
+            {"metadata": {"name": n, "labels": {}}, "status": {"capacity": {"nvidia.com/gpu": "8"}}}
+            for n in ("g0", "g1", "g2")
+        ]}
+        created: list[str] = []
+
+        def runner(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+            verb = command[1]
+            if verb == "get":
+                return subprocess.CompletedProcess(command, 0, json.dumps(nodes), "")
+            if verb == "apply":
+                created.append(json.loads(kwargs["input"])["spec"]["nodeName"])
+                return subprocess.CompletedProcess(command, 0, "", "")
+            if verb in {"wait", "delete"}:
+                return subprocess.CompletedProcess(command, 0, "", "")
+            if verb == "exec":
+                text = DF.format(home_pct=40, scratch="mgs@tcp:/fs lustre 1P 100T 900T 10% /scratch")
+                return subprocess.CompletedProcess(command, 0, text, "")
+            raise AssertionError(command)
+
+        payload = storage.build_check_payload(
+            harness="k8s",
+            env={"CLUSTERMAX_AUDIT_K8S_MAX_HOST_CHECKS": "1"},
+            runner=runner,
+        )["storage_config"]
+
+        self.assertEqual(created, ["g0"])
+        self.assertEqual(payload["nodes_checked"], 1)
+        self.assertEqual(payload["status"], "warning")
+        self.assertIn("checked 1 of 3 GPU nodes", payload["message"])
+
+    def test_non_utf8_df_output_stays_a_host_report(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            df = Path(tmp) / "df"
+            df.write_text(
+                "#!/bin/sh\n"
+                "printf 'Filesystem Type Size Used Avail Use%% Mounted on\\n'\n"
+                "printf '/dev/sda1 ext4 10G 1G 9G 10%% /bad\\200path\\n'\n"
+            )
+            df.chmod(df.stat().st_mode | stat.S_IEXEC)
+            old_path = os.environ.get("PATH", "")
+            os.environ["PATH"] = tmp + os.pathsep + old_path
+            try:
+                report = storage.worker_report()
+            finally:
+                os.environ["PATH"] = old_path
+        self.assertIsNone(report["error"])
+        self.assertEqual(report["df"][0]["fstype"], "ext4")
+        self.assertIn("\ufffd", report["df"][0]["target"])
 
 
 if __name__ == "__main__":
