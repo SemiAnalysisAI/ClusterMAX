@@ -112,11 +112,6 @@ _SPINNER_ASCII = "|/-\\"
 # codes needs a way out of the region on any command.
 PROGRESS_ENV = "CLUSTERMAX_PROGRESS"
 
-_UNLABELED_OUTPUT_OWNERS = {
-    "CAMPAIGN",
-    "Render audit check summary",
-}
-
 _STATUS_WORDS = (
     (re.compile(r"(?<!not-)\b(pass|ok)\b", re.I), "32"),
     (re.compile(r"\b(warning|warn|skip|skipped)\b", re.I), "33"),
@@ -1099,6 +1094,9 @@ class LiveDisplay:
     exactly when the collector goes quiet, which is when the run looks hung.
     """
 
+    # Output owners whose lines print without a `── owner ──` separator.
+    unlabeled_owners = frozenset({"CAMPAIGN", "Render audit check summary"})
+
     interval = 0.12
     input_interval = 1 / 30
     log_refresh_interval = 0.25
@@ -1470,7 +1468,7 @@ class LiveDisplay:
         if owner == self._timeline_owner:
             return
         self._timeline_owner = owner
-        if owner in _UNLABELED_OUTPUT_OWNERS:
+        if owner in self.unlabeled_owners:
             return
         self._append_timeline_locked((("separator", f"── {owner} ──"),))
 
@@ -1850,7 +1848,7 @@ class LiveDisplay:
                 and match.group(1).strip() == owner
                 for line in lines
             )
-            if owner not in _UNLABELED_OUTPUT_OWNERS and not owns_heading:
+            if owner not in self.unlabeled_owners and not owns_heading:
                 self.stream.write(
                     self.theme_line(f"── {owner} ──", "36", "1") + "\n"
                 )
