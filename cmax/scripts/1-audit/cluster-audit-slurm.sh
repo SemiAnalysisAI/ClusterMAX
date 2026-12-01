@@ -2263,11 +2263,11 @@ elif [[ ${#HCA_DEVICES_LIST[@]} -gt 0 ]]; then
         PKEY_DIR="/sys/class/infiniband/${dev}/ports/1/pkeys"
         if [[ -d "$PKEY_DIR" ]]; then
             print_detail "PKeys for ${dev}:"
-            pkey_seen=0
-            for pf in "$PKEY_DIR"/*; do
-                pkey_seen=$((pkey_seen + 1))
-                [[ "$pkey_seen" -gt 16 ]] && break
-                idx="${pf##*/}"
+            # Slots 0 through 15, by index. A 16-name glob cap does not
+            # select those slots, because directory order is lexicographic.
+            for ((idx=0; idx<=15; idx++)); do
+                pf="${PKEY_DIR}/${idx}"
+                [[ -e "$pf" ]] || continue
                 pv=$(timeout 1s cat "$pf" 2>/dev/null | tr -d '[:space:]' || echo "")
                 [[ "$pv" == "0x0000" ]] && continue
                 if [[ "$pv" =~ ^0xffff$|^0x8001$ ]]; then

@@ -4,7 +4,6 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 
@@ -196,10 +195,11 @@ def test_old_audit_missing_facts_warns():
     assert check.status == security.WARNING
 
 
-def test_read_only_collector_re_roots_facts(tmp_path):
-    # Invoke only the new passive function, never the whole hardware collector.
-    source = (WORKLOAD / "host-check.sh").read_text()
-    function = re.search(r"^collect_sctp_sendall_facts\(\) \{.*?^\}", source, re.M | re.S).group()
+# The worker check and the fleet fact script carry their own copy of the collector.
+@pytest.mark.parametrize("script", ["host-check.sh", "pwnescape-host-facts.sh"])
+def test_read_only_collector_re_roots_facts(tmp_path, script):
+    # Invoke only the passive function, never the whole hardware collector.
+    function = bashtest.extract_function(WORKLOAD / script, "collect_sctp_sendall_facts")
     (tmp_path / "sys/kernel/livepatch").mkdir(parents=True)
     (tmp_path / "sys/module/sctp").mkdir(parents=True)
     (tmp_path / "proc/sys/user").mkdir(parents=True)
