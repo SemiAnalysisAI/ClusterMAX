@@ -677,6 +677,8 @@ class Fetcher:
             raise MinimumRefreshError(f"cannot query {url}: {exc}") from exc
 
     git_timeout: int = 900
+    # git.launchpad.net answers HTTP 504 for a minute or two at a time.
+    git_retry_delays: tuple[float, ...] = (15, 45, 90)
     _shared_lock = threading.RLock()
 
     def _state(self, name: str) -> dict:
@@ -729,12 +731,22 @@ class Fetcher:
             logger = logging.getLogger(__name__)
             started = time.monotonic()
             logger.info("git clone --depth 1 %s", url)
-            tmp = tempfile.TemporaryDirectory(prefix="cmax-git-")
-            try:
-                self._git(url, "clone", "--quiet", "--depth", "1", "--no-checkout", url, tmp.name)
-            except BaseException:
-                tmp.cleanup()
-                raise
+            delays = list(self.git_retry_delays)
+            while True:
+                tmp = tempfile.TemporaryDirectory(prefix="cmax-git-")
+                try:
+                    self._git(url, "clone", "--quiet", "--depth", "1", "--no-checkout", url, tmp.name)
+                    break
+                except MinimumRefreshError as exc:
+                    tmp.cleanup()
+                    if not delays:
+                        raise
+                    delay = delays.pop(0)
+                    logger.warning("retry git clone %s in %ss after %s", url, delay, exc)
+                    time.sleep(delay)
+                except BaseException:
+                    tmp.cleanup()
+                    raise
             logger.info("finished %s after %.1fs", url, time.monotonic() - started)
             return tmp
 

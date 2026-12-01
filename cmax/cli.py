@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import argparse
+import functools
 import os
 import sys
 from pathlib import Path
 
 from cmax import __version__
-from cmax import audit_cli
+from cmax import audit_cli, plugins
 
 SECURITY_CRITICAL_EXIT = 2
 AUDIT_CANCEL_EXIT = 130
@@ -42,6 +43,7 @@ def host_role_unguarded_commands(parser: argparse.ArgumentParser) -> list[str]:
     An exemption that names no command is reported too, so the list stays
     current when a command is renamed or removed.
     """
+    exempt = HOST_ROLE_EXEMPT_COMMANDS | plugins.names("host_role_exempt")
     found: list[str] = []
     seen: set[str] = set()
 
@@ -54,13 +56,13 @@ def host_role_unguarded_commands(parser: argparse.ArgumentParser) -> list[str]:
             return
         seen.add(current.prog)
         guarded = "--run-here" in current._option_string_actions
-        if not guarded and current.prog not in HOST_ROLE_EXEMPT_COMMANDS:
+        if not guarded and current.prog not in exempt:
             found.append(current.prog)
 
     walk(parser, root=True)
     found.extend(
         f"{name} (exempt, but no such command)"
-        for name in sorted(HOST_ROLE_EXEMPT_COMMANDS - seen)
+        for name in sorted(exempt - seen)
     )
     return found
 
@@ -79,7 +81,6 @@ def build_parser() -> argparse.ArgumentParser:
         usage="%(prog)s [-h] [-v] command ...",
         add_help=False,
         description="Audit the configuration and security of a GPU cluster.",
-        epilog=f"commands:\n  audit  {audit_cli.AUDIT_HELP}",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("-h", "--help", action="help", help=argparse.SUPPRESS)
@@ -97,11 +98,19 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(
         dest="command",
         required=True,
+        prog=parser.prog,
         parser_class=argparse.ArgumentParser,
     )
     sub.help = argparse.SUPPRESS
 
-    audit_cli.add_audit_parser(sub)
+    audit = audit_cli.add_audit_parser(
+        sub, security_options=functools.partial(plugins.call, "add_security_options")
+    )
+    plugins.call("add_audit_options", audit)
+    plugins.call("add_commands", parser, sub)
+    listed = [a for a in sub._choices_actions if a.help != argparse.SUPPRESS]
+    width = max(len(a.dest) for a in listed)
+    parser.epilog = "commands:\n" + "\n".join(f"  {a.dest:<{width}}  {a.help}" for a in listed)
     return parser
 
 
@@ -159,6 +168,7 @@ def _run_security(
     args: argparse.Namespace,
     passthrough: list[str],
     parser: argparse.ArgumentParser,
+    hooks: list[object] = (),
 ) -> int:
     from cmax import security
 
@@ -175,6 +185,7 @@ def _run_security(
                 args,
                 parser,
                 command="cmax audit security",
+                hooks=hooks,
             )
         if args.dry_run:
             if args.verbose:
@@ -188,6 +199,7 @@ def _run_security(
             if target is None:
                 return AUDIT_CANCEL_EXIT
             rendered = security.format_security_plan_yaml(target, repo=args.repo)
+            rendered += "".join(getattr(hook, "plan", "") for hook in hooks)
             if args.output_file:
                 path = Path(args.output_file)
                 if path.exists():
@@ -201,6 +213,7 @@ def _run_security(
             parser,
             command="cmax audit security",
             exit_on_fail=not args.exit_zero,
+            hooks=hooks,
         )
     except security.SecurityAuditError as exc:
         parser.error(str(exc))
@@ -212,6 +225,7 @@ def _run_audit(
     *,
     command: str = "cmax audit",
     exit_on_fail: bool = False,
+    hooks: list[object] = (),
 ) -> int:
     category = args.audit_category
     if args.show:
@@ -234,6 +248,9 @@ def _run_audit(
                 harness=target.harness,
             )
             print(audit_report.format_check_specs(checks))
+            for hook in hooks:
+                for line in getattr(hook, "show", ()):
+                    print(line)
             return 0
         except (security.SecurityAuditError, ValueError) as exc:
             parser.error(str(exc))
@@ -265,7 +282,11 @@ def _run_audit(
             runner_options["exit_on_fail"] = True
         if args.output_dir:
             runner_options["output_dir"] = args.output_dir
-        return audit_runner.run(**runner_options)
+        audit = functools.partial(audit_runner.run, **runner_options)
+        for hook in hooks:
+            if hasattr(hook, "run"):
+                audit = functools.partial(hook.run, target, audit)
+        return audit()
     except audit_runner.AuditError as exc:
         parser.error(str(exc))
 
@@ -299,10 +320,7 @@ def _run_audit_review(
         parser.error(str(exc))
 
 
-# Commands that start a run and own the terminal until they finish. The banner
-# marks where such an invocation begins, which a campaign of several commands
-# otherwise leaves unmarked in the scrollback and in a screenshot. This release
-# exposes only the audit command from the larger master CLI command surface.
+# Commands that start a run and show the banner. Plugins add `banner_commands`.
 _BANNER_COMMANDS = frozenset({"audit"})
 
 # Flags that turn a run command into an inspection or a machine-readable plan.
@@ -317,7 +335,7 @@ _BANNER_SUPPRESSING_FLAGS = (
 
 def _show_banner(args: argparse.Namespace) -> None:
     """Draw the master CLI startup banner for a live terminal audit."""
-    if getattr(args, "command", None) not in _BANNER_COMMANDS:
+    if getattr(args, "command", None) not in _BANNER_COMMANDS | plugins.names("banner_commands"):
         return
     if any(getattr(args, flag, None) for flag in _BANNER_SUPPRESSING_FLAGS):
         return
@@ -332,13 +350,16 @@ def main(argv: list[str] | None = None) -> int:
     audit_cli.finish_audit_args(args, parser)
     _show_banner(args)
     try:
+        if callable(getattr(args, "plugin_main", None)):
+            return args.plugin_main(args, passthrough, parser)
         if args.command == "audit" and args.profile == "review":
             return _run_audit_review(args, passthrough, parser)
+        hooks = plugins.audit_hooks(args, parser)
         if args.command == "audit" and args.profile == "security":
-            return _run_security(args, passthrough, parser)
+            return _run_security(args, passthrough, parser, hooks)
         if passthrough:
             parser.error(f"unrecognized arguments: {' '.join(passthrough)}")
-        return _run_audit(args, parser)
+        return _run_audit(args, parser, hooks=hooks)
     except KeyboardInterrupt:
         print("\n==> cmax: interrupted; active audit stopped", file=sys.stderr)
         return 130
