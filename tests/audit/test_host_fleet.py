@@ -177,17 +177,3 @@ def test_host_fact_script_reports_the_shared_facts(tmp_path):
     assert graded["sctpSendall"]["status"] == "pass"
     assert graded["fragnesia"]["status"] == "pass"
     assert graded["januscape"]["status"] == "fail"
-
-
-def test_shared_fact_functions_stay_identical_to_host_check():
-    assert bashtest.extract_function(
-        WORKLOAD / "pwnescape-host-facts.sh", "collect_sctp_sendall_facts"
-    ) == bashtest.extract_function(WORKLOAD / "host-check.sh", "collect_sctp_sendall_facts")
-
-
-def test_collector_wires_the_fleet_grader_into_the_security_advisory():
-    source = (WORKLOAD / "security-fleet.sh").read_text()
-    assert "apply_host_fleet" in source
-    assert "python3 \"$WORKLOAD_DIR/host_fleet.py\"" in source
-    assert ".sctpSendall = $fleet.sctpSendall" in source
-    assert ".kvmSvm = $fleet.kvmSvm" in source

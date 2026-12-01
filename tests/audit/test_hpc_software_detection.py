@@ -181,19 +181,12 @@ minimum_version() {{
             VERSION_GE + prelude + GRADER + '\nprintf "RESULT=%s\\n" "$NVHPC_STATUS"\n'
         )
 
-    def test_current_and_previous_releases_pass(self) -> None:
-        for version in ("26.3", "26.5"):
+    def test_only_current_and_previous_releases_pass(self) -> None:
+        for version, result in (("26.3", "pass"), ("26.5", "pass"), ("26.1", "fail"), ("26.7", "fail")):
             with self.subTest(version=version):
                 run = self._grade(version=version)
                 self.assertEqual(run.returncode, 0, run.stderr)
-                self.assertIn("RESULT=pass", run.stdout)
-
-    def test_release_outside_window_fails(self) -> None:
-        for version in ("26.1", "26.7"):
-            with self.subTest(version=version):
-                run = self._grade(version=version)
-                self.assertEqual(run.returncode, 0, run.stderr)
-                self.assertIn("RESULT=fail", run.stdout)
+                self.assertIn(f"RESULT={result}", run.stdout)
 
     def test_compiler_mismatch_or_missing_component_fails(self) -> None:
         compiler_run = self._grade(compilers_ok="false")

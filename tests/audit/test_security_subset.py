@@ -9,10 +9,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import test_audit_report
 from cmax import audit_report, audit_runner, runtime_paths, security
 
 
 RUNTIME_ROOT = runtime_paths.package_runtime_root()
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
 HARNESSES = ("standalone", "slurm", "k8s")
 SECURITY_CATEGORIES = frozenset({"versions", "isolation"})
 
@@ -115,6 +117,30 @@ def subset_values(harness: str) -> dict:
     }
 
 
+# Fleet-scoped records from a multi-host audit.
+FLEET_AUDIT = {
+    "audit_data": {
+        "audit": {"type": "slurm"},
+        "gpus": {"total": 8, "driverVersion": "580.159.03", "cudaVersion": "13.1"},
+        "securityVersions": {
+            "docker": {"status": "pass", "version": "29.9.3",
+                       "fleet": {"hostsChecked": 2, "hostsTotal": 2}},
+        },
+        "security": {
+            "kvmSvm": {"status": "coverage-incomplete", "scope": "fleet",
+                       "reason": "Control plane hosts were not read."},
+            "januscape": {"status": "fail", "exposed": True, "scope": "fleet"},
+            "pwnescape": {"status": "pass", "scope": "fleet"},
+            "pciePassthrough": {"guestIommuGroupCount": 0, "inventoryComplete": True,
+                                "vfioDevices": 0, "unsafeGroups": 0,
+                                "scope": "sampled-worker-host",
+                                "hostVerificationRequired": True},
+            "virtualization": {"type": "none", "guest": False},
+        },
+    }
+}
+
+
 def _verdicts(checks: list) -> dict[str, tuple]:
     return {
         check.key: (check.key, check.status, check.observed, check.assessment)
@@ -124,40 +150,25 @@ def _verdicts(checks: list) -> dict[str, tuple]:
 
 class SecuritySubsetTests(unittest.TestCase):
 
-    def test_security_set_is_the_full_set_filtered_to_security_categories(
-        self,
-    ) -> None:
+    def test_security_set_is_the_full_set_filtered_to_security_categories(self) -> None:
+        cases = [("subset", None), ("fleet", FLEET_AUDIT), ("report", test_audit_report.audit_values())]
+        for path in sorted(FIXTURES.glob("*.json")):
+            data = json.loads(path.read_text())
+            if isinstance(data, dict) and ("audit_data" in data or "security" in data):
+                cases.append((path.stem, data if "audit_data" in data else {"audit_data": data}))
         for harness in HARNESSES:
-            with self.subTest(harness=harness):
-                values = subset_values(harness)
-                full = audit_report.evaluate(
-                    values, RUNTIME_ROOT, category=None, harness=harness
-                )
-                subset = audit_report.evaluate(
-                    values, RUNTIME_ROOT, category="security", harness=harness
-                )
-
-                self.assertTrue(subset)
-                full_verdicts = _verdicts(full)
-                for key, verdict in _verdicts(subset).items():
-                    self.assertIn(key, full_verdicts)
-                    self.assertEqual(verdict, full_verdicts[key])
-
-                subset_keys = {check.key for check in subset}
-                self.assertEqual(
-                    subset_keys,
-                    {
-                        check.key
-                        for check in full
-                        if check.category in SECURITY_CATEGORIES
-                    },
-                )
-                self.assertTrue(
-                    audit_report._SECURITY_EXTENSION_IDS.issubset(subset_keys)
-                )
-                self.assertTrue(
-                    all(check.category in SECURITY_CATEGORIES for check in subset)
-                )
+            for name, values in cases:
+                with self.subTest(harness=harness, values=name):
+                    values = values or subset_values(harness)
+                    full = audit_report.evaluate(values, RUNTIME_ROOT, harness=harness)
+                    subset = audit_report.evaluate(values, RUNTIME_ROOT, category="security", harness=harness)
+                    self.assertTrue(subset)
+                    full_verdicts = _verdicts(full)
+                    for key, verdict in _verdicts(subset).items():
+                        self.assertEqual(verdict, full_verdicts.get(key))
+                    subset_keys = {check.key for check in subset}
+                    self.assertEqual(subset_keys, {c.key for c in full if c.category in SECURITY_CATEGORIES})
+                    self.assertTrue(audit_report._SECURITY_EXTENSION_IDS.issubset(subset_keys))
 
     def test_check_specs_for_security_are_a_subset_for_every_harness(self) -> None:
         for harness in HARNESSES:
