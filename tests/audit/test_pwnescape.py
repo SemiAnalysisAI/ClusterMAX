@@ -857,3 +857,145 @@ def test_coverage_incomplete_report_requests_provider_evidence():
     assert report.assessment.startswith("Coverage incomplete")
     assert "source package version" in report.recommendation
     assert "Correct the reported configuration" not in report.recommendation
+
+
+def test_an_ignored_row_reports_out_of_support_not_a_shrug(ubuntu_minimums):
+    """A kernel line the vendor abandoned is a finding, not a missing fact."""
+    path, data = ubuntu_minimums
+    data["components"]["ubuntuNoble"]["packages"]["linuxPwnescape"].update(
+        {"status": "ignored", "trackerNote": "end of life, was needs-triage"}
+    )
+    path.write_text(json.dumps(data))
+    result = pwnescape.grade(ubuntu_facts())
+    assert result["status"] == "out-of-support"
+    assert result["vendorStatus"] == "ignored"
+
+
+def test_an_out_of_support_verdict_quotes_the_tracker(ubuntu_minimums):
+    """The vendor's own words are the evidence, so they are carried through."""
+    path, data = ubuntu_minimums
+    data["components"]["ubuntuNoble"]["packages"]["linuxPwnescape"].update(
+        {"status": "ignored", "trackerNote": "end of life, was needs-triage"}
+    )
+    path.write_text(json.dumps(data))
+    reason = pwnescape.grade(ubuntu_facts())["reason"]
+    assert "end of life, was needs-triage" in reason
+    assert "not proven present" in reason
+
+
+def test_an_ignored_row_without_a_note_remains_unknown(ubuntu_minimums):
+    """Ignored alone cannot establish end of support."""
+    path, data = ubuntu_minimums
+    row = data["components"]["ubuntuNoble"]["packages"]["linuxPwnescape"]
+    row["status"] = "ignored"
+    row.pop("trackerNote", None)
+    path.write_text(json.dumps(data))
+    result = pwnescape.grade(ubuntu_facts())
+    assert result["status"] == "unknown"
+    assert "does not by itself establish end of support" in result["reason"]
+
+
+def test_pending_still_fails_because_a_fix_is_coming(ubuntu_minimums):
+    """`pending` and `ignored` are different facts and must not be merged."""
+    path, data = ubuntu_minimums
+    data["components"]["ubuntuNoble"]["packages"]["linuxPwnescape"].update(
+        {"status": "pending", "trackerNote": "6.8.0-149.149"}
+    )
+    path.write_text(json.dumps(data))
+    result = pwnescape.grade(ubuntu_facts())
+    assert result["status"] == "fail"
+    assert result["vendorStatus"] == "pending"
+
+
+def test_ignored_without_an_end_of_life_note_does_not_prove_end_of_support(ubuntu_minimums):
+    path, data = ubuntu_minimums
+    data["components"]["ubuntuNoble"]["packages"]["linuxPwnescape"].update(
+        {"status": "ignored", "trackerNote": "low priority"}
+    )
+    path.write_text(json.dumps(data))
+    result = pwnescape.grade(ubuntu_facts())
+    assert result["status"] != "out-of-support"
+    assert result["localKernelStatus"] == "unknown"
+
+
+def test_out_of_support_survives_a_guest_scope(monkeypatch, ubuntu_minimums):
+    """A guest can read whether its vendor supports the kernel line."""
+    path, data = ubuntu_minimums
+    data["components"]["ubuntuNoble"]["packages"]["linuxPwnescape"].update(
+        {"status": "ignored", "trackerNote": "end of life, was needs-triage"}
+    )
+    path.write_text(json.dumps(data))
+    facts = ubuntu_facts() | {"WORKER_VIRT_GUEST": "true", "WORKER_VIRT_TYPE": "kvm"}
+    assert pwnescape.grade(facts)["status"] == "out-of-support"
+
+
+def test_out_of_support_reports_at_fleet_scope(ubuntu_minimums):
+    """A whole fleet on an abandoned kernel line must not read as unassessed."""
+    path, data = ubuntu_minimums
+    data["components"]["ubuntuNoble"]["packages"]["linuxPwnescape"].update(
+        {"status": "ignored", "trackerNote": "end of life, was needs-triage"}
+    )
+    path.write_text(json.dumps(data))
+    blob = "\n".join(f"{k}={v}" for k, v in ubuntu_facts().items()) + "\n"
+    hosts = [
+        {"node": "gpu080019", "role": "worker", "facts": blob, "checked": True},
+        {"node": "gpu080020", "role": "worker", "facts": blob, "checked": True},
+        {"node": "cp0", "role": "control-plane", "facts": blob, "checked": True},
+    ]
+    fleet = pwnescape.grade_fleet(hosts, {"discovered": True})
+    assert fleet["status"] == "out-of-support"
+
+
+def test_an_unreadable_host_blocks_a_pass_despite_out_of_support(ubuntu_minimums):
+    """Out-of-support cannot mask a host the audit never read."""
+    path, data = ubuntu_minimums
+    data["components"]["ubuntuNoble"]["packages"]["linuxPwnescape"].update(
+        {"status": "ignored", "trackerNote": "end of life, was needs-triage"}
+    )
+    path.write_text(json.dumps(data))
+    blob = "\n".join(f"{k}={v}" for k, v in ubuntu_facts().items()) + "\n"
+    hosts = [
+        {"node": "gpu080019", "role": "worker", "facts": blob, "checked": True},
+        {"node": "unreadable", "role": "worker", "facts": "", "checked": False},
+        {"node": "cp0", "role": "control-plane", "facts": blob, "checked": True},
+    ]
+    fleet = pwnescape.grade_fleet(hosts, {"discovered": True})
+    # An unreadable host blocks a pass, and out-of-support cannot mask it.
+    assert fleet["status"] == "coverage-incomplete"
+
+
+def test_a_failing_host_outranks_out_of_support(ubuntu_minimums):
+    """A confirmed fail must never be reported as out-of-support."""
+    path, data = ubuntu_minimums
+    # Resolute's row fails in ubuntu_facts(); Noble's is end of life.
+    data["components"]["ubuntuResolute"]["packages"]["linuxPwnescape"].update(
+        {"status": "pending"}
+    )
+    data["components"]["ubuntuNoble"]["packages"]["linuxPwnescape"].update(
+        {"status": "ignored", "trackerNote": "end of life, was needs-triage"}
+    )
+    path.write_text(json.dumps(data))
+
+    eol = facts(
+        "6.8.0-147-generic", WORKER_OS_ID="ubuntu", WORKER_OS_VERSION_ID="24.04",
+        WORKER_PWNESCAPE_SIGNATURE="Ubuntu 6.8.0-147.147-generic 6.8.12",
+        WORKER_PWNESCAPE_PACKAGE="ii |linux|6.8.0-147.147",
+    )
+    failing = facts(
+        "7.0.0-40-generic", WORKER_OS_ID="ubuntu", WORKER_OS_VERSION_ID="26.04",
+        WORKER_PWNESCAPE_SIGNATURE="Ubuntu 7.0.0-40.40-generic 7.0.12",
+        WORKER_PWNESCAPE_PACKAGE="ii |linux|7.0.0-40.40",
+    )
+    hosts = [
+        {"node": "gpu080019", "role": "worker",
+         "facts": "\n".join(f"{k}={v}" for k, v in eol.items()) + "\n",
+         "checked": True},
+        {"node": "vm0073", "role": "worker",
+         "facts": "\n".join(f"{k}={v}" for k, v in failing.items()) + "\n",
+         "checked": True},
+        {"node": "cp0", "role": "control-plane",
+         "facts": "\n".join(f"{k}={v}" for k, v in eol.items()) + "\n",
+         "checked": True},
+    ]
+    fleet = pwnescape.grade_fleet(hosts, {"discovered": True})
+    assert fleet["status"] == "fail", fleet
