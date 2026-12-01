@@ -156,11 +156,12 @@ def lb_services(*with_ip: bool) -> str:
     (lb_services(), r"kube-system kube-vip-ds-x 1/1 Running 0 1d\n", False, "kube-vip false 0 0"),
 ])
 def test_load_balancer_collector(services, pods, namespace, expected) -> None:
+    svc = "exit 1" if services is None else 'printf %s "$SVC"'
     kubectl = (
         'case "$*" in\n'
         f'  "get namespace metallb-system") exit {0 if namespace else 1} ;;\n'
         '  "get pods -A --no-headers"|"get pods -n metallb-system --no-headers") printf "%b" "$PODS" ;;\n'
-        f'  "get svc --all-namespaces -o json") {"exit 1" if services is None else "printf %s \"$SVC\""} ;;\n'
+        f'  "get svc --all-namespaces -o json") {svc} ;;\n'
         "  *) exit 1 ;;\nesac\n"
     )
     out = run("set -e\n" + LB_BLOCK + 'echo "$LOADBALANCER_TYPE $METALLB_INSTALLED $LB_WITH_IP $LB_SERVICES"\n',
@@ -182,9 +183,10 @@ NGINX_CLASS = json.dumps({"items": [{"metadata": {"name": "nginx", "annotations"
     (None, "", "ingress-nginx", "", "nginx"),
 ])
 def test_ingress_collector(classes, gateway, namespace, empty, expected) -> None:
+    listed = "exit 1" if classes is None else 'printf %s "$CLASSES"'
     kubectl = (
         'case "$2" in\n'
-        f"  ingressclass) {'exit 1' if classes is None else 'printf %s \"$CLASSES\"'} ;;\n"
+        f"  ingressclass) {listed} ;;\n"
         '  namespace) [[ "$3" == "$NS" || "$3" == "$EMPTY" ]] ;;\n'
         '  pods) [[ "$4" == "$NS" ]] && echo pod/x; true ;;\n'
         '  gatewayclass) printf %s "$GATEWAY" ;;\nesac\n'
