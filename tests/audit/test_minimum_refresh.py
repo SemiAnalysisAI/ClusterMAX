@@ -1242,8 +1242,15 @@ class ExtractorTest(unittest.TestCase):
             self.assertEqual(len(fetch.__dict__["_git_clones"]), 1)
             for clone in fetch.__dict__["_git_clones"].values():
                 clone.cleanup()
-            with self.assertRaisesRegex(fr.MinimumRefreshError, "git clone exited"):
-                fr.Fetcher().grep_git_files((Path(tmp) / "none").as_uri(), "x", ("active",))
+            # A failed clone is retried after each delay, then stops the refresh.
+            fetch = fr.Fetcher()
+            fetch.git_retry_delays = (0, 0)
+            with (
+                self.assertLogs(fr.__name__, level="WARNING") as logs,
+                self.assertRaisesRegex(fr.MinimumRefreshError, "git clone exited"),
+            ):
+                fetch.grep_git_files((Path(tmp) / "none").as_uri(), "x", ("active",))
+            self.assertEqual(sum("retry git clone" in line for line in logs.output), 2)
 
     def test_the_tracker_fallback_dates_fixes_from_the_cve_notice_list(self) -> None:
         cve = "CVE-2026-12346"
