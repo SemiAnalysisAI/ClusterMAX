@@ -311,5 +311,122 @@ class VboostCheckTests(unittest.TestCase):
         self.assertIn("--gres=gpu:8", srun)
         self.assertEqual(payload["gpu_controls"]["vboost"]["status"], "allowed")
 
+    def test_slurm_without_allocation_does_not_check_the_controller(self) -> None:
+        def runner(_command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+            raise AssertionError("the check must not run on the controller")
+
+        payload = vboost.build_check_payload(
+            harness="slurm",
+            env={},
+            runner=runner,
+            which=lambda name: "/usr/bin/srun" if name == "srun" else None,
+        )
+        status = payload["gpu_controls"]["vboost"]
+
+        self.assertEqual(status["mode"], "slurm")
+        self.assertEqual(status["status"], "not_checked")
+        self.assertFalse(status["checked"])
+        self.assertIs(status["allowed"], False)
+        self.assertEqual(status["nodes"], [])
+        self.assertEqual(status["errors"][0]["status"], "slurm_unavailable")
+
+    def test_slurm_empty_output_reports_missing_worker_result(self) -> None:
+        env = {"SLURM_JOB_ID": "123", "SLURM_NNODES": "1"}
+
+        def runner(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+            return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+        payload = vboost.build_check_payload(
+            harness="slurm",
+            env=env,
+            runner=runner,
+            which=lambda name: "/usr/bin/srun" if name == "srun" else None,
+        )
+        status = payload["gpu_controls"]["vboost"]
+
+        self.assertEqual(status["status"], "not_checked")
+        self.assertIs(status["allowed"], False)
+        self.assertEqual(status["errors"][0]["status"], "slurm_empty")
+
+    def test_incomplete_fanout_does_not_grade_vboost_allowed(self) -> None:
+        nodes = {
+            "items": [
+                {
+                    "metadata": {
+                        "name": f"gpu-{index}",
+                        "labels": {"nvidia.com/gpu.product": "NVIDIA-H100-80GB-HBM3"},
+                    },
+                    "status": {"capacity": {"nvidia.com/gpu": "8"}},
+                }
+                for index in range(3)
+            ]
+        }
+        pods = {
+            "items": [
+                {
+                    "metadata": {"name": "nvidia-driver-daemonset-abc"},
+                    "status": {"phase": "Running"},
+                }
+            ]
+        }
+
+        def k8s_runner(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+            if command[1:3] == ["get", "nodes"]:
+                return subprocess.CompletedProcess(command, 0, json.dumps(nodes), "")
+            if command[1:3] == ["get", "namespace"]:
+                return subprocess.CompletedProcess(command, 0, "", "")
+            if command[1:3] == ["get", "pods"]:
+                return subprocess.CompletedProcess(command, 0, json.dumps(pods), "")
+            if command[1] == "exec":
+                return subprocess.CompletedProcess(command, 0, "Updated vboost\n", "")
+            raise AssertionError(command)
+
+        capped = vboost.build_check_payload(
+            harness="k8s",
+            env={"CLUSTERMAX_AUDIT_K8S_MAX_HOST_CHECKS": "1"},
+            runner=k8s_runner,
+        )["gpu_controls"]["vboost"]
+
+        self.assertEqual(capped["status"], "incomplete")
+        self.assertIsNone(capped["allowed"])
+        self.assertEqual(capped["checked_nodes"], 1)
+        self.assertTrue(capped["nodes"][0]["allowed"])
+        self.assertIn("checked 1 of 3 GPU nodes", capped["errors"][0]["message"])
+
+        def slurm_runner(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+            stdout = '{"host":"gpu-a","allowed":true,"status":"allowed"}\n'
+            return subprocess.CompletedProcess(command, 0, stdout, "")
+
+        short = vboost.build_check_payload(
+            harness="slurm",
+            env={"SLURM_JOB_ID": "123", "SLURM_NNODES": "2"},
+            runner=slurm_runner,
+            which=lambda name: "/usr/bin/srun" if name == "srun" else None,
+        )["gpu_controls"]["vboost"]
+
+        self.assertEqual(short["status"], "incomplete")
+        self.assertIsNone(short["allowed"])
+        self.assertEqual(short["checked_nodes"], 1)
+        self.assertIn("only 1 of 2", short["errors"][0]["message"])
+
+        def failed_runner(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+            stdout = "\n".join(
+                [
+                    '{"host":"gpu-a","allowed":true,"status":"allowed"}',
+                    '{"host":"gpu-b","allowed":false,"status":"denied"}',
+                ]
+            )
+            return subprocess.CompletedProcess(command, 1, stdout, "srun: task failed")
+
+        denied = vboost.build_check_payload(
+            harness="slurm",
+            env={"SLURM_JOB_ID": "123", "SLURM_NNODES": "2"},
+            runner=failed_runner,
+            which=lambda name: "/usr/bin/srun" if name == "srun" else None,
+        )["gpu_controls"]["vboost"]
+
+        self.assertEqual(denied["status"], "partial")
+        self.assertFalse(denied["allowed"])
+
 if __name__ == "__main__":
     unittest.main()
