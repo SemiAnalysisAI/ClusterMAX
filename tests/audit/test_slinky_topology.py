@@ -75,3 +75,14 @@ class SlinkyTopologyTests(unittest.TestCase):
                 self.assertEqual(
                     [f.title for f in findings if f.title == TITLE], expected
                 )
+
+    def test_failed_check_creates_a_finding(self) -> None:
+        findings = audit_findings.detect_findings(
+            {"audit_data": {"slurm": {"slinkyControllerSeparate": False}}}
+        )
+
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(
+            findings[0].title,
+            "Slinky Slurm controller is not running on a separate Kubernetes node",
+        )
