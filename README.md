@@ -54,7 +54,7 @@ tools/                       Public-data check script
 - Python >= 3.10
 - `prompt-toolkit>=3.0.52,<4`
 - `PyYAML>=6`
-- Dev extras (`dev`): `build>=1`, `pytest>=8`, `pytest-xdist>=3`
+- Dev extras (`dev`): `build>=1`, `jsonschema>=4`, `pytest>=8`, `pytest-xdist>=3`
 
 ## CLI options
 
