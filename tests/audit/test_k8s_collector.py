@@ -810,3 +810,28 @@ def test_workload_schedulers_use_api_discovery(api_output, expected) -> None:
     run = run_workload_schedulers(api_output)
     assert run.returncode == 0, run.stderr
     assert run.stdout.strip() == expected
+
+
+def _load_check(name: str):
+    spec = importlib.util.spec_from_file_location("host_check", WORKLOAD / "checks" / "system" / name)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize("override", [None, "registry.example/python@sha256:" + "cd" * 32])
+def test_storage_config_uses_pinned_default_and_preserves_override(override):
+    module = _load_check("storage_config.py")
+    assert module.DEFAULT_K8S_HOST_CHECK_IMAGE == PYTHON_IMAGE
+    fanout = mock.Mock()
+    fanout.k8s_nodes_json.return_value = ({}, "")
+    fanout.k8s_gpu_nodes.return_value = [{"name": "gpu-0"}]
+    fanout.fan_out_k8s.side_effect = lambda worker, **kwargs: ([worker("gpu-0")], [])
+    fanout.k8s_max_host_checks.return_value = 1
+    env = {} if override is None else {"CLUSTERMAX_AUDIT_K8S_HOST_CHECK_IMAGE": override}
+    runner = mock.Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps({"items": []})))
+    with mock.patch.object(module, "k8s_node_report") as node_report:
+        node_report.return_value = ({}, None)
+        module.k8s_reports(env, runner, fanout)
+    namespace, node, image, *_ = node_report.call_args.args
+    assert image == (override or PYTHON_IMAGE)
