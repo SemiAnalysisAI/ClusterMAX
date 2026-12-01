@@ -1281,6 +1281,42 @@ class KubernetesNamespaceTests(unittest.TestCase):
         self.assertIn("nvidia-device-plugin", exec_command)
         self.assertEqual(exec_command[-5:-2], ["chroot", "/host", "sh"])
 
+    def test_amd_operator_namespace_and_device_plugin_are_discovered(self) -> None:
+        calls = []
+
+        def namespace_runner(command, **kwargs):
+            calls.append(command)
+            found = command[-1] == "kube-amd-gpu"
+            return subprocess.CompletedProcess(command, 0 if found else 1, "", "")
+
+        namespace = self.check.k8s_namespace(env={}, runner=namespace_runner)
+
+        self.assertEqual(namespace, "kube-amd-gpu")
+        self.assertIn(["kubectl", "get", "namespace", "kube-amd-gpu"], calls)
+
+        pods = {
+            "items": [
+                {
+                    "metadata": {"name": "amd-operator-metrics-exporter-abcde"},
+                    "status": {"phase": "Running"},
+                },
+                {
+                    "metadata": {"name": "amd-operator-device-plugin-abcde"},
+                    "status": {"phase": "Running"},
+                },
+            ]
+        }
+
+        def pod_runner(command, **kwargs):
+            return subprocess.CompletedProcess(command, 0, json.dumps(pods), "")
+
+        self.assertEqual(
+            self.check.k8s_driver_pod(
+                "kube-amd-gpu", "mi355-worker", runner=pod_runner
+            ),
+            {"name": "amd-operator-device-plugin-abcde", "container": None, "hostRoot": False},
+        )
+
 class ReleaseLineDetectionTests(unittest.TestCase):
 
     def setUp(self) -> None:
