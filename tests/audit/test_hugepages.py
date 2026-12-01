@@ -268,3 +268,20 @@ def test_kubernetes_node_name_replaces_pod_uts_hostname(tmp_path, monkeypatch):
     assert hp.collect_host(tmp_path)["host"] == "slurm-node-a"
     monkeypatch.delenv("SLURMD_NODENAME")
     assert hp.collect_host(tmp_path)["host"] == "clustermax-hbm-0a1b2c3d"
+
+
+def test_scheduler_node_name_keeps_a_non_madvise_host(monkeypatch, tmp_path):
+    write(tmp_path, "proc/sys/kernel/hostname", "localhost")
+    write(tmp_path, f"{hp.THP}/enabled", "always madvise [never]")
+    monkeypatch.setenv("SLURMD_NODENAME", "slurm-a")
+    monkeypatch.setenv("NODE_NAME", "node-a")
+    assert hp.collect_host(tmp_path)["host"] == "slurm-a"
+    monkeypatch.delenv("SLURMD_NODENAME")
+    neutral = hp.collect_host(tmp_path)
+    write(tmp_path, f"{hp.THP}/enabled", "always [madvise] never")
+    monkeypatch.setenv("NODE_NAME", "node-b")
+    passed = hp.collect_host(tmp_path)
+    assert [neutral["host"], passed["host"]] == ["node-a", "node-b"]
+    assert neutral["thp_madvise"]["status"] == "neutral"
+    assert passed["thp_madvise"]["status"] == "pass"
+    assert hp.aggregate([neutral, passed], [])["thp_madvise"]["status"] == "neutral"
