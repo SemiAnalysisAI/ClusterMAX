@@ -247,6 +247,16 @@ class AuditReviewCliTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("audit.values.json", output.getvalue())
 
+    def test_security_rejects_review_only_options(self) -> None:
+        for option in (["--command", "find runc"], ["--no-interactive"]):
+            with self.subTest(option=option), mock.patch(
+                "sys.stderr", io.StringIO()
+            ) as stderr, self.assertRaises(SystemExit) as raised:
+                cli.main(["audit", "security", *option])
+
+            self.assertEqual(raised.exception.code, 2)
+            self.assertIn("unrecognized arguments", stderr.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
