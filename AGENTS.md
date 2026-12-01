@@ -12,6 +12,7 @@ This repository contains the ClusterMAX command-line interface.
 - `cmax/` contains the Python runtime code. Keep `cmax/audit_cli.py` identical to `SemiAnalysisAI/ClusterMAX-internal`.
 - `cmax/scripts/1-audit/` contains the audit collectors, grading scripts, and bundled `minimum-versions.json`. Each harness has one collector (`cluster-audit-{k8s,slurm,standalone}.sh`) that sources `security-fleet.sh`; `cmax audit`, `cmax audit security`, and named profiles run that same collector and filter the report.
 - `cmax/scripts/1-audit/checks/` contains modular fabric, GPU, and system checks.
+- `cmax/scripts/1-audit/audit.values.schema.json` is the JSON Schema for `audit.values.json`. Update it in the same change as the fields it covers; `tests/audit/test_audit_values_schema.py` validates `merge_audit.py` output against it.
 - `tests/audit/` contains the automated audit tests, fixtures, and test helpers.
 
 ## New and ported commands
@@ -44,7 +45,7 @@ directory; they get the same isolation.
 
 Put audit tests, fixtures, and test helpers in `tests/audit/`.
 
-Install `pytest` and `pytest-xdist`; `pyproject.toml` runs pytest with `-n auto --maxprocesses=8`. Keep code compatible with Python 3.10 (CI runs the full suite on 3.10).
+Install `pytest`, `pytest-xdist`, and `jsonschema`; `pyproject.toml` runs pytest with `-n auto --maxprocesses=8`. Keep code compatible with Python 3.10 (CI runs the full suite on 3.10).
 
 Run the full suite with:
 
