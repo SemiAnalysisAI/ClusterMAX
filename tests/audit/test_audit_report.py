@@ -756,6 +756,66 @@ class AuditReportTests(unittest.TestCase):
             "CLI available true; installed version 0.24.0-1",
         )
 
+    def test_amd_kvm_check_reports_the_kernel_evidence_and_skips_an_unaffected_host(self) -> None:
+        def check(block: dict):
+            values = {"audit_data": {"security": {"kvmSvm": block}}}
+            checks = audit_report.evaluate(values, RUNTIME_ROOT)
+            return next(c for c in checks if c.key == "security.kvmSvm.status")
+
+        failed = check(
+            {"status": "fail", "runningKernel": "6.12.100", "minimum": "6.12.118"}
+        )
+        self.assertEqual(failed.status, audit_report.FAIL)
+        self.assertEqual(failed.title, "Security / KVM SVM")
+        self.assertIn(
+            "observed version 6.12.100; minimum version 6.12.118", failed.observed
+        )
+        self.assertIn("CVE-2026-99312", failed.observed)
+        self.assertIn("kvm_amd/parameters/nested", failed.reproduce)
+
+        unaffected = check(
+            {"status": "not-applicable", "reason": "The physical host has an Intel CPU."}
+        )
+        self.assertEqual(unaffected.status, audit_report.SKIPPED)
+        self.assertEqual(unaffected.assessment, "The physical host has an Intel CPU.")
+
+    def test_pyxis_container_failure_shows_the_worker_error(self) -> None:
+        values = {"audit_data": {"containers": {
+            "pyxisRuntimeWorks": False, "pyxisCliAvailable": True,
+            "pyxisRuntimeAttempted": True,
+            "pyxisVersion": "unknown",
+            "pyxisRuntimeError": "enroot-nsenter: failed to create user namespace",
+        }}}
+        by_key = {check.key: check for check in audit_report.evaluate(values, RUNTIME_ROOT)}
+        row = by_key["containers.pyxisRuntimeWorks"]
+        self.assertEqual(row.status, audit_report.WARNING)
+        self.assertIn("CLI available true; container test failed", str(row.observed))
+        self.assertIn("user namespace", str(row.observed))
+
+    def test_unrun_pyxis_worker_test_does_not_say_the_container_failed(self) -> None:
+        values = {"cluster": {"orchestrator": "slurm"}, "audit_data": {"containers": {
+            "pyxisRuntimeWorks": False, "pyxisCliAvailable": True,
+            "pyxisRuntimeAttempted": False, "pyxisVersion": "0.20.0",
+        }}}
+        by_key = {check.key: check for check in audit_report.evaluate(values, RUNTIME_ROOT)}
+        row = by_key["containers.pyxisRuntimeWorks"]
+        self.assertEqual(row.status, audit_report.SKIPPED)
+        self.assertIn("worker container test did not run", str(row.observed))
+        self.assertNotIn("container test failed", str(row.observed))
+        self.assertIn("did not run", row.assessment)
+
+    def test_vboost_with_no_worker_read_warns_on_the_allowed_row_only(self) -> None:
+        values = {"audit_data": {"gpu_controls": {"vboost": {
+            "allowed": False, "allowed_nodes": 0, "checked": False,
+            "checked_nodes": 0, "mode": "slurm", "nodes": [],
+            "status": "not_checked",
+            "errors": [{"message": "SLURM_JOB_ID is not set; no compute node "
+                        "was checked for vboost", "status": "slurm_unavailable"}],
+        }}}}
+        by_key = {check.key: check for check in audit_report.evaluate(values, RUNTIME_ROOT)}
+        self.assertEqual(by_key["gpu_controls.vboost.allowed"].status, audit_report.WARNING)
+        self.assertEqual(by_key["gpu_controls.vboost.status"].status, audit_report.SKIPPED)
+
     def test_recorded_pyxis_error_without_the_attempt_flag_reports_the_failure(self) -> None:
         error = "enroot-nsenter: failed to create user namespace"
         values = {
