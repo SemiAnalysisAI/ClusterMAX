@@ -285,6 +285,14 @@ class PlatformFingerprintTests(unittest.TestCase):
 
 
 class CheckSanitizationTests(unittest.TestCase):
+    def test_http_to_https_error_is_not_an_admin_route(self) -> None:
+        reply = (400, "Client sent an HTTP request to an HTTPS server.\n", {})
+        with mock.patch.object(obs_check, "_get", return_value=reply):
+            result = obs_check._check_prometheus(
+                "http://kubelet.example:10250", "", [obs_check.MAX_REQUESTS]
+            )
+        self.assertFalse(result["admin_api_exposed"])
+
     def test_separate_single_tenant_backends_do_not_form_a_leak(self) -> None:
         with mock.patch.object(obs_check, "check_endpoint", side_effect=[
             {"reachable": True, "query_ok": True, "labels": {"account": {"tenant-a"}}},
