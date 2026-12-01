@@ -330,7 +330,7 @@ def test_declined_context_change_returns_to_target_selection(tmp_path: Path) -> 
         selected = target_selection.prepare_audit_target(
             detected,
             command="cmax audit",
-            reader=answers("c", "2", str(kubeconfig), "2", "n", "1", "y"),
+            reader=answers("", "c", "2", str(kubeconfig), "2", "n", "1", "y"),
             stream=output,
             interactive=True,
             environ=environ,
@@ -390,3 +390,39 @@ def test_slurm_summary_names_the_reachable_cluster() -> None:
     assert selected == target
     assert "Cluster: gpu-prod" in output.getvalue()
     assert "current Slurm client session" in output.getvalue()
+
+
+@pytest.mark.parametrize(
+    "choice,harness,context", [("2", "k8s", "production"), ("", "standalone", "development")]
+)
+def test_terminal_outside_a_cluster_offers_kubectl_contexts(choice, harness, context) -> None:
+    current = {"context": "development"}
+
+    def fake_run(command, **_kwargs):
+        if command[-4:] == ["config", "get-contexts", "-o", "name"]:
+            return completed(command, stdout="development\nproduction\n")
+        if command[-2:] == ["config", "current-context"]:
+            return completed(command, stdout=current["context"] + "\n")
+        if command[-3:-1] == ["config", "use-context"]:
+            current["context"] = command[-1]
+            return completed(command)
+        raise AssertionError(command)
+
+    output = io.StringIO()
+    with mock.patch.object(
+        target_selection.shutil, "which", return_value="/usr/bin/kubectl"
+    ), mock.patch.object(target_selection, "_run", side_effect=fake_run), mock.patch.object(
+        target_selection, "target_details", return_value=(("Target", "fixture"),)
+    ):
+        selected = target_selection.prepare_audit_target(
+            security.SecurityTarget("standalone", "local"),
+            command="cmax audit",
+            reader=answers(choice, "y"),
+            stream=output,
+            interactive=True,
+            environ={},
+        )
+
+    assert selected.harness == harness
+    assert current["context"] == context
+    assert "3. None of them" in output.getvalue()
