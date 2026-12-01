@@ -74,6 +74,33 @@ class SocketDiscoveryTests(unittest.TestCase):
         pairs = obs_discovery.parse_listening("LISTEN 0 128 10.0.0.5:9090 0.0.0.0:*")
         self.assertEqual(pairs, [("10.0.0.5", 9090)])
 
+    def test_query_ports_become_targets_and_wildcards_become_localhost(self) -> None:
+        endpoints = obs_discovery.endpoints_from_sockets(SS_OUTPUT)
+        urls = [endpoint.url for endpoint in endpoints]
+        self.assertIn("http://127.0.0.1:9090", urls)
+        self.assertIn("http://127.0.0.1:3000", urls)
+        self.assertEqual(
+            {endpoint.platform for endpoint in endpoints}, {"prometheus", "grafana"}
+        )
+
+    def test_exporter_and_unrelated_ports_are_never_checked(self) -> None:
+        # An exporter serves its own host's metrics, so checking it cannot answer
+        # a tenancy question; port 22 is not a monitoring backend at all.
+        urls = [e.url for e in obs_discovery.endpoints_from_sockets(SS_OUTPUT)]
+        for port in (":9400", ":9100", ":22"):
+            self.assertFalse([url for url in urls if url.endswith(port)], port)
+
+    def test_exporter_ports_still_report_the_platform(self) -> None:
+        platforms = obs_discovery.platforms_from_sockets(SS_OUTPUT)
+        self.assertIn("dcgm-exporter", platforms)
+        self.assertIn("node-exporter", platforms)
+
+    def test_both_ipv6_wildcard_spellings_agree(self) -> None:
+        self.assertEqual(
+            obs_discovery.parse_listening(":::9090"),
+            obs_discovery.parse_listening("[::]:9090"),
+        )
+
 
 class ProcessDiscoveryTests(unittest.TestCase):
     def test_process_names_identify_platforms(self) -> None:
@@ -112,6 +139,10 @@ class ProcessDiscoveryTests(unittest.TestCase):
             [e.url for e in obs_discovery.endpoints_from_processes("victoria-metric\n")],
             ["http://127.0.0.1:8428"],
         )
+
+    def test_a_15_character_comm_does_not_absorb_a_short_key(self) -> None:
+        self.assertEqual(len("prometheus-node"), obs_discovery.COMM_MAX_LEN)
+        self.assertEqual(obs_discovery.platforms_from_processes("prometheus-node\n"), [])
 
 
 class AuditEvidenceTests(unittest.TestCase):
@@ -264,6 +295,51 @@ class KubernetesDiscoveryTests(unittest.TestCase):
                 ("http://thanos-query.obs.svc.cluster.local:10902", "thanos"),
             ],
         )
+
+    def test_exporter_and_sidecar_services_are_not_query_targets(self) -> None:
+        # These Service names all contain an include token but serve no query
+        # API, so checking them spends the budget and names the wrong product.
+        for name in (
+            "kube-prom-prometheus-node-exporter",
+            "nvidia-dcgm-exporter",
+            "grafana-agent",
+            "prometheus-adapter",
+            "kube-prom-prometheus-operator",
+            "kube-prom-alertmanager",
+            "prometheus-pushgateway",
+            "vminsert-cluster",
+            "vmagent-cluster",
+        ):
+            payload = {
+                "items": [
+                    {
+                        "metadata": {"name": name, "namespace": "monitoring"},
+                        "spec": {"ports": [{"port": 9090}]},
+                    }
+                ]
+            }
+            self.assertEqual(obs_discovery.parse_kubernetes_services(payload), [], name)
+
+    def test_real_backend_services_still_match(self) -> None:
+        # prometheus-operated is the Service the Prometheus Operator creates for
+        # the real server, so the "-operator" exclusion must not catch it.
+        for name, platform in (
+            ("prometheus-operated", "prometheus"),
+            ("prometheus-server", "prometheus"),
+            ("vmselect-cluster", "vmselect"),
+            ("mimir-query-frontend", "mimir"),
+            ("kube-prom-grafana", "grafana"),
+        ):
+            payload = {
+                "items": [
+                    {
+                        "metadata": {"name": name, "namespace": "monitoring"},
+                        "spec": {"ports": [{"port": 9090}]},
+                    }
+                ]
+            }
+            endpoints = obs_discovery.parse_kubernetes_services(payload)
+            self.assertEqual([e.platform for e in endpoints], [platform], name)
 
 
 class DiscoverOrderingTests(unittest.TestCase):
