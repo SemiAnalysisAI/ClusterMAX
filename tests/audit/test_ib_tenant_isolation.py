@@ -61,6 +61,36 @@ class CollectorVerdictTests(unittest.TestCase):
     def test_missing_worker_check_is_unknown(self) -> None:
         self.assertEqual(verdict({"mlx5_0": ("ACTIVE", "InfiniBand", "0x8012")}, "false")[0], "unknown")
 
+    def test_worker_pkey_sample_reads_slots_0_through_15(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as root:
+            pkey_dir = Path(root) / "sys/class/infiniband/mlx5_0/ports/1/pkeys"
+            pkey_dir.mkdir(parents=True)
+            for idx in range(128):
+                (pkey_dir / str(idx)).write_text("0x0000\n")
+            (pkey_dir / "0").write_text("0x7fff\n")
+            (pkey_dir / "2").write_text("0x8012\n")
+            (pkey_dir / "12").write_text("0xffff\n")
+            (pkey_dir / "100").write_text("0x80aa\n")
+            block = bashtest.extract_block(
+                AUDIT_SCRIPTS / "host-check.sh",
+                "# PKeys. A port can expose 128 slots, and a few sysfs reads can block.",
+                'echo "WORKER_PKEYS_${dev}=${pkeys}"',
+            )
+            run = bashtest.run_bash(
+                "state=ACTIVE\ndev=mlx5_0\n" + block,
+                env={"CLUSTERMAX_AUDIT_ROOT": root},
+            )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        pkeys = run.stdout.strip().split("=", 1)[1]
+        self.assertIn("0x8012", pkeys)
+        self.assertIn("0xffff", pkeys)
+        self.assertNotIn("0x80aa", pkeys)
+        status, detail = verdict({"mlx5_0": ("ACTIVE", "InfiniBand", pkeys)})
+        self.assertEqual(status, "unknown")
+        self.assertIn("full default member", detail)
+
 
 class RuleTests(unittest.TestCase):
     def found(self, status: str, harness: str = "slurm") -> set[str]:
