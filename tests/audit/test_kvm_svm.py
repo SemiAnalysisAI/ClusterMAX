@@ -196,3 +196,22 @@ def test_full_audit_reports_only_fail_and_unverified_hosts(host, severity, repor
         spec = next(item for item in security.CHECK_SPECS if item.id == "kvm-svm-cve-2026-99312")
         cited = [reference.url for reference in spec.references]
         assert [url for _, url in check.references][:len(cited)] == cited
+
+
+def test_floor_comes_from_the_published_table(tmp_path, monkeypatch):
+    table = tmp_path / "published.json"
+    published = json.loads(minimum_versions.DEFAULT_PATH.read_text())
+    table.write_text(json.dumps(published))
+    monkeypatch.setenv(minimum_versions.MINIMUMS_ENV, str(table))
+    monkeypatch.setattr(minimum_versions, "_CACHE", None)
+    assert kvm_svm.grade(facts())["status"] == "pass"
+
+    published["components"]["linuxKvmSvm"]["branches"]["6.12"] = "6.12.119"
+    table.write_text(json.dumps(published))
+    minimum_versions.load(refresh=True)
+    assert kvm_svm.grade(facts())["status"] == "fail"
+
+    del published["components"]["linuxKvmSvm"]
+    table.write_text(json.dumps(published))
+    minimum_versions.load(refresh=True)
+    assert kvm_svm.grade(facts())["status"] != "pass"
