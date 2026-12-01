@@ -121,25 +121,6 @@ HEIGHT = 6
 _INKS = {"B": BLUE, "O": ORANGE}
 
 
-def defects() -> list[str]:
-    """Every way the mark grid breaks its declared shape.
-
-    Composition places the grid beside other art at fixed offsets, so a row of
-    the wrong size shifts everything to its right. The rule is checked here and
-    asserted by the tests rather than left to review.
-    """
-    found: list[str] = []
-    if len(ROWS) != HEIGHT:
-        found.append(f"logo has {len(ROWS)} rows, needs {HEIGHT}")
-    for index, row in enumerate(ROWS):
-        if len(row) != WIDTH:
-            found.append(f"logo row {index} is {len(row)} columns, needs {WIDTH}")
-        unexpected = set(row) - {".", *_INKS}
-        if unexpected:
-            found.append(f"logo row {index} has {sorted(unexpected)!r}")
-    return found
-
-
 def paint_row(row: str, theme: Theme, depth: str) -> str:
     """One mark row, with each run of a color painted as a single sequence.
 

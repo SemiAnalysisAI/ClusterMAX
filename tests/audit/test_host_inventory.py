@@ -223,10 +223,10 @@ def test_k8s_remap_never_overwrites_existing_cpu_facts() -> None:
 
     assert cpu["sockets"] == "2"
 
-def test_k8s_remap_without_cpu_keys_adds_no_block() -> None:
+def test_k8s_remap_without_inventory_keys_adds_no_block() -> None:
     audit = {"hostCheck": {"WORKER_DRIVER_VERSION": "590.48.01"}}
     merge_audit.remap_k8s_canonical(audit)
-    assert "computeNodeCpu" not in audit
+    assert "computeNodeCpu" not in audit and "computeNodeMemory" not in audit
 
 # Memory inventory
 MEM_FUNC = bashtest.extract_function(
@@ -430,11 +430,6 @@ def test_k8s_remap_never_overwrites_existing_memory_facts() -> None:
 
     assert memory["types"] == "DDR5"
 
-def test_k8s_remap_without_memory_keys_adds_no_block() -> None:
-    audit = {"hostCheck": {"WORKER_DRIVER_VERSION": "590.48.01"}}
-    merge_audit.remap_k8s_canonical(audit)
-    assert "computeNodeMemory" not in audit
-
 K8S_COLLECTOR = WORKLOAD / "cluster-audit-k8s.sh"
 
 # Device assignment
@@ -579,23 +574,15 @@ def test_k8s_gpu_check_grades_the_driver_against_the_injected_floor(
     assert patched == expected
 
 
-def test_k8s_gpu_check_grades_a_branch_the_old_case_did_not_list() -> None:
-    # 570 and 590 are published by the table but were missing from the
-    # hardcoded branch list this check used to carry; the injected policy
-    # grades them like any other branch.
-    patched, _ = gpu_smi_patched("570.100.00", "570=570.211.01 580=580.178.04")
-    assert patched == "false"
-    patched, _ = gpu_smi_patched("590.48.01", "590=590.48.01")
-    assert patched == "true"
-
-
-def test_k8s_gpu_check_floor_change_regrades_without_shell_edits() -> None:
-    # A refreshed bulletin only moves the table; the same driver flips
-    # verdicts when the injected floor moves across it.
-    patched, _ = gpu_smi_patched("580.173.02", "580=580.170.00")
-    assert patched == "true"
-    patched, _ = gpu_smi_patched("580.173.02", "580=580.180.00")
-    assert patched == "false"
+@pytest.mark.parametrize("driver, floors, expected", [
+    # Every branch in the injected table is graded, and a moved floor regrades.
+    ("570.100.00", "570=570.211.01 580=580.178.04", "false"),
+    ("590.48.01", "590=590.48.01", "true"),
+    ("580.173.02", "580=580.170.00", "true"),
+    ("580.173.02", "580=580.180.00", "false"),
+])
+def test_k8s_gpu_check_grades_from_the_injected_floors(driver, floors, expected) -> None:
+    assert gpu_smi_patched(driver, floors)[0] == expected
 
 
 def test_k8s_gpu_check_without_a_policy_stays_unknown() -> None:
