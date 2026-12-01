@@ -574,6 +574,40 @@ class K8sCanonicalRemapTests(unittest.TestCase):
         data = merge_audit.build_values(audit, harness="slurm", check_data={})["audit_data"]
         self.assertNotIn("gpuDirectRdmaPath", data["gpus"])
 
+    def test_blocked_ipmi_access_is_not_a_bmc_exposure(self) -> None:
+        # ipmitool present with every access blocked is not an exposure.
+        audit = {
+            "audit": {"timestamp": "2026-06-02T06:17:42Z"},
+            "nodes": {"total": 1},
+            "gpus": {"total": 8, "model": "NVIDIA H100", "perNode": 8},
+            "software": {"ncclVersion": "unknown"},
+            "hostCheck": {
+                "WORKER_IPMITOOL_PATH": "/usr/bin/ipmitool",
+                "WORKER_IPMI_USER_ACCESS": "blocked",
+                "WORKER_IPMI_SUDO_ACCESS": "blocked",
+            },
+        }
+        data = self._build(audit)
+        self.assertEqual(data["security"]["bmcIpmi"]["ipmitoolInstalled"], True)
+        self.assertEqual(data["security"]["bmcIpmi"]["userAccess"], "blocked")
+        self.assertEqual(data["security"]["bmcIpmi"]["sudoAccess"], "blocked")
+        self.assertEqual(data["security"]["bmcIpmi"]["exposed"], False)
+        self.assertEqual(
+            data["security"]["bmcIpmi"]["measuredFrom"], "privileged-pod"
+        )
+
+    def test_absent_ipmitool_records_not_installed(self) -> None:
+        audit = {
+            "audit": {"timestamp": "2026-06-02T06:17:42Z"},
+            "nodes": {"total": 1},
+            "gpus": {"total": 8, "model": "NVIDIA H100", "perNode": 8},
+            "software": {"ncclVersion": "unknown"},
+            "hostCheck": {"WORKER_IPMITOOL_PATH": "not-found"},
+        }
+        data = self._build(audit)
+        self.assertEqual(data["security"]["bmcIpmi"]["ipmitoolInstalled"], False)
+        self.assertEqual(data["security"]["bmcIpmi"]["ipmitoolPath"], "none")
+
 
 class NormalizeChipNameTests(unittest.TestCase):
     def test_strips_vendor_prefix_and_memory_packaging_suffixes(self) -> None:
