@@ -3,9 +3,9 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import shlex
+import subprocess
 import threading
 import unittest
 from pathlib import Path
@@ -14,25 +14,8 @@ from typing import Any
 import bashtest
 
 
-MODULE_PATH = (
-    Path(__file__).resolve().parents[2]
-    / "cmax"
-    / "scripts"
-    / "1-audit"
-    / "checks"
-    / "_fanout.py"
-)
-
-
-def load_module():
-    spec = importlib.util.spec_from_file_location("_fanout_under_test", MODULE_PATH)
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-fanout = load_module()
+MODULE_PATH = Path(__file__).resolve().parents[2] / "cmax" / "scripts" / "1-audit" / "checks" / "_fanout.py"
+fanout = bashtest.load_python_script(MODULE_PATH, "_fanout_under_test")
 
 
 class ParseJsonLinesTests(unittest.TestCase):
@@ -70,9 +53,7 @@ class SrunLabeledOutputTests(unittest.TestCase):
         return json.dumps({"host": host, "pad": "x" * size})
 
     def test_reassembles_records_split_around_another_task(self) -> None:
-        # The VP GB300 shape: a 1120-byte record split at 1024 with a whole
-        # record from another node landing between its two chunks. Unlabeled,
-        # both records were lost (14 of 16 hosts).
+        # Record split at 1024 bytes with another node's output interleaved.
         a = _srun_label(9, self.record("worker-9", 1080))
         b = _srun_label(14, self.record("worker-14", 1080))
         c = _srun_label(3, self.record("worker-3", 40))
@@ -112,8 +93,7 @@ class SrunLabeledOutputTests(unittest.TestCase):
         self.assertEqual(fanout.join_srun_labeled_output(stdout), stdout)
 
     def test_a_sunk_job_banner_does_not_hide_the_labeled_records(self) -> None:
-        # SUNK prints this unlabeled line before the task output. Without the
-        # fix, the vboost check read 0 of 2 nodes.
+        # Unlabeled SUNK banner precedes labeled task output.
         banner = "Job 42: SUNK job dashboard: https://grafana.example.com/d/job?id=42"
         a = _srun_label(0, self.record("gpu-a", 1500))
         b = _srun_label(1, self.record("gpu-b", 40))
@@ -181,53 +161,27 @@ class K8sGpuNodesTests(unittest.TestCase):
         self.assertEqual(fanout.k8s_gpu_nodes(nodes_json)[0]["gpu_count"], 4)
 
     def test_returns_amd_operator_gpu_metadata(self) -> None:
-        nodes_json = {
-            "items": [
-                {
-                    "metadata": {
-                        "name": "mi355-worker",
-                        "labels": {
-                            "amd.com/gpu.product-name": "AMD_Instinct_MI355_OAM",
-                            "amd.com/gpu.vram": "288G",
-                        },
-                    },
-                    "status": {"capacity": {"amd.com/gpu": "8"}},
-                }
-            ]
-        }
-
-        self.assertEqual(
-            fanout.k8s_gpu_nodes(nodes_json),
-            [
-                {
-                    "name": "mi355-worker",
-                    "gpu_count": 8,
-                    "gpu_vendor": "amd",
-                    "gpu_model": "AMD_Instinct_MI355_OAM",
-                    "gpu_memory_mb": 294912,
-                }
-            ],
-        )
-
-    def test_uses_beta_amd_labels_when_stable_labels_are_absent(self) -> None:
-        nodes_json = {
-            "items": [
-                {
-                    "metadata": {
-                        "name": "mi300-worker",
-                        "labels": {
-                            "beta.amd.com/gpu.product-name": "AMD_Instinct_MI300X_OAM",
-                            "beta.amd.com/gpu.vram": "192Gi",
-                        },
-                    },
-                    "status": {"capacity": {"amd.com/gpu": "8"}},
-                }
-            ]
-        }
-
-        node = fanout.k8s_gpu_nodes(nodes_json)[0]
-        self.assertEqual(node["gpu_model"], "AMD_Instinct_MI300X_OAM")
-        self.assertEqual(node["gpu_memory_mb"], 196608)
+        cases = [
+            (
+                "mi355-worker",
+                {"amd.com/gpu.product-name": "AMD_Instinct_MI355_OAM", "amd.com/gpu.vram": "288G"},
+                "AMD_Instinct_MI355_OAM",
+                294912,
+            ),
+            (
+                "mi300-worker",
+                {"beta.amd.com/gpu.product-name": "AMD_Instinct_MI300X_OAM", "beta.amd.com/gpu.vram": "192Gi"},
+                "AMD_Instinct_MI300X_OAM",
+                196608,
+            ),
+        ]
+        for name, labels, model, mem_mb in cases:
+            with self.subTest(name=name):
+                nodes_json = {"items": [{"metadata": {"name": name, "labels": labels}, "status": {"capacity": {"amd.com/gpu": "8"}}}]}
+                self.assertEqual(
+                    fanout.k8s_gpu_nodes(nodes_json),
+                    [{"name": name, "gpu_count": 8, "gpu_vendor": "amd", "gpu_model": model, "gpu_memory_mb": mem_mb}],
+                )
 
 
 class FanOutK8sTests(unittest.TestCase):
@@ -285,10 +239,6 @@ class FanOutK8sTests(unittest.TestCase):
         )
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class SlurmPythonCommandTests(unittest.TestCase):
     def test_reads_broadcast_standard_input_instead_of_a_controller_path(self) -> None:
         command = fanout.slurm_python_command(
@@ -317,8 +267,6 @@ class SlurmGpusPerNodeTests(unittest.TestCase):
         calls: list[list[str]] = []
 
         def runner(command: list[str], **_: Any):
-            import subprocess
-
             calls.append(command)
             return subprocess.CompletedProcess(command, returncode, stdout=stdout, stderr="")
 
@@ -351,31 +299,27 @@ class SlurmGpusPerNodeTests(unittest.TestCase):
 
     def test_no_request_when_gpu_count_is_not_known(self) -> None:
         cases = (
-            ({}, "     Nodes=gpu-a GRES=gpu:8(IDX:0-7)\n", 0),            # no job
-            ({"SLURM_JOB_ID": "7"}, "", 1),                             # scontrol denied
+            ({}, "     Nodes=gpu-a GRES=gpu:8(IDX:0-7)\n", 0),
+            ({"SLURM_JOB_ID": "7"}, "", 1),
             ({"SLURM_JOB_ID": "7"}, "     Nodes=cpu-a CPU_IDs=0-63 Mem=1\n", 0),
-            ({"SLURM_JOB_ID": "7"},
-             "     Nodes=gpu-a GRES=gpu:8(IDX:0-7)\n     Nodes=cpu-a CPU_IDs=0-3 Mem=1\n", 0),
+            ({"SLURM_JOB_ID": "7"}, "     Nodes=gpu-a GRES=gpu:8(IDX:0-7)\n     Nodes=cpu-a CPU_IDs=0-3 Mem=1\n", 0),
         )
         for env, stdout, rc in cases:
             runner, _ = self.runner_for(stdout, rc)
             self.assertIsNone(fanout.slurm_gpus_per_node(env, runner), stdout)
+
+        def missing(command: list[str], **_: Any):
+            raise FileNotFoundError("scontrol")
+
+        self.assertIsNone(fanout.slurm_gpus_per_node({"SLURM_JOB_ID": "7"}, missing))
         self.assertNotIn(
             "--gres=gpu:0",
             " ".join(fanout.slurm_python_command(node_count="1", worker_args=[], gpus_per_node=None)),
         )
 
-    def test_missing_scontrol_is_not_fatal(self) -> None:
-        def runner(command: list[str], **_: Any):
-            raise FileNotFoundError("scontrol")
-
-        self.assertIsNone(fanout.slurm_gpus_per_node({"SLURM_JOB_ID": "7"}, runner))
-
 
 class K8sNodeListTests(unittest.TestCase):
     def test_nodes_json_and_errors(self) -> None:
-        import subprocess
-
         def answer(code: int, stdout: str, stderr: str = ""):
             return lambda args: subprocess.CompletedProcess(["kubectl", *args], code, stdout, stderr)
 

@@ -66,85 +66,47 @@ class PlanExtractionTests(unittest.TestCase):
             ["Lmod", "Module Shell Availability"],
         )
 
-    def test_shared_helper_checks_are_planned_where_the_collector_calls_them(self) -> None:
+    def test_collector_plans_for_every_harness(self) -> None:
         for harness in ("k8s", "slurm", "standalone"):
-            labels = [
-                step.label
-                for step in progress.collector_steps(WORKLOAD / f"cluster-audit-{harness}.sh")
-            ]
-            self.assertEqual(labels.count('UFM "Secured Bare Metal Cloud" Profile'), 1, harness)
-            self.assertEqual(labels.count("Security fleet evidence"), 1, harness)
-
-    def test_each_plan_has_each_check_once(self) -> None:
-        for harness in ("k8s", "slurm", "standalone"):
-            steps = progress.collector_steps(WORKLOAD / f"cluster-audit-{harness}.sh")
-            self.assertEqual(sum(step.label == "GPU Inventory …" for step in steps), harness != "k8s")
-            labels = [(step.group, step.label) for step in steps]
-            self.assertEqual(len(labels), len(set(labels)), harness)
-
-    def test_standalone_plan_excludes_scheduler_checks(self) -> None:
-        labels = {
-            step.label
-            for step in progress.collector_steps(
-                WORKLOAD / "cluster-audit-standalone.sh"
-            )
-        }
-
-        self.assertTrue(
-            {
-                "Host Summary",
-                "GPU Inventory …",
-                "Monitoring Stack",
-            }.issubset(labels)
-        )
-        self.assertTrue(
-            {
-                "GRES Configuration",
-                "SLURM Topology",
-                "SLURM Health Check",
-                "Prolog/Epilog",
-                "Node Health Check (NHC)",
-                "Auto-Remediation",
-            }.isdisjoint(labels)
-        )
-
-    def test_every_harness_collector_yields_a_plan(self) -> None:
-        for harness in ("slurm", "standalone", "k8s"):
             with self.subTest(harness=harness):
-                steps = progress.audit_plan(WORKLOAD, harness)
-                self.assertGreater(len(steps), 20)
-                self.assertEqual(steps[0].group, progress.STARTUP_GROUP)
-                self.assertEqual(steps[-1].group, progress.FINALIZE_GROUP)
+                steps = progress.collector_steps(WORKLOAD / f"cluster-audit-{harness}.sh")
+                labels = [step.label for step in steps]
+                self.assertEqual(labels.count('UFM "Secured Bare Metal Cloud" Profile'), 1, harness)
+                self.assertEqual(labels.count("Security fleet evidence"), 1, harness)
+                self.assertEqual(labels.count("GPU Inventory …"), harness != "k8s")
+                pairs = [(step.group, step.label) for step in steps]
+                self.assertEqual(len(pairs), len(set(pairs)), harness)
 
-    def test_each_named_profile_drops_the_unfiltered_findings_phase(self) -> None:
-        for profile in ("security", "versions", "hardware", "networking"):
-            with self.subTest(profile=profile):
-                labels = [
-                    step.label
-                    for step in progress.audit_plan(
-                        WORKLOAD, "slurm", scope=profile
-                    )
-                ]
-                self.assertIn("Audit checks", labels)
-                self.assertNotIn("Audit findings", labels)
-        self.assertIn(
-            "Audit findings",
-            [step.label for step in progress.audit_plan(WORKLOAD, "slurm")],
-        )
-
-    def test_security_plan_matches_the_full_plan(self) -> None:
-        # Every scope runs the same collector, so the plans are the same.
-        # Only the full profile adds the run.sh findings phase at the end.
-        for harness in ("slurm", "standalone", "k8s"):
-            with self.subTest(harness=harness):
                 full = progress.audit_plan(WORKLOAD, harness)
-                security = progress.audit_plan(
-                    WORKLOAD, harness, scope="security"
-                )
+                self.assertGreater(len(full), 20)
+                self.assertEqual(full[0].group, progress.STARTUP_GROUP)
+                self.assertEqual(full[-1].group, progress.FINALIZE_GROUP)
+                security = progress.audit_plan(WORKLOAD, harness, scope="security")
                 self.assertEqual(
                     [step.label for step in security],
                     [step.label for step in full if step.label != "Audit findings"],
                 )
+
+    def test_standalone_plan_excludes_scheduler_checks(self) -> None:
+        labels = {
+            step.label
+            for step in progress.collector_steps(WORKLOAD / "cluster-audit-standalone.sh")
+        }
+        self.assertTrue({"Host Summary", "GPU Inventory …", "Monitoring Stack"}.issubset(labels))
+        self.assertTrue(
+            {
+                "GRES Configuration", "SLURM Topology", "SLURM Health Check",
+                "Prolog/Epilog", "Node Health Check (NHC)", "Auto-Remediation",
+            }.isdisjoint(labels)
+        )
+
+    def test_each_named_profile_drops_the_unfiltered_findings_phase(self) -> None:
+        for profile in ("security", "versions", "hardware", "networking"):
+            with self.subTest(profile=profile):
+                labels = [step.label for step in progress.audit_plan(WORKLOAD, "slurm", scope=profile)]
+                self.assertIn("Audit checks", labels)
+                self.assertNotIn("Audit findings", labels)
+        self.assertIn("Audit findings", [step.label for step in progress.audit_plan(WORKLOAD, "slurm")])
 
     def test_run_sh_phase_markers_match_the_plan(self) -> None:
         for scope in ("full", "security", "hardware"):
@@ -233,26 +195,15 @@ class FeedTests(unittest.TestCase):
         version = next(step for step in tracker.steps if step.label == "SLURM Version")
         self.assertEqual(version.state, progress.SKIPPED)
 
-    def test_the_closing_rule_of_a_header_is_not_read_as_a_title(self) -> None:
+    def test_closing_rule_and_ordinary_output_after_header_are_not_titles(self) -> None:
         tracker = self.tracker("k8s")
         rule = "═" * 63
         for line in (rule, "  1. KUBERNETES VERSION & CLUSTER IDENTITY", rule):
             tracker.feed(line)
+        self.assertFalse(tracker.feed("  \x1b[0;32m✓\x1b[0m Nodes: 12 ready"))
+        self.assertEqual(tracker.current_group, "1. KUBERNETES VERSION & CLUSTER IDENTITY")
         tracker.feed(section("Kubernetes Version"))
         self.assertEqual(tracker.running_step().title, "Kubernetes Version")
-        self.assertEqual(
-            tracker.current_group, "1. KUBERNETES VERSION & CLUSTER IDENTITY"
-        )
-
-    def test_ordinary_output_after_a_header_is_not_read_as_a_title(self) -> None:
-        tracker = self.tracker("k8s")
-        rule = "═" * 63
-        for line in (rule, "  3. NODE INVENTORY", rule):
-            tracker.feed(line)
-        group = tracker.current_group
-        moved = tracker.feed("  \x1b[0;32m✓\x1b[0m Nodes: 12 ready")
-        self.assertFalse(moved)
-        self.assertEqual(tracker.current_group, group)
 
     def test_an_unplanned_check_is_counted_in_its_group(self) -> None:
         tracker = self.tracker()
