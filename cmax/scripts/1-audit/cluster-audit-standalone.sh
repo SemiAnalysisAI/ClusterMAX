@@ -1108,7 +1108,7 @@ else
     NVCC_PATH=$(which nvcc 2>/dev/null || echo "")
     if [[ -n "$NVCC_PATH" ]]; then
         NVCC_IN_PATH="true"
-        NVCC_VERSION=$(nvcc --version 2>/dev/null | grep -oP 'release \K[0-9.]+' || echo "unknown")
+        NVCC_VERSION=$(nvcc --version 2>/dev/null | grep -oP 'release \K[0-9.]+(, V\K[0-9.]+)?' || echo "unknown")
         print_warn "nvcc: ${NVCC_PATH} (head node only)"
         print_info "Version: ${NVCC_VERSION}"
     else
