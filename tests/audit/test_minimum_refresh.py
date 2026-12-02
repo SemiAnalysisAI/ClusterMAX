@@ -1044,13 +1044,16 @@ class ExtractorTest(unittest.TestCase):
             *(f"{codename}_linux: {state}\n" for codename, state in linux.items()),
         ))
         if cvss3 is not None:
-            self.stub.json_by_url[
-                f"{fr.UBUNTU_OSV_RAW_URL}{cve.split('-')[1]}/UBUNTU-{cve}.json"
-            ] = {"id": f"UBUNTU-{cve}", "severity": [
-                {"type": "CVSS_V4", "score": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N"},
-                {"type": "CVSS_V3", "score": self.CVSS3_VECTORS[cvss3]},
-                {"type": "Ubuntu", "score": priority},
-            ]}
+            self.add_osv_score(cve, priority, cvss3)
+
+    def add_osv_score(self, cve: str, priority: str, cvss3: float) -> None:
+        self.stub.json_by_url[
+            f"{fr.UBUNTU_OSV_RAW_URL}{cve.split('-')[1]}/UBUNTU-{cve}.json"
+        ] = {"id": f"UBUNTU-{cve}", "severity": [
+            {"type": "CVSS_V4", "score": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N"},
+            {"type": "CVSS_V3", "score": self.CVSS3_VECTORS[cvss3]},
+            {"type": "Ubuntu", "score": priority},
+        ]}
 
     def add_unseen_kernel_cve(self) -> None:
         cve = "CVE-2026-12345"
@@ -1362,10 +1365,8 @@ class ExtractorTest(unittest.TestCase):
             generated=GENERATED, existing=baseline(), fetch=self.stub,
             now=self.DISCOVERY_NOW,
         )
-        # A later scan no longer lists the CVE (out of the window, or a lower
-        # priority). The rebuild keeps the group from the existing table.
-        assert self.stub.tracker_files is not None
-        del self.stub.tracker_files["active/CVE-2026-12345"]
+        # A later scan no longer lists the CVE, because it left the window.
+        # The rebuild keeps the group from the existing table.
         later = datetime(2026, 12, 15, tzinfo=timezone.utc)
         second = fr.build_minimums(
             generated=GENERATED, existing=first, fetch=self.stub, now=later
@@ -1376,6 +1377,36 @@ class ExtractorTest(unittest.TestCase):
         del dropped["components"]["ubuntuNoble"]["packages"]["linuxCve2026_12345"]
         with self.assertRaisesRegex(fr.MinimumRefreshError, "CVE-2026-12345 disappeared"):
             fr.verify(dropped, first)
+
+    def test_a_discovered_kernel_cve_leaves_when_its_priority_drops(self) -> None:
+        self.add_unseen_kernel_cve()
+        first = fr.build_minimums(
+            generated=GENERATED, existing=baseline(), fetch=self.stub,
+            now=self.DISCOVERY_NOW,
+        )
+        later = datetime(2026, 12, 15, tzinfo=timezone.utc)
+        assert self.stub.tracker_files is not None
+        tracker = self.stub.tracker_files["active/CVE-2026-12345"]
+        for priority, cvss3, kept in (("high", 9.8, True), ("high", 7.8, False),
+                                      ("medium", None, False)):
+            with self.subTest(priority=priority, cvss3=cvss3):
+                self.stub.tracker_files["active/CVE-2026-12345"] = tracker.replace(
+                    "Priority: critical", f"Priority: {priority}"
+                )
+                self.stub.json_by_url.pop(
+                    f"{fr.UBUNTU_OSV_RAW_URL}2026/UBUNTU-CVE-2026-12345.json", None
+                )
+                if cvss3 is not None:
+                    self.add_osv_score("CVE-2026-12345", priority, cvss3)
+                self.stub.__dict__.pop("_memo_values", None)
+                second = fr.build_minimums(
+                    generated=GENERATED, existing=first, fetch=self.stub, now=later
+                )
+                packages = second["components"]["ubuntuNoble"]["packages"]
+                self.assertEqual("linuxCve2026_12345" in packages, kept)
+                self.assertEqual(
+                    any(k.startswith("linuxCve2026_12345") for k in packages), kept
+                )
 
     def test_the_table_stays_below_the_client_fetch_limit(self) -> None:
         from cmax import minimum_sync
