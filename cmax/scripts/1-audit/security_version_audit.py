@@ -1,16 +1,5 @@
 #!/usr/bin/env python3
-"""Evaluate container-host security versions without exercising vulnerabilities.
-
-The audit is intentionally version-only. It never sends crafted GPU, runtime,
-or RDMA commands. A version that is hidden by a tenant boundary is reported as
-``unknown`` so an operator can request host attestation from the provider.
-
-No minimum is written in this file. Every minimum, advisory URL, and CVE list comes
-from the generated table ``minimum-versions.json``, read through
-``minimum_versions.py``, so a daily refresh of that table changes the grading
-with no code change. When the table cannot be read, every check reports
-``unknown`` instead of a false ``pass``.
-"""
+"""Version-only security grading against minimum-versions.json (never probes vulnerabilities)."""
 
 from __future__ import annotations
 
@@ -140,18 +129,7 @@ def _cve_detail(block: dict[str, Any], fallback: str) -> str:
 
 
 def _semver_key(value: str) -> tuple:
-    """Order versions numerically and rank a release above its own candidate.
-
-    Mirrors ``cmax.minimum_refresh.version_key`` for the subset of comparisons
-    the applicability check needs: (release numbers, stable flag, rc number).
-    A value with no digits orders lowest, which reads OSV's \"0\" introduced
-    marker as the beginning of every range.
-
-    Any other SemVer pre-release, such as ``2.1.0-beta.0`` or the range start
-    ``2.0.0-0``, orders below every candidate of that release. Its digits must
-    not join the release numbers: (2, 1, 0, 0) would order above 2.1.0, and a
-    range that starts at 2.1.0-beta.0 would then miss a 2.1.0 host.
-    """
+    """Return (release_tuple, stable_flag, prerelease_num) with prereleases ordered below final releases."""
     marker = _PRERELEASE_RE.search(value)
     if marker is None:
         release_text, dash, _ = value.partition("-")
@@ -162,13 +140,7 @@ def _semver_key(value: str) -> tuple:
 
 
 def _observed_key(version: str) -> tuple | None:
-    """The comparable form of an observed version string.
-
-    Observed values arrive decorated: ``runc version 1.3.3``, Debian epochs,
-    and distro suffixes such as ``1.3.3-0ubuntu1~22.04.3``. The release part
-    is read through ``numeric_version``, which strips all of that, so a distro
-    rebuild of 1.3.3 compares equal to upstream 1.3.3 instead of above it.
-    """
+    """Parse a decorated observed version string into a comparable _semver_key tuple."""
     release = numeric_version(version, parts=3)
     if release is None:
         return None
@@ -179,13 +151,7 @@ def _observed_key(version: str) -> tuple | None:
 
 
 def _version_in_range(key: tuple, entry: dict[str, Any]) -> bool:
-    """Whether one observed version key sits inside one OSV affected range.
-
-    The range is affected from ``introduced`` (inclusive) up to ``fixed``
-    (exclusive) or through ``lastAffected`` (inclusive). A range that names
-    neither bound is refused rather than read as open-ended: the table is
-    generated, and a malformed entry must not fail every version on its own.
-    """
+    """True when `key` falls within an OSV range with an explicit `fixed` or `lastAffected` upper bound."""
     if key < _semver_key(str(entry.get("introduced") or "0")):
         return False
     fixed = entry.get("fixed")
@@ -198,21 +164,7 @@ def _version_in_range(key: tuple, entry: dict[str, Any]) -> bool:
 
 
 def _applicable_advisories(block: dict[str, Any], version: str) -> list[str] | None:
-    """Name only the advisories whose affected ranges hold the observed version.
-
-    Each entry reads ``GHSA-... (fixed in X)``, where X is that advisory's own
-    smallest fix above the observed version, not the branch minimum. An advisory
-    can apply to a host whose branch minimum does not fix it: GHSA-xjvp-4fhw-gc47
-    affects everything below 1.3.6, so a 1.2.7 host is affected, and 1.2.8
-    does not resolve it. Claiming the branch minimum as its fix would tell a
-    provider they are clear while they stay exposed.
-
-    Returns ``None`` when the table carries no ``advisoryRanges`` evidence, so
-    the caller can fall back to the advisory that set the branch minimum instead
-    of listing the component's whole advisory history. Listing every advisory
-    ever published against the package told a provider on runc 1.3.3 to act on
-    findings fixed in 0.1.0, which discredits the one finding that is real.
-    """
+    """Return advisories whose `advisoryRanges` cover `version`, or None when ranges are absent."""
     ranges = block.get("advisoryRanges")
     if not isinstance(ranges, dict) or not ranges:
         return None
@@ -1099,21 +1051,7 @@ def _line_listing(fixed: dict[str, str], names: Iterable[str]) -> str:
 
 
 def _virtio_running_verdict(version: str, *, line: str | None = None) -> Verdict:
-    """Grade BlueField VIRTIO-Net controller firmware against its release line.
-
-    The release lines interleave: GA and the newest LTS both carry the same
-    year.month prefix and are fixed at different patches, so the line cannot be
-    recovered from the version string. When the collector reports the line, the
-    grade is exact. When it does not, the observed version is compared against
-    every line that could produce it: clearing all of them passes, clearing
-    none fails, and anything between is reported as ``unknown`` with both
-    candidate minimums named, because guessing either way would be wrong for half
-    the fleet.
-
-    There is deliberately no "newer than the newest line" pass rule here. The
-    lines do not order cleanly the way driver branches and firmware trains do,
-    and a version above every candidate minimum already passes on its own.
-    """
+    """Grade BlueField VIRTIO-Net controller firmware against its release line (or all candidate lines if unknown)."""
     try:
         block = minimum_versions.component("virtioNetBluefield")
         fixed, legacy = _release_lines(block)
@@ -1231,92 +1169,32 @@ def _virtio_running_verdict(version: str, *, line: str | None = None) -> Verdict
     )
 
 
-# Platform modes the collector can report for a BlueField, and the exposure
-# states the values file records. "latent" is the case a BlueField in NIC mode
-# creates: no controller is running, so nothing is exposed right now, but the
-# installed firmware is unpatched and an mlxconfig mode change would run it
-# unchanged. A dashboard has to tell that apart from "vulnerable now" and from
-# "does not apply", so a consumer can filter on it without parsing the detail.
 VIRTIO_MODES = ("dpu", "nic", "absent")
 EXPOSURE_LIVE = "live"
 EXPOSURE_LATENT = "latent"
 EXPOSURE_NONE = "none"
 EXPOSURE_UNKNOWN = "unknown"
 
-# Why a controller version could not be read. These are controlled values a
-# dashboard can filter on; the collector's free text stays in
-# versionUnavailableDetail. "dpu-hardened" is the good case: RShim is enabled by
-# default and the out-of-box BlueField state assumes a trusted host, so
-# restricting it is a deliberate operator step, and an unreadable version is the
-# expected consequence rather than a gap in the cluster.
 VERSION_REASON_HARDENED = "dpu-hardened"
-# The rollup state answers two different questions and they have different
-# answers, so it is read into two separate flags. Collapsing them into one was
-# the whole defect: the wider set was applied to the narrower question, and one
-# patched reading cleared a fleet that still held an unread card.
-#
-# VIRTIO_COMPLETE_STATES: every host was REACHED and settled on an answer. The
-# check clamps every rung below its gap rung down to "incomplete" when the
-# fan-out misses a host (apply_coverage_gap / CONTROLLER_LADDER in
-# checks/fabric/virtio-net-check.py), so these three can only arrive settled
-# from a fully scanned fleet. "unknown" and "incomplete" are the two states a
-# gap can produce. Treating anything but "version" as a gap claimed hosts went
-# unassessed on a fully scanned no-BlueField or all-NIC fleet.
+# Rollup states where every host was reached and settled (not "unknown"/"incomplete").
 VIRTIO_COMPLETE_STATES = frozenset({"version", "not_running", "not_applicable"})
-# VIRTIO_EVERY_BLUEFIELD_READ_STATES: every host that carries a BlueField also
-# produced a controller version, so a reading speaks for the whole fleet. Only
-# "version" qualifies. It is the least severe rung above "not_applicable", so
-# the rollup lands there only when every host is either "version" or
-# "not_applicable" (a completed scan that found no BlueField-3, which therefore
-# has no controller firmware to read). A settled "not_running" rollup is the
-# opposite case: the fleet was fully reached, and at least one host carries
-# installed controller firmware that nobody read, so no reading may clear it.
-#
-# This mirrors the split the check already documents for DPU host isolation,
-# where selection (`_isolation_rung`) and the coverage clamp
-# (`_isolation_proof_rung`) ask deliberately different questions off the same
-# records.
+# Rollup states where every host carrying a BlueField produced a controller version.
 VIRTIO_EVERY_BLUEFIELD_READ_STATES = frozenset({"version"})
-# Worst-verdict ordering when several hosts report different controllers. A
-# proven failure outranks an unresolved host, which outranks a clean one.
+# Ranking order: status severity, then pre-mode minimum severity, then platform mode.
 _VIRTIO_SEVERITY = {"fail": 3, "unknown": 2, "not_applicable": 1, "pass": 0}
-# Tie-break among readings that already agree on the status, so the reading that
-# owns the reported detail is the one making the least permissive claim about
-# the fleet. A DPU-mode grade says a controller is running; a NIC-mode grade
-# says none is. Only the second is a softening claim, so it may never speak for
-# a fleet where another host answered "dpu". An unrecognised or absent mode sits
-# between the two, because it asserts neither.
 _VIRTIO_MODE_SEVERITY = {"dpu": 2, "nic": 0}
-# How well the reading is proven against its own minimum, before the platform mode
-# softens anything. A reading proven below its minimum outranks one that could not
-# be graded, which outranks one proven patched. This is ranked ahead of the mode
-# because the winning entry supplies `floorStatus` and `exposure`, so losing it
-# loses a proven finding rather than a sentence of detail.
 _VIRTIO_MINIMUM_SEVERITY = {"fail": 2, "unknown": 1, "pass": 0}
 VERSION_REASON_NOT_OBSERVED = "not-observed"
 
-# mlxprivhost applies zero-trust mode, which is what stops the host system
-# administrator from reaching the BlueField.
 MLXPRIVHOST_REMEDIATION = (
     "mlxprivhost -d <device> r --disable_rshim --disable_tracer "
     "--disable_counter_rd --disable_port_owner"
 )
-# NIC mode is host-trusted by design, and NVIDIA does not support the zero-trust
-# (mlxprivhost restricted) profile there: "Operating in NIC Mode with Zero Trust
-# (Restricted) configuration is not supported and may lead to undefined
-# behavior" (BlueField BSP 4.10). The supported NIC-mode restriction is the
-# INTERNAL_CPU_RSHIM firmware parameter, which takes effect after a power cycle.
+# Zero-trust mlxprivhost is unsupported in NIC mode; use INTERNAL_CPU_RSHIM=1 + cold reboot.
 NIC_MODE_RSHIM_REMEDIATION = (
     "mlxconfig -d <device> s INTERNAL_CPU_RSHIM=1, then a cold reboot "
     "(power cycle) of the host"
 )
-# INTERNAL_CPU_RSHIM is itself just a card setting, so a tenant with host root
-# can set it back. It is real isolation only when the host that gets sudo is the
-# only one that can reach the card. Where a tenant has that privilege, the two
-# real fixes are on the provider side: keep the tenant's host root off the
-# BlueField (sudo -M, mdev-coldplug or an IOMMU/ACS isolation of the PCI
-# function), or re-image the card from a known-good BFB before each new tenant
-# and after each one leaves.
 NIC_MODE_TENANT_SUDO_REMEDIATION = (
     "Keep tenant host root off the BlueField, or re-image the card from a "
     "known-good BFB before each new tenant and after each one leaves"
@@ -1361,23 +1239,7 @@ def virtio_net_verdict(
 
 
 def _virtio_exposure(status: str, mode: str | None, minimum_status: str) -> str:
-    """Describe the firmware, not the fleet coverage.
-
-    `minimum_status` is how the read version compares to its own minimum, taken
-    before any coverage rule runs and independent of the platform mode. It has
-    to be consulted here: the coverage rule withdraws a clean answer to
-    `unknown`, so deciding "latent" from the status alone claimed a below-minimum
-    controller for firmware that had been read and proved patched. Latent means
-    there is something a mode change would activate, so it may only be reported
-    when the firmware is proven below its minimum, or when the card is idle and
-    the installed firmware was not proven patched.
-
-    That second case covers two outcomes, not one. Either no version was read,
-    or a version was read and could not be graded, because the release lines
-    interleave and the line was not reported. Both leave firmware a mode change
-    would run with nothing proven about it, so both are latent, and
-    `audit_findings._virtio_latent_ungraded` keeps them apart in the report.
-    """
+    """Classify BlueField controller exposure from status, mode, and pre-coverage minimum_status."""
     if mode == "absent" or status in {"pass", "not_applicable"}:
         return EXPOSURE_NONE
     if minimum_status == "fail":
@@ -1477,35 +1339,7 @@ def _apply_partial_coverage(verdict: Verdict) -> Verdict:
 def _worst_observed_verdict(
     entries: Iterable[dict[str, Any]]
 ) -> tuple[Verdict, dict[str, Any]] | None:
-    """Grade every host reading and return the worst, with the reading behind it.
-
-    The check leaves ``worstObserved`` empty when its readings are not mutually
-    comparable, because a bare numeric minimum across release lines or across
-    versioning schemes picks the milder finding and would re-open the defect
-    this path exists to close. It also leaves it empty when the readings
-    disagree about the platform mode, because pairing one host's version with
-    another host's mode invents a host. So each reading is graded here and the
-    worst verdict wins, which needs no ordering between incomparable versions.
-
-    Ties break on the minimum grade first, then on the platform mode, then on
-    insertion order.
-
-    The minimum grade has to come first. The winning entry supplies more than the
-    status: `virtio_net_result` derives `floorStatus` and `exposure` from it,
-    and the latent rules in `audit_findings.py` key on those. So handing
-    the record to a less-proven reading erases a proven finding. A NIC-mode host
-    proven below its minimum and a DPU-mode host whose version cannot be graded
-    both grade `unknown`, and ranking mode first gave the record to the DPU
-    reading, dropping `floorStatus: fail` and with it the below-minimum latent
-    finding. An earlier version of this docstring claimed the tie-break "can
-    never move a grade", which was true of `status` alone and had already
-    stopped being true of the record.
-
-    The mode tie-break then decides between readings that are equally proven. A
-    NIC-mode grade carries the softening clause "the BlueField is in NIC mode,
-    so the virtio-net controller is not currently running", so when another host
-    answered in DPU mode the DPU reading owns the detail.
-    """
+    """Grade each host reading and return the worst (breaking ties on minimum grade, mode, then order)."""
     ranked: list[tuple[int, int, int, int, Verdict, dict[str, Any]]] = []
     for index, entry in enumerate(entries or []):
         version = str(entry.get("version") or "")
@@ -1539,35 +1373,7 @@ def _flag_unassessed_dpu_host(
     fleet_mode: str | None,
     every_host_reached: bool,
 ) -> tuple[Verdict, bool]:
-    """Note that a host nobody could read may be running the same firmware, live.
-
-    Platform mode is read from the host with mlxconfig and the controller
-    version is read on the DPU with virtnet, so the ordinary fleet reads modes
-    everywhere and versions almost nowhere. A below-minimum controller proven on a
-    NIC-mode host, beside DPU-mode hosts that could not be assessed, is
-    therefore a common shape rather than a corner case, and it is the most
-    likely form of a real live exposure: in a homogeneous cluster the unread
-    hosts probably run the same controller, and on those hosts it is running.
-
-    The two mode signals are what make this visible. The fleet mode is the worst
-    mode across all hosts including the ones that produced no reading, while the
-    graded mode is the worst mode across readings only. When they disagree, a
-    host exists whose mode is more severe than anything that could be graded.
-
-    This adds evidence and never moves a grade. The status and the exposure stay
-    exactly what they were: the firmware is proven, where it runs is not, and
-    calling a host we never read an active exposure would be the same unproven
-    claim this module refuses to make everywhere else. A later change must not
-    turn this into a grading input.
-
-    Of the two coverage flags this takes the reachability one, because the host
-    it describes is one that never settled on an answer at all. A DPU-mode host
-    that was reached and could not be read reports the check's "unknown" state,
-    which is not a complete-coverage state, so `every_host_reached` is already
-    false there. A fleet where every host settled has no such host: a settled
-    host in DPU mode either read its version, which makes it assessed, or it
-    would not have settled.
-    """
+    """Append detail without changing status when a NIC-mode failure coexists with an unassessed DPU-mode host."""
     if every_host_reached or fleet_mode != "dpu" or graded_mode != "nic":
         return verdict, False
     if _virtio_running_verdict(graded_version, line=graded_line).status != "fail":
@@ -1603,33 +1409,7 @@ def virtio_net_result(
     coverage_complete: bool = True,
     every_bluefield_host_read: bool | None = None,
 ) -> dict[str, object]:
-    """The values-file record: the verdict plus the facts that justify it.
-
-    A consumer filters on ``exposure`` rather than parsing the detail, so
-    "not exposed now, fix at the next maintenance window" is a state the
-    dashboard can render distinctly from "vulnerable now" and "does not apply".
-
-    A fleet rolls up to one state, and a rollup that ranks an unresolved host
-    above a host whose version was read would let one unreadable node soften a
-    proven finding on another. So when any host produced a version, that worst
-    observed version is what gets graded, with the release line and platform
-    mode of the host it came from, and the rollup state is read only for the two
-    coverage questions below.
-
-    The two coverage flags answer different questions and must stay separate:
-
-    * ``coverage_complete``: was every host REACHED? It drives the rollup gap,
-      the unassessed-DPU-host evidence, and the ``coverageComplete`` field.
-    * ``every_bluefield_host_read``: did every host that carries a BlueField
-      also produce a controller version? Only then may one reading clear the
-      fleet. A fully reached fleet whose rollup is "not_running" holds a card
-      with installed firmware that nobody read, so a patched reading beside it
-      must still have its pass withdrawn.
-
-    It defaults to ``coverage_complete``, which is the single-flag behavior a
-    caller that cannot tell the two apart already expects. Only a caller holding
-    the rollup state can separate them, and ``evaluate`` does.
-    """
+    """Build the values-file record for BlueField VIRTIO-Net, keeping reachability and read coverage separate."""
     if every_bluefield_host_read is None:
         every_bluefield_host_read = coverage_complete
     readings = list(observed or [])
@@ -1766,22 +1546,7 @@ def virtio_net_result(
 def explain_unreadable_virtio_version(
     virtio: dict[str, object], isolation: dict[str, object]
 ) -> dict[str, object]:
-    """Explain a virtio-net unknown using the DPU isolation evidence.
-
-    An unreadable controller version has two opposite meanings that a bare
-    ``unknown`` cannot separate. On a hardened DPU the version is unreadable
-    *because* the provider restricted RShim and closed every host-side path, so
-    the right follow-up is to ask the provider to attest the version and nothing
-    is wrong with the cluster. Otherwise the check simply could not look, which
-    says nothing good and nothing bad about the DPU. The same evaluate() call
-    already holds both sets of evidence, so the two are told apart here instead
-    of asking the collector for another field.
-
-    This explains a status. It never changes one. The controller minimum and DPU
-    host isolation stay independent criteria, and a later change must not grade
-    either one from the other's result: a hardened DPU does not make unpatched
-    firmware safe, and an unreadable version is not an isolation finding.
-    """
+    """Annotate an unreadable virtio-net unknown as `dpu-hardened` when isolation passes (never alters status)."""
     if virtio.get("status") != "unknown" or virtio.get("versionUnavailableReason") is None:
         return virtio
     # Isolation passes only after a completed BlueField scan.
@@ -1811,15 +1576,7 @@ def explain_unreadable_virtio_version(
 
 
 def _isolation_coverage_caveat(verdict: Verdict, unassessed: Any) -> Verdict:
-    """Name the hosts that could not be assessed beside a proven isolation failure.
-
-    Same shape as the firmware caveat in `_apply_partial_coverage`, so the two
-    criteria read consistently. A host that still carries a path to the DPU
-    control plane is a proven finding and an unassessed host elsewhere cannot
-    weaken it, so the gap is recorded rather than allowed to soften the grade.
-    The status is never changed here, and a fully assessed fleet gets exactly
-    the detail it got before.
-    """
+    """Append unassessed host names to a proven isolation failure without changing status."""
     names = [str(host).strip() for host in (unassessed or []) if str(host).strip()]
     if verdict.status != "fail" or not names:
         return verdict
@@ -1832,17 +1589,7 @@ def _isolation_coverage_caveat(verdict: Verdict, unassessed: Any) -> Verdict:
 
 
 def dpu_host_isolation_verdict(evidence: dict[str, Any] | None = None) -> Verdict:
-    """Grade the configured host-to-BlueField isolation policy.
-
-    Grade the configured host-access policy, not a demonstrated DPU compromise.
-    Device presence and INTERNAL_CPU_RSHIM do not establish usable RShim access:
-    runtime SECURE_NIC_MODE, DROP_MODE, device permissions and ownership are
-    separate gates. This collector does not start drivers or attempt DPU login.
-
-    Consumes the virtio-net check record shape (``checks/fabric/virtio-net-check.py``):
-    ``scanComplete``, ``bluefield3Present``, ``scanError`` / ``modeError``, and
-    ``rshimHostAccess.{rshimRestricted, rshimDeviceNode, tmfifoNet0, internalCpuRshim}``.
-    """
+    """Grade configured host-to-BlueField RShim isolation from virtio-net check evidence."""
     facts = evidence or {}
     rshim = facts.get("rshimHostAccess") or {}
     advisory = _component_advisory("virtioNetBluefield")
@@ -1860,18 +1607,8 @@ def dpu_host_isolation_verdict(evidence: dict[str, Any] | None = None) -> Verdic
         if seen
     ]
 
-    # The reachability proof is read before the scan gate below, because the two
-    # facts are independent. `collect_rshim` stats /dev/rshim0 and
-    # /sys/class/net/tmfifo_net0 and never runs lspci, so those flags are
-    # populated and true even when the PCI scan found nothing. Gating them on
-    # the scan let a missing lspci, the normal case in a minimal k8s driver pod,
-    # turn a host proven to expose the DPU control plane into "could not be
-    # assessed". A coverage gap may weaken a clean answer and must never erase a
-    # proven failure.
-    #
-    # `restricted is False` is deliberately NOT part of that proof: it comes
-    # from mlxconfig reading INTERNAL_CPU_RSHIM, which needs the device the scan
-    # finds, so it cannot be trusted ahead of the scan. It keeps its place below.
+    # Check /dev/rshim0 and tmfifo_net0 ahead of the PCI scan gate so a missing lspci never hides proven host reachability.
+    # `restricted is False` relies on mlxconfig after PCI scan, so it stays gated below.
     nic_mode = str(facts.get("platformMode") or "").strip().lower() == "nic"
     remedy = (
         f"Restrict RShim with `{NIC_MODE_RSHIM_REMEDIATION}`; NVIDIA does not "

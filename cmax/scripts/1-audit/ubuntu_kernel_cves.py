@@ -1,40 +1,8 @@
 #!/usr/bin/env python3
-"""Grade a running Ubuntu kernel against the per-kernel CVE rows of the minimum table.
+"""Grade a running Ubuntu kernel against per-kernel CVE rows in minimum-versions.json.
 
 Usage: ubuntu_kernel_cves.py OS_ID VERSION_ID RUNNING_RELEASE
-
-Prints four lines: the status (pass, fail, unknown, or not-applicable), the
-JSON list of vulnerable CVEs, the JSON list of active grace records, and the
-JSON list of CVEs that Ubuntu has not fixed yet.
-
-The CVE groups come from the table: a named group (for example
-`linuxSctpSendall`) or a group that the refresh discovered on the tracker
-(`linuxCve<year>_<number>`). The client has no CVE list of its own.
-
-Each CVE group in the table has one row per Ubuntu kernel source package. A
-row names the kernel family (`kernelFamily`, major.minor) and the release
-string flavors (`kernelFlavors`) of that package. Older rows have no such
-metadata and describe the GA generic kernel of the release. The running
-release string `<x.y.z>-<abi>-<flavor>` selects at most one row per group.
-
-- No row for the GA generic kernel: unknown, because that row is required.
-- No row in a group that has per-kernel rows (`kernelGroup`): unknown. The
-  tracker lists every Ubuntu kernel package, so a kernel with no row is a
-  custom or mainline build, a package newer than the table, or a flavor name
-  the table does not know. The audit cannot check it.
-- No row in a group with only the GA row: that group checks only the GA
-  kernel, so other kernels are outside it.
-- More than one row: unknown, because the table cannot name the package.
-- A kernel family with no row at all in the reported release, but with a
-  per-kernel row for its flavor in exactly one other release, is graded
-  against that other release. This covers a container image release that
-  differs from the host release.
-- `released`: compare the running ABI with the fixed ABI, with bulletin grace.
-- `needed`, `pending`, `deferred`: pass, reported as unfixed. Ubuntu has not
-  shipped a fix, so no update can fix the kernel.
-- `ignored`: vulnerable. The kernel is end of life; move to a supported one.
-- `not-affected`, `DNE`: checked and safe.
-- Any other state (for example `needs-triage`): unknown.
+Prints four lines: status, vulnerable CVEs JSON, active grace JSON, and unfixed CVEs JSON.
 """
 
 from __future__ import annotations
