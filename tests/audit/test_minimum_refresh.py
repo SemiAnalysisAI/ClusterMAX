@@ -925,7 +925,7 @@ class ExtractorTest(unittest.TestCase):
 
     def test_ipv4_inet_opt_rows_carry_the_unfixed_tracker_state(self) -> None:
         # CVE-2026-98432 has no released fix on any Ubuntu kernel. Every row is
-        # an unfixed tracker state, so the table grades each kernel vulnerable.
+        # an unfixed tracker state, so the audit reports each kernel as unfixed.
         spec = next(
             s for s in fr.UBUNTU_ALL_KERNEL_CVE_PACKAGES if s["cve"] == "CVE-2026-98432"
         )
@@ -1309,7 +1309,7 @@ class ExtractorTest(unittest.TestCase):
         specs = fr.ubuntu_discovered_kernel_specs({}, fetch=self.stub, now=self.DISCOVERY_NOW)
         self.assertEqual(specs, ())
 
-    def test_an_unseen_kernel_cve_reaches_the_table_and_fails_the_audit(self) -> None:
+    def test_an_unseen_kernel_cve_reaches_the_table_and_the_audit(self) -> None:
         self.add_unseen_kernel_cve()
         table = fr.build_minimums(
             generated=GENERATED, existing=baseline(), fetch=self.stub,
@@ -1339,16 +1339,18 @@ class ExtractorTest(unittest.TestCase):
                 self.assertEqual(entry["fixed"], "")
                 self.assertEqual(entry["priority"], "critical")
 
-        # The audit grades the new CVE from the table with no client change.
+        # The audit grades the new CVE from the table with no client change. It
+        # has no fix yet, so the kernels pass and list it as unfixed.
         script = Path(fr.__file__).resolve().parent / "scripts/1-audit/ubuntu_kernel_cves.py"
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "minimum-versions.json"
             path.write_text(fr.serialize(table))
             env = {**os.environ, "CLUSTERMAX_MINIMUM_VERSIONS": str(path)}
             for release, kernel, status, expected in (
-                ("24.04", "6.8.0-999-generic", "fail", "CVE-2026-12345"),
-                ("26.04", "7.0.0-999-generic", "fail", "CVE-2026-12345"),
-                ("26.04", "7.0.0-9999-nvidia", "fail", "CVE-2026-12345"),
+                ("24.04", "6.8.0-999-generic", "pass", "CVE-2026-12345"),
+                ("26.04", "7.0.0-999-generic", "pass", "CVE-2026-12345"),
+                # The other groups list no NVIDIA row on resolute.
+                ("26.04", "7.0.0-9999-nvidia", "unknown", "CVE-2026-12345"),
             ):
                 with self.subTest(kernel=kernel):
                     run = subprocess.run(
@@ -1357,7 +1359,7 @@ class ExtractorTest(unittest.TestCase):
                     )
                     lines = run.stdout.splitlines()
                     self.assertEqual(lines[0], status)
-                    self.assertIn(expected, json.loads(lines[1]))
+                    self.assertIn(expected, json.loads(lines[3]))
 
     def test_a_discovered_kernel_cve_stays_after_it_leaves_the_scan(self) -> None:
         self.add_unseen_kernel_cve()

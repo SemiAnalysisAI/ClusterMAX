@@ -3,8 +3,9 @@
 
 Usage: ubuntu_kernel_cves.py OS_ID VERSION_ID RUNNING_RELEASE
 
-Prints three lines: the status (pass, fail, unknown, or not-applicable), the
-JSON list of vulnerable CVEs, and the JSON list of active grace records.
+Prints four lines: the status (pass, fail, unknown, or not-applicable), the
+JSON list of vulnerable CVEs, the JSON list of active grace records, and the
+JSON list of CVEs that Ubuntu has not fixed yet.
 
 The CVE groups come from the table: a named group (for example
 `linuxSctpSendall`) or a group that the refresh discovered on the tracker
@@ -29,8 +30,9 @@ release string `<x.y.z>-<abi>-<flavor>` selects at most one row per group.
   against that other release. This covers a container image release that
   differs from the host release.
 - `released`: compare the running ABI with the fixed ABI, with bulletin grace.
-- `needed`, `pending`, `deferred`, `ignored`: vulnerable. Ubuntu has not
-  shipped a fix for that kernel, or will not ship one (end of life).
+- `needed`, `pending`, `deferred`: pass, reported as unfixed. Ubuntu has not
+  shipped a fix, so no update can fix the kernel.
+- `ignored`: vulnerable. The kernel is end of life; move to a supported one.
 - `not-affected`, `DNE`: checked and safe.
 - Any other state (for example `needs-triage`): unknown.
 """
@@ -57,7 +59,7 @@ RELEASES: dict[str, tuple[str, str]] = {
 }
 GA_FLAVORS = ("generic", "generic-64k")
 RUNNING = re.compile(r"(\d+)\.(\d+)\.\d+-(\d+)-([a-z][a-z0-9-]*)")
-VULNERABLE_STATES = {"needed", "pending", "deferred", "ignored"}
+UNFIXED_STATES = {"needed", "pending", "deferred"}
 SAFE_STATES = {"not-affected", "dne"}
 
 
@@ -131,14 +133,14 @@ def _release_for_kernel(
     return found[0] if len(found) == 1 else None
 
 
-def grade(os_id: str, release: str, running: str) -> tuple[str, list[str], list[dict]]:
+def grade(os_id: str, release: str, running: str) -> tuple[str, list[str], list[dict], list[str]]:
     if os_id != "ubuntu" or release not in RELEASES:
-        return "not-applicable", [], []
+        return "not-applicable", [], [], []
     component, ga_family = RELEASES[release]
     match = RUNNING.fullmatch(running)
     if match is None:
         # A Ubuntu host with a release string the audit cannot read.
-        return "unknown", [], []
+        return "unknown", [], [], []
     family = f"{match.group(1)}.{match.group(2)}"
     running_abi = int(match.group(3))
     flavor = match.group(4)
@@ -147,11 +149,11 @@ def grade(os_id: str, release: str, running: str) -> tuple[str, list[str], list[
     try:
         packages = minimum_versions.component(component).get("packages") or {}
     except minimum_versions.MinimumDataError:
-        return "unknown", [], []
+        return "unknown", [], [], []
     release_groups = groups(packages)
     if not release_groups:
         # The table carries no kernel CVE group for this release.
-        return "unknown", [], []
+        return "unknown", [], [], []
     if not is_ga and not _family_rows(packages, release_groups, ga_family, family):
         # A container reports its own image release, not the release of the
         # host that built the kernel (for example a 22.04 Slurm container on a
@@ -165,6 +167,7 @@ def grade(os_id: str, release: str, running: str) -> tuple[str, list[str], list[
 
     vulnerable: list[str] = []
     grace_periods: list[dict] = []
+    unfixed: list[str] = []
     unknown = checked = 0
     for group in release_groups:
         rows = _rows(packages, group, ga_family)
@@ -177,7 +180,10 @@ def grade(os_id: str, release: str, running: str) -> tuple[str, list[str], list[
         key, entry, _, _ = matches[0]
         cve = str(entry.get("cve") or group)
         state = str(entry.get("status") or "").lower()
-        if state in VULNERABLE_STATES:
+        if state in UNFIXED_STATES:
+            unfixed.append(cve)
+            checked += 1
+        elif state == "ignored":
             vulnerable.append(cve)
             checked += 1
         elif state == "released":
@@ -206,18 +212,19 @@ def grade(os_id: str, release: str, running: str) -> tuple[str, list[str], list[
         status = "not-applicable"
     else:
         status = "pass"
-    return status, sorted(set(vulnerable)), grace_periods
+    return status, sorted(set(vulnerable)), grace_periods, sorted(set(unfixed))
 
 
 def main(argv: list[str]) -> int:
     if len(argv) != 3:
         print(__doc__.splitlines()[2], file=sys.stderr)
         return 2
-    status, vulnerable, grace_periods = grade(*argv)
+    status, vulnerable, grace_periods, unfixed = grade(*argv)
     compact = {"separators": (",", ":"), "sort_keys": True}
     print(status)
     print(json.dumps(vulnerable, **compact))
     print(json.dumps(grace_periods, **compact))
+    print(json.dumps(unfixed, **compact))
     return 0
 
 

@@ -315,7 +315,9 @@ def _without_ubuntu_cve_evidence(audit: dict[str, Any]) -> dict[str, Any]:
         return audit
     stripped = {
         name: value for name, value in kernel.items()
-        if name not in {"ubuntuCveStatus", "ubuntuVulnerableCves", "ubuntuCveGracePeriods"}
+        if name not in {
+            "ubuntuCveStatus", "ubuntuVulnerableCves", "ubuntuCveGracePeriods", "ubuntuUnfixedCves",
+        }
     }
     return {**audit, "security": {**security_block, "guestKernel": stripped}}
 
@@ -719,6 +721,9 @@ def _version_observation(audit: dict[str, Any], key: str, value: Any) -> Any:
                 observation += "; policy grace active for " + ", ".join(
                     str(item.get("cve")) for item in grace if isinstance(item, dict)
                 )
+            unfixed = kernel.get("ubuntuUnfixedCves")
+            if isinstance(unfixed, list) and unfixed:
+                observation += "; no Ubuntu fix yet for " + ", ".join(map(str, unfixed))
             return observation
     if key == "security.guestKernel.newerInstalled":
         kernel = _nested(audit, "security.guestKernel")
