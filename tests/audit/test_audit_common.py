@@ -1371,6 +1371,8 @@ class ContainerWorkerCheckTests(unittest.TestCase):
             ("amd-smi", '{"nvidia":{}}', "no-amd-runtime"),
             (None, '{"runc":{}}', "pass"),
         )
+        empty_root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, empty_root)
         for tool, runtimes, expected in cases:
             with self.subTest(tool=tool, runtimes=runtimes):
                 stubs = {
@@ -1387,7 +1389,8 @@ class ContainerWorkerCheckTests(unittest.TestCase):
                 run = bashtest.run_bash(
                     f'/bin/bash "{AUDIT_SCRIPTS / "container-check.sh"}"',
                     stubs=stubs,
-                    env={"CLUSTERMAX_CONTAINER_RUNTIME_SCOPE": "host"},
+                    # An empty root keeps the host /dev from deciding the vendor.
+                    env={"CLUSTERMAX_CONTAINER_RUNTIME_SCOPE": "host", "CLUSTERMAX_AUDIT_ROOT": empty_root},
                     path_only=True,
                 )
                 facts = dict(line.split("=", 1) for line in run.stdout.splitlines() if "=" in line)
