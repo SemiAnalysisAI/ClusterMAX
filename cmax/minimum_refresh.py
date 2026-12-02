@@ -238,6 +238,12 @@ CONTAINERD_PACKAGES = (
 CONTAINERD_ADVISORY = "https://github.com/containerd/containerd/security/advisories"
 
 NVIDIA_DRIVER_RELEASE_REPO = "NVIDIA/open-gpu-kernel-modules"
+# Stealthium exploited ForgePtr on 610.43.02 and 610.57.04, which bulletin 5861
+# lists as fixed. Only the R615 fix is confirmed, so the earlier 5861 branches
+# have no ForgePtr fix. CVE -> (bulletin, fixed branch, evidence).
+NVIDIA_UNCONFIRMED_FIXES = {
+    "CVE-2026-47501": (5861, "615", "https://stealthium.io/blog/forgeptr"),
+}
 NVIDIA_CONTAINER_TOOLKIT_RELEASE_REPO = "NVIDIA/nvidia-container-toolkit"
 RUNC_RELEASE_REPO = "opencontainers/runc"
 CONTAINERD_RELEASE_REPO = "containerd/containerd"
@@ -671,6 +677,8 @@ class Fetcher:
             raise MinimumRefreshError(f"cannot query {url}: {exc}") from exc
 
     git_timeout: int = 900
+    # git.launchpad.net answers HTTP 504 for a minute or two at a time.
+    git_retry_delays: tuple[float, ...] = (15, 45, 90)
     _shared_lock = threading.RLock()
 
     def _state(self, name: str) -> dict:
@@ -723,12 +731,22 @@ class Fetcher:
             logger = logging.getLogger(__name__)
             started = time.monotonic()
             logger.info("git clone --depth 1 %s", url)
-            tmp = tempfile.TemporaryDirectory(prefix="cmax-git-")
-            try:
-                self._git(url, "clone", "--quiet", "--depth", "1", "--no-checkout", url, tmp.name)
-            except BaseException:
-                tmp.cleanup()
-                raise
+            delays = list(self.git_retry_delays)
+            while True:
+                tmp = tempfile.TemporaryDirectory(prefix="cmax-git-")
+                try:
+                    self._git(url, "clone", "--quiet", "--depth", "1", "--no-checkout", url, tmp.name)
+                    break
+                except MinimumRefreshError as exc:
+                    tmp.cleanup()
+                    if not delays:
+                        raise
+                    delay = delays.pop(0)
+                    logger.warning("retry git clone %s in %ss after %s", url, delay, exc)
+                    time.sleep(delay)
+                except BaseException:
+                    tmp.cleanup()
+                    raise
             logger.info("finished %s after %.1fs", url, time.monotonic() - started)
             return tmp
 
@@ -1239,6 +1257,13 @@ def nvidia_driver_minimums(
         if skipped_by:
             retired[branch] = min(skipped_by)[1]
             del branches[branch], branch_sources[branch]
+    unfixed = {
+        branch: {"cve": cve, "upgradeTo": target, "source": url}
+        for cve, (a_id, target, url) in NVIDIA_UNCONFIRMED_FIXES.items()
+        if branch_sources.get(target) == a_id
+        for branch in branches
+        if int(branch) < int(target) and branch_sources[branch] == a_id
+    }
     # `source` stays the newest bulletin so the block keeps the single-source
     # shape every other component uses; `sources` and `branchSources` carry the
     # merge detail.
@@ -1260,6 +1285,7 @@ def nvidia_driver_minimums(
         "branches": dict(by_branch),
         "branchSources": {branch: branch_sources[branch] for branch, _ in by_branch},
         "retiredBranches": dict(sorted(retired.items(), key=lambda kv: int(kv[0]))),
+        "unfixedBranches": dict(sorted(unfixed.items(), key=lambda kv: int(kv[0]))),
         "floorAvailability": minimum_availability,
         "advisory": NVIDIA_ADVISORY.format(a_id=newest.get("aId", "")),
         "source": newest,

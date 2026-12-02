@@ -23,11 +23,7 @@ from cmax import audit_profiles, audit_report, criteria_links, security  # noqa:
 audit_findings = bashtest.load_python_script(AUDIT_SCRIPTS / "audit_findings.py", "audit_findings_criteria_parity")
 
 
-KNOWN_GAPS = frozenset(
-    {
-        "vcluster-tenancy",
-    }
-)
+KNOWN_GAPS: frozenset[str] = frozenset()
 
 
 class CriteriaParityTests(unittest.TestCase):
@@ -37,7 +33,11 @@ class CriteriaParityTests(unittest.TestCase):
         cls.criteria = {entry["id"]: entry for entry in cls.catalog["criteria"]}
 
     def test_catalog_shape(self) -> None:
+        self.assertEqual(len(self.criteria), len(self.catalog["criteria"]), "duplicate ids")
         for entry in self.catalog["criteria"]:
+            self.assertEqual(
+                set(entry), {"id", "label", "category", "coverage", "harnesses"}, entry["id"]
+            )
             self.assertIn(entry["coverage"], {"audit", "partial"})
             self.assertTrue(
                 set(entry["harnesses"]) <= {"slurm", "k8s", "standalone"},
@@ -121,7 +121,7 @@ class CriteriaParityTests(unittest.TestCase):
                 f"{harness} criteria without an applicable check",
             )
 
-    def test_rule_harness_scope_matches_the_dashboard(self) -> None:
+    def test_rule_harness_scope_matches_the_catalog(self) -> None:
         for rule in audit_findings.RULES:
             criterion_id = audit_findings.CHECK_CRITERIA[rule.key]
             if criterion_id is None:
@@ -130,7 +130,7 @@ class CriteriaParityTests(unittest.TestCase):
             self.assertTrue(
                 set(rule.harnesses) <= set(entry["harnesses"]),
                 f"{rule.key}: rule harnesses {sorted(rule.harnesses)} exceed "
-                f"dashboard {entry['harnesses']} for {criterion_id}",
+                f"catalog {entry['harnesses']} for {criterion_id}",
             )
 
     def test_every_mapped_rule_key_resolves_to_one_category(self) -> None:

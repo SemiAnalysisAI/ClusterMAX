@@ -810,3 +810,47 @@ def test_workload_schedulers_use_api_discovery(api_output, expected) -> None:
     run = run_workload_schedulers(api_output)
     assert run.returncode == 0, run.stderr
     assert run.stdout.strip() == expected
+
+
+K8S_DRIVER_GATE = bashtest.extract_block(
+    SCRIPT,
+    'NVIDIA_MAY_2026_DRIVER_VERSION="unknown"',
+    '[[ -n "$NVIDIA_MAY_2026_DRIVER_VERSION" ]] || NVIDIA_MAY_2026_DRIVER_VERSION="unknown"',
+)
+
+
+@pytest.mark.parametrize(
+    "variables, expected",
+    [
+        ({"GPU_VENDOR": "nvidia", "DRIVER_VERSION": "580.159.03"}, "580.159.03"),
+        ({"DRIVER_VERSION": "580.159.03"}, "580.159.03"),
+        ({"GPU_VENDOR": "amd", "DRIVER_VERSION": "6.16.13"}, "unknown"),
+        ({"GPU_VENDOR": "nvidia"}, "unknown"),
+        ({"GPU_VENDOR": "nvidia", "DRIVER_VERSION": ""}, "unknown"),
+    ],
+)
+def test_nvidia_bulletin_driver_field_carries_only_an_nvidia_driver(variables, expected):
+    assignments = "".join(f'{key}="{value}"\n' for key, value in variables.items())
+    run = bashtest.run_bash(assignments + K8S_DRIVER_GATE + 'printf "%s\\n" "$NVIDIA_MAY_2026_DRIVER_VERSION"\n')
+    assert run.returncode == 0, run.stderr
+    assert run.stdout.strip() == expected
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "",
+        'failed to provision volume with StorageClass "example-rwx"',
+        "mount failed: exit status 32\nMounting arguments: -t nfs server:/data",
+        'path C:\\scratch\\results\tcontains "quotes" and Unicode →',
+    ],
+)
+def test_pvc_event_message_stays_valid_collector_json(message):
+    block = re.search(r'    "pvcTest": \{.*?\n    \},', (SCRIPT).read_text(), re.DOTALL)
+    assert block is not None
+    script = "cat <<EOF\n{\n" + block.group(0).rstrip(",") + "\n}\nEOF\n"
+    run = subprocess.run(
+        ["bash", "-c", script], env={"PVC_TEST_RESULT": "warning", "PVC_TEST_MESSAGE": message},
+        capture_output=True, text=True, check=True,
+    )
+    assert json.loads(run.stdout)["pvcTest"] == {"result": "warning", "message": message}

@@ -1,6 +1,5 @@
 {
-  "_generated_from": "dashboard/src/data/audit-criteria.ts (master)",
-  "_regenerate": "Extract every AUDIT_CRITERIA entry with coverage \"audit\" or \"partial\" as {id, label, category, coverage, harnesses} (harness aliases: ALL=slurm,k8s,standalone; SLURM_ONLY=slurm; K8S_ONLY=k8s; SLURM_K8S=slurm,k8s) and cross-check ids/coverage/category against the criteria page export.",
+  "_about": "Authoritative ClusterMAX audit criteria catalog: every audit or partial criterion as {id, label, category, coverage, harnesses}. Edit criteria here. Downstream criteria pages copy and check against this file.",
   "criteria": [
     {
       "id": "sudo-available",
@@ -111,6 +110,17 @@
     {
       "id": "security-runc",
       "label": "runc minimum version",
+      "category": "Security",
+      "coverage": "audit",
+      "harnesses": [
+        "slurm",
+        "k8s",
+        "standalone"
+      ]
+    },
+    {
+      "id": "security-containerd",
+      "label": "containerd minimum version",
       "category": "Security",
       "coverage": "audit",
       "harnesses": [
@@ -338,6 +348,17 @@
     {
       "id": "security-dpu-host-isolation",
       "label": "BlueField host isolation (RShim)",
+      "category": "Security",
+      "coverage": "audit",
+      "harnesses": [
+        "slurm",
+        "k8s",
+        "standalone"
+      ]
+    },
+    {
+      "id": "security-snap4-container",
+      "label": "BlueField SNAP-4 container",
       "category": "Security",
       "coverage": "audit",
       "harnesses": [
@@ -864,9 +885,9 @@
       ]
     },
     {
-      "id": "vcluster-tenancy",
-      "label": "Host visibility (no vCluster opacity)",
-      "category": "Access & Identity",
+      "id": "dedicated-tenant-nodes",
+      "label": "Dedicated tenant nodes",
+      "category": "Security",
       "coverage": "audit",
       "harnesses": [
         "k8s"

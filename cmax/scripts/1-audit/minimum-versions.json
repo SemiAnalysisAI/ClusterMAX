@@ -1395,7 +1395,24 @@
           "title": "Security Bulletin: GPU Display Driver \u2013 September 2026",
           "url": "https://github.com/NVIDIA/product-security/blob/main/2026/5861/5861.json"
         }
-      ]
+      ],
+      "unfixedBranches": {
+        "580": {
+          "cve": "CVE-2026-47501",
+          "source": "https://stealthium.io/blog/forgeptr",
+          "upgradeTo": "615"
+        },
+        "595": {
+          "cve": "CVE-2026-47501",
+          "source": "https://stealthium.io/blog/forgeptr",
+          "upgradeTo": "615"
+        },
+        "610": {
+          "cve": "CVE-2026-47501",
+          "source": "https://stealthium.io/blog/forgeptr",
+          "upgradeTo": "615"
+        }
+      }
     },
     "rocm": {
       "advisory": "https://www.amd.com/en/resources/product-security/bulletin/amd-sb-6028.html",

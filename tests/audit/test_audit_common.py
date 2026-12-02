@@ -13,6 +13,8 @@ import sys
 import unittest
 from pathlib import Path
 
+import pytest
+
 from cmax import audit_profiles
 
 
@@ -2155,9 +2157,9 @@ apply_gpu_check_pod gpu-1 cuda:test
 class HostCheckVirtualizationTests(unittest.TestCase):
     ANCHORS = (
         "# --- Hypervisor security bulletins (read-only, never triggers a PoC) ---",
-        'echo "WORKER_IOMMU_GROUPS=${WORKER_IOMMU_GROUPS}"',
+        'echo "WORKER_PCIE_UNSAFE_GROUPS=$WORKER_PCIE_UNSAFE_GROUPS"',
     )
-    REAL_TOOLS = ("grep", "cat", "find", "wc", "tr", "uname")
+    REAL_TOOLS = ("grep", "cat", "find", "wc", "tr", "uname", "readlink")
     X86 = "printf 'x86_64\\n'"
 
     def tools_dir(self) -> Path:
@@ -2174,6 +2176,7 @@ class HostCheckVirtualizationTests(unittest.TestCase):
         *,
         cpuinfo: str | None = None,
         kvm_device: bool = False,
+        virtio_serial: bool = False,
         nested: str | None = None,
     ) -> Path:
         root = Path(tempfile.mkdtemp())
@@ -2184,6 +2187,9 @@ class HostCheckVirtualizationTests(unittest.TestCase):
         if kvm_device:
             (root / "dev").mkdir(parents=True, exist_ok=True)
             (root / "dev" / "kvm").write_text("")
+        if virtio_serial:
+            (root / "dev" / "virtio-ports").mkdir(parents=True, exist_ok=True)
+            (root / "dev" / "virtio-ports" / "org.qemu.guest_agent.0").write_text("")
         if nested is not None:
             parameters = root / "sys" / "module" / "kvm_intel" / "parameters"
             parameters.mkdir(parents=True)
@@ -2278,6 +2284,31 @@ class HostCheckVirtualizationTests(unittest.TestCase):
         facts = self.run_virt(root)
         self.assertEqual(facts["WORKER_NESTED_ENABLED"], "false")
         self.assertEqual(facts["WORKER_JANUSCAPE_EXPOSED"], "false")
+
+    def test_kvm_guest_with_a_virtio_serial_port_needs_the_host_version(self) -> None:
+        facts = self.run_virt(self.make_root(virtio_serial=True), detect_virt="printf 'kvm\\n'")
+        self.assertEqual(facts["WORKER_VIRTIO_SERIAL"], "true")
+        self.assertEqual(facts["WORKER_QEMU_CVE_2024_3446_STATUS"], "host-version-required")
+
+    def test_pcie_scan_counts_vfio_devices_and_unsafe_groups(self) -> None:
+        for shared, unsafe in ((False, "0"), (True, "1")):
+            root = self.make_root()
+            pci = root / "sys/bus/pci"
+            group = root / "sys/kernel/iommu_groups/5"
+            for name, driver in (("0000:01:00.0", "vfio-pci"), ("0000:02:00.0", "nvidia"))[: 1 + shared]:
+                device = pci / "devices" / name
+                (pci / "drivers" / driver).mkdir(parents=True, exist_ok=True)
+                (group / "devices").mkdir(parents=True, exist_ok=True)
+                device.mkdir(parents=True)
+                (device / "vendor").write_text("0x10de\n")
+                (device / "device").write_text("0x26b9\n")
+                (device / "driver").symlink_to(pci / "drivers" / driver)
+                (device / "iommu_group").symlink_to(group)
+                (group / "devices" / name).symlink_to(device)
+            facts = self.run_virt(root)
+            self.assertEqual(facts["WORKER_PCIE_SCAN_COMPLETE"], "true")
+            self.assertEqual(facts["WORKER_PCIE_VFIO_DEVICES"], "1")
+            self.assertEqual(facts["WORKER_PCIE_UNSAFE_GROUPS"], unsafe)
 
 
 class HostCheckGpuInventoryTests(unittest.TestCase):
@@ -2419,6 +2450,124 @@ class BuildSecurityAuditGpuAbsenceTests(unittest.TestCase):
     def test_a_check_without_the_keys_keeps_the_driver_unknown(self) -> None:
         security = self.build_security("WORKER_SECURITY_NIC_INVENTORY_COMPLETE=true")
         self.assertEqual(security["nvidiaDriver"]["status"], "unknown")
+
+
+def source_common(script: str, **kwargs) -> bashtest.BashRun:
+    run = bashtest.run_bash(f'source "{COMMON_PATH}"\n{script}', **kwargs)
+    assert run.returncode == 0, run.stderr
+    return run
+
+
+@pytest.mark.parametrize(
+    "value, lowered", [("NEEDED", "needed"), ("Pending", "pending"), ("n/a", "n/a"), ("", "")]
+)
+def test_audit_to_lower_avoids_bash4_expansion(value, lowered):
+    run = bashtest.run_bash(bashtest.extract_function(COMMON_PATH, "audit_to_lower") + f"\naudit_to_lower {value!r}")
+    assert run.returncode == 0, run.stderr
+    assert run.stdout == lowered
+
+
+@pytest.mark.parametrize(
+    "output, failed",
+    [
+        ("pyxis: imported docker image\nworker: /bin/true completed", "false"),
+        ("error: pyxis: container start failed with error code: 1", "true"),
+        ("error: pyxis: couldn't start container", "true"),
+        ("error: pyxis: failed to import docker image", "true"),
+        ("enroot-nsenter: failed to create user namespace: Permission denied", "true"),
+        ("enroot-aufs2ovlfs: failed to create ovlfs whiteout: Operation not permitted", "true"),
+    ],
+)
+def test_pyxis_output_with_a_zero_exit_can_still_fail(output, failed):
+    run = source_common('pyxis_check_output_has_failure "$OUT"', env={"OUT": output})
+    assert run.stdout.strip() == failed
+
+
+def test_pyxis_failure_lines_keep_only_definitive_errors():
+    errors = ["error: pyxis: container start failed with error code: 1", "error: pyxis: couldn't start container"]
+    output = "\n".join(["pyxis: imported docker image", *errors])
+    run = source_common('pyxis_check_failure_lines "$OUT"', env={"OUT": output})
+    assert run.stdout.splitlines() == errors
+
+
+@pytest.mark.parametrize(
+    "env, image",
+    [
+        ({"AMD_GPUS_PRESENT": "true"}, "rocm#image"),
+        ({"AMD_GPUS_PRESENT": "false"}, "ngc#image"),
+        ({"AMD_GPUS_PRESENT": "true", "CLUSTERMAX_PYXIS_CHECK_IMAGE": "custom#check"}, "custom#check"),
+    ],
+)
+def test_pyxis_check_image_follows_the_gpu_vendor(env, image):
+    env = {"CLUSTERMAX_CONTAINER_ROCM_PYTORCH": "rocm#image", "CLUSTERMAX_CONTAINER_NGC_PYTORCH": "ngc#image", **env}
+    run = bashtest.run_bash(
+        bashtest.extract_function(COMMON_PATH, "select_pyxis_check_image") + "\nselect_pyxis_check_image", env=env
+    )
+    assert run.returncode == 0, run.stderr
+    assert run.stdout.strip() == image
+
+
+@pytest.mark.parametrize("cli, partition, code", [("true", "gpu", 0), ("true", "", 1), ("false", "gpu", 1)])
+def test_pyxis_worker_test_needs_the_cli_and_a_gpu_partition(cli, partition, code):
+    run = bashtest.run_bash(f'source "{COMMON_PATH}"\npyxis_worker_test_should_run {cli} "{partition}"')
+    assert run.returncode == code, run.stderr
+
+
+def test_worker_mount_namespace_is_recorded_as_findmnt_json():
+    inventory = {"filesystems": [{"source": "/dev/sda[/var/lib/slurm]", "target": "/etc/slurm", "fstype": "ext4", "options": "rw"}]}
+    payload = json.dumps(inventory, separators=(",", ":"))
+    run = bashtest.run_bash(
+        bashtest.extract_function(HOST_CHECK_PATH, "collect_slurm_mount_namespace")
+        + "\ncollect_slurm_mount_namespace",
+        stubs={"findmnt": f"printf '%s\\n' '{payload}'"},
+    )
+    assert run.returncode == 0, run.stderr
+    assert json.loads(run.stdout.removeprefix("WORKER_MOUNTS_JSON=")) == inventory
+
+
+@pytest.mark.parametrize("points", [(5,), (4, 5)])
+def test_kubernetes_node_info_supplies_the_kernel_when_host_check_fails(points):
+    nodes = {"items": [
+        {"status": {"nodeInfo": {"kernelVersion": "5.15.0-185-generic", "osImage": f"Ubuntu 22.04.{p} LTS"}}}
+        for p in points
+    ]}
+    run = source_common(
+        "HP_GUEST_KERNEL_RUNNING=unknown HP_OS_ID=unknown HP_OS_VERSION_ID=unknown\n"
+        'apply_k8s_nodeinfo_kernel_fallback "$NODES_JSON"\n'
+        'printf "%s\\n" "$HP_GUEST_KERNEL_RUNNING" "$HP_OS_ID" "$HP_OS_VERSION_ID"\n',
+        env={"NODES_JSON": json.dumps(nodes)},
+    )
+    assert run.stdout.splitlines() == ["5.15.0-185-generic", "ubuntu", "22.04"]
+
+
+EXPORTER_PODS = json.dumps({"items": [
+    {"metadata": {"name": "slurm-worker-gpu-0"}, "spec": {"nodeName": "gpu-node-1", "containers": [
+        {"name": "slurmd", "image": "ghcr.io/slinkyproject/slurmd:25.05"}]}},
+    {"metadata": {"name": "nvidia-dcgm-exporter-abcde"}, "spec": {"nodeName": "gpu-node-1", "containers": [
+        {"name": "nvidia-dcgm-exporter", "image": "nvcr.io/nvidia/k8s/dcgm-exporter:4.5.1-4.8.0-ubuntu22.04"}]}},
+]})
+
+
+@pytest.mark.parametrize(
+    "slurm_node, kubectl, version",
+    [
+        ("slurm-worker-gpu-0", f"echo '{EXPORTER_PODS}'", "4.8.0"),
+        ("gpu-001", f"echo '{EXPORTER_PODS}'", "unknown"),
+        ("slurm-worker-gpu-0", "exit 1", "unknown"),
+    ],
+)
+def test_slurm_on_kubernetes_reads_the_exporter_tag_through_kubectl(slurm_node, kubectl, version):
+    run = source_common(
+        f'WORKLOAD_DIR="{AUDIT_SCRIPTS}"\ndcgm_exporter_from_kubectl slurm\n'
+        'build_security_version_audit "" 580.159.03 1.19.1 1.3.6 29.4.3 nvidia 13.1\n',
+        stubs={"kubectl": kubectl, "sinfo": f"echo {slurm_node}"},
+    )
+    exporter = json.loads(run.stdout)["dcgmExporter"]
+    assert exporter["version"] == version
+    if version == "unknown":
+        assert exporter["status"] == "unknown" and exporter["versionUnavailableDetail"]
+    else:
+        assert exporter["versionSource"] == "kubectl_image_tag" and exporter["status"] != "unknown"
 
 
 if __name__ == "__main__":

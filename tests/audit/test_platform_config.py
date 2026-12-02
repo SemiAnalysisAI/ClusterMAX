@@ -1977,3 +1977,70 @@ class PlatformCheckEntrypointTests(unittest.TestCase):
             include_scale_out=False,
             include_rdma_iommu=True,
         )
+
+
+SLURM_ONE_NODE = {"SLURM_JOB_ID": "1", "SLURM_NNODES": "1"}
+
+
+def test_a_slurm_host_topology_file_still_starts_the_container_check(tmp_path: Path) -> None:
+    write_bare_metal(tmp_path)
+    write(tmp_path / "etc/nccl/topo.xml", '<system version="1"/>\n')
+    report = collect(tmp_path)
+    container = {"available": True, "topo_file_env": "", "topo_files_readable": [], "completed": True}
+    with mock.patch.object(platform_config, "run_container_check", return_value=container) as run, \
+            mock.patch.object(platform_config, "collect_host", return_value=report), \
+            mock.patch.dict(os.environ, SLURM_ONE_NODE, clear=True), \
+            mock.patch.object(platform_config, "run_slurm_check", return_value=([report], [])):
+        payload = platform_config.run_default_check("slurm")
+    run.assert_called_once()
+    assert run.call_args.kwargs["candidates"] == ["/etc/nccl/topo.xml", platform_config.NCCL_DEFAULT_TOPO_FILE]
+    assert payload["nccl_topo_file"]["container"]["available"] is True
+
+
+# Cloned images can share one kernel hostname.
+def test_scheduler_node_name_keeps_each_iommu_verdict(tmp_path: Path) -> None:
+    reports = []
+    for node, setup, cmdline in (("node-a", write_vm_guest, "intel_iommu=on"), ("node-b", write_bare_metal, "iommu=pt")):
+        root = tmp_path / node
+        setup(root)
+        write(root / "proc/cmdline", f"ro {cmdline}\n")
+        write(root / "proc/sys/kernel/hostname", "localhost\n")
+        if node == "node-a":
+            (root / "sys/class/iommu/dmar0").mkdir(parents=True)
+        write_pci_device(root, "0000:07:00.0", vendor="0x10de", pci_class="0x030200", group="12")
+        reports.append(collect(root, hostname="", env={"SLURMD_NODENAME": node}))
+    folded = platform_config.aggregate_check("vm_iommu", reports, [])
+    assert folded["status"] == "warning"
+    assert {h: v["status"] for h, v in folded["hosts"].items()} == {"node-a": "warning", "node-b": "pass"}
+    assert collect(tmp_path / "node-b", hostname="", env={"NODE_NAME": "node-k"})["host"] == "node-k"
+
+
+def test_an_unread_host_does_not_clear_the_platform_checks(tmp_path: Path) -> None:
+    write_bare_metal(tmp_path)
+    write(tmp_path / "proc/cmdline", "ro iommu=pt\n")
+    write_pci_device(tmp_path, "0000:07:00.0", vendor="0x10de", pci_class="0x030200", group="12")
+    report = collect(tmp_path, hostname="node-0")
+    cap = "checked 1 of 3 GPU nodes due to CLUSTERMAX_AUDIT_K8S_MAX_HOST_CHECKS"
+
+    def build(reports, error):
+        container = {"available": False, "reason_code": "no_host_topo_file"}
+        return platform_config.build_payload(reports=reports, errors=[error], container=container, node_count=3)
+
+    payload = build([report], cap)
+    for key in ("vm_iommu", "arm_smmu_virtualization", "nccl_topo_file", "nccl_ib_qps"):
+        assert (payload[key]["status"], payload[key]["message"]) == ("unknown", cap)
+    warning = platform_config.summary("warning", "full DMA translation", warnings=["IOMMU mode is translated"])
+    warned = build([{**report, "summaries": {**report["summaries"], "vm_iommu": warning}}], cap)["vm_iommu"]
+    assert warned["status"] == "warning" and "full DMA translation" in warned["message"]
+    assert build([report], "no Slurm topology data; the fabric tier count is not known")["vm_iommu"]["status"] == "pass"
+
+
+def test_slurm_command_streams_the_platform_check_source() -> None:
+    reply = subprocess.CompletedProcess([], 0, json.dumps({"host": "gpu-0"}) + "\n", "")
+    with mock.patch.dict(os.environ, SLURM_ONE_NODE, clear=True), \
+            mock.patch.object(platform_config, "run_command", return_value=reply) as run:
+        reports, _ = platform_config.run_slurm_check("slurm")
+    assert [report["host"] for report in reports] == ["gpu-0"]
+    command = run.call_args.args[0]
+    assert "--input=all" in command
+    assert str(Path(platform_config.__file__).resolve()) not in command
