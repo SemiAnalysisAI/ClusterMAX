@@ -1,29 +1,18 @@
 #!/bin/bash
-# Cluster audit script entrypoint.
-#
-# The `cmax audit` command executes this script. It selects one harness
-# collector, runs the audit checks, and writes audit.values.json.
+# Cluster audit entrypoint: runs collector, checks, and writes audit.values.json.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 REPO_ROOT="${CLUSTERMAX_REPO_ROOT:-$(cd "$SCRIPT_DIR/../.." && pwd)}"
 
-# bench's normal launcher exports RESULT_DIR; the audit prologue exports
-# RUN_RESULTS_DIR. plan_audit.py keys off RUN_RESULTS_DIR, so bridge the two.
+# Bridge bench's RESULT_DIR to RUN_RESULTS_DIR for plan_audit.py.
 if [[ -z "${RUN_RESULTS_DIR:-}" && -n "${RESULT_DIR:-}" ]]; then
     export RUN_RESULTS_DIR="$RESULT_DIR"
 fi
 
-tee_to() {
-    local out="$1"
-    [[ -z "$out" ]] && { echo "tee_to: missing path" >&2; return 1; }
-    exec > >(tee "$out") 2>&1
-}
-
 TMPDIR_AUDIT=$(mktemp -d)
-LEGACY_CWD=""
 cleanup() {
-    rm -rf "$TMPDIR_AUDIT" "${LEGACY_CWD:-}"
+    rm -rf "$TMPDIR_AUDIT"
 }
 trap cleanup EXIT
 trap 'trap - INT TERM HUP; cleanup; exit 143' INT TERM HUP
@@ -36,7 +25,7 @@ python3 "$SCRIPT_DIR/plan_audit.py" \
 . "$PLAN_ENV"
 
 mkdir -p "$OUT_DIR"
-tee_to "$OUT_DIR/audit.out"
+exec > >(tee "$OUT_DIR/audit.out") 2>&1
 
 echo "Cluster slug: $SLUG"
 echo "Harness:      $HARNESS"
@@ -59,14 +48,11 @@ AUDIT_JSON=$(<"$AUDIT_JSON_PATH")
 
 python3 "$SCRIPT_DIR/validate_audit.py" "$AUDIT_JSON" "$HARNESS"
 
-# Give checks the worker GPU model that the completed collector observed.
 export CLUSTERMAX_AUDIT_GPU_MODEL
 CLUSTERMAX_AUDIT_GPU_MODEL="$(python3 -c 'import json, sys; print((json.load(open(sys.argv[1])).get("gpus") or {}).get("model") or "")' "$AUDIT_JSON")"
 
 CHECK_DATA_JSON="$TMPDIR_AUDIT/check-data.json"
-# The `─── name ───` shape is the same one print_section uses, so the live
-# progress display in cmax/progress.py reads the phases run.sh owns from the
-# same stream as the collector's own checks.
+# Match print_section's `─── name ───` format so cmax/progress.py parses these phases.
 echo ""
 printf '\033[0;36m─── Audit checks ───\033[0m\n'
 python3 "$SCRIPT_DIR/run_checks.py" \
@@ -84,9 +70,7 @@ python3 "$SCRIPT_DIR/merge_audit.py" \
     "$HARNESS" \
     "$CHECK_DATA_JSON"
 
-# Immediate findings report: surface every detected missing / not-OK component
-# at the end of the run, with evidence, so it can be screenshotted and confronted
-# with the vendor while cluster access is live. Report-only; never fails the run.
+# Report-only findings summary; never fails the run.
 if [[ "${CLUSTERMAX_AUDIT_SCOPE:-full}" == "full" ]]; then
     echo ""
     printf '\033[0;36m─── Audit findings ───\033[0m\n'
