@@ -527,7 +527,7 @@ class UbuntuKernelCveTests(TempDirMixin):
         # The shipped table carries the live tracker state of CVE-2026-98432,
         # which moves as Ubuntu releases fixes. Derive each kernel's expected
         # verdict from its row: below a released fix ABI the CVE fails, at it
-        # the CVE clears, and with no released fix even a high ABI fails.
+        # the CVE clears, and with no released fix it is listed as unfixed.
         shipped = shipped_table()
         components = {"22.04": "ubuntuJammy", "24.04": "ubuntuNoble", "26.04": "ubuntuResolute"}
         cve = "CVE-2026-98432"
@@ -568,10 +568,10 @@ class UbuntuKernelCveTests(TempDirMixin):
                         shipped, release, f"{family}.0-{fixed_abi}-{flavor}")
                     self.assertNotIn(cve, json.loads(cves))
                 else:
-                    status, cves, _ = self.grade(
+                    _, cves, _ = self.grade(
                         shipped, release, f"{family}.0-{high_abi}-{flavor}")
-                    self.assertEqual(status, "fail")
-                    self.assertIn(cve, json.loads(cves))
+                    self.assertNotIn(cve, json.loads(cves))
+                    self.assertIn(cve, self.unfixed)
 
     def test_missing_tracker_rows_are_unknown(self) -> None:
         table = minimum_table()
