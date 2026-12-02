@@ -3321,6 +3321,17 @@ def sync_minimum_table(*, repo: str | None = None) -> bool:
         # only path to a usable table, so it continues with no age minimum.
         installed_generated = None
 
+    reader = minimum_reader(repo)
+
+    def expand(document: Any) -> Any:
+        # Kernel CVE groups are stored once per CVE; compare the graded rows.
+        return reader.expand(document) if reader and isinstance(document, dict) else document
+
+    try:
+        installed_document = expand(installed_document)
+    except (RuntimeError, AttributeError):
+        installed_document = {}
+
     def supports_release_checks(path: Path) -> bool:
         # A newly published client may precede website-table publication. Do
         # not replace its shipped kernel mappings with an otherwise newer table
@@ -3336,8 +3347,8 @@ def sync_minimum_table(*, repo: str | None = None) -> bool:
             "components.containerd",
         )
         try:
-            candidate = json.loads(path.read_text())
-        except (OSError, ValueError):
+            candidate = expand(json.loads(path.read_text()))
+        except (OSError, ValueError, RuntimeError, AttributeError):
             return False
         missing = [
             key for key in requirements

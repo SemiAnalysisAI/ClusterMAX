@@ -534,7 +534,7 @@ def pinned_containerd_table(**changes):
 def pinned_minimum_table(**components):
     """Grade against a table that holds only the given component blocks."""
     table = {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "generated": "2026-01-01T00:00:00Z",
         "components": components,
     }

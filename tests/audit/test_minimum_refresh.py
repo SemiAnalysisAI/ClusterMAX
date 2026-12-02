@@ -973,9 +973,7 @@ class ExtractorTest(unittest.TestCase):
         self.assertEqual(rows["noble"]["linuxIpv4InetOptUafHwe6_17"]["status"], "needed")
 
     def test_shipped_table_has_ipv4_inet_opt_rows(self) -> None:
-        shipped = json.loads(
-            (Path(fr.__file__).resolve().parent / fr.DEFAULT_RELATIVE_PATH).read_text()
-        )
+        shipped = fr.load_table(Path(fr.__file__).resolve().parent / fr.DEFAULT_RELATIVE_PATH)
         for component in ("ubuntuJammy", "ubuntuNoble", "ubuntuResolute"):
             with self.subTest(component=component):
                 packages = shipped["components"][component]["packages"]
@@ -1046,40 +1044,39 @@ class ExtractorTest(unittest.TestCase):
             *(f"{codename}_linux: {state}\n" for codename, state in linux.items()),
         ))
         if cvss3 is not None:
-            self.stub.json_by_url[
-                f"{fr.UBUNTU_OSV_RAW_URL}{cve.split('-')[1]}/UBUNTU-{cve}.json"
-            ] = {"id": f"UBUNTU-{cve}", "severity": [
-                {"type": "CVSS_V4", "score": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N"},
-                {"type": "CVSS_V3", "score": self.CVSS3_VECTORS[cvss3]},
-                {"type": "Ubuntu", "score": priority},
-            ]}
+            self.add_osv_score(cve, priority, cvss3)
+
+    def add_osv_score(self, cve: str, priority: str, cvss3: float) -> None:
+        self.stub.json_by_url[
+            f"{fr.UBUNTU_OSV_RAW_URL}{cve.split('-')[1]}/UBUNTU-{cve}.json"
+        ] = {"id": f"UBUNTU-{cve}", "severity": [
+            {"type": "CVSS_V4", "score": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N"},
+            {"type": "CVSS_V3", "score": self.CVSS3_VECTORS[cvss3]},
+            {"type": "Ubuntu", "score": priority},
+        ]}
 
     def add_unseen_kernel_cve(self) -> None:
+        cve = "CVE-2026-12345"
         self.add_tracker_cve(
-            "CVE-2026-12345", "critical", None, "2026-10-20",
-            {"noble": "needed", "resolute": "pending"},
+            cve, "critical", None, "2026-10-20",
+            {"noble": "needed", "resolute": "pending (7.0.0-43.43)"},
         )
-        self.stub.json_by_url[f"{fr.UBUNTU_CVE_URL}CVE-2026-12345.json"] = {
-            "id": "CVE-2026-12345",
-            "priority": "critical",
+        self.stub.tracker_files[f"active/{cve}"] += (
+            "noble_linux-nvidia: needs-triage\n"
+            "resolute_linux-nvidia: needed\n"
+            "noble_linux-hwe-6.17: not-affected\n"
+        )
+        # The API still shows the untriaged defaults of a new CVE.
+        self.stub.json_by_url[f"{fr.UBUNTU_CVE_URL}{cve}.json"] = {
+            "id": cve,
+            "priority": "medium",
             "notices": [],
             "packages": [
-                {"name": "linux", "statuses": [
-                    {"release_codename": "jammy", "status": "DNE", "description": ""},
-                    {"release_codename": "noble", "status": "needed", "description": ""},
-                    {"release_codename": "resolute", "status": "pending",
-                     "description": "7.0.0-43.43"},
-                ]},
-                {"name": "linux-nvidia", "statuses": [
-                    {"release_codename": "noble", "status": "needs-triage",
-                     "description": ""},
-                    {"release_codename": "resolute", "status": "needed",
-                     "description": ""},
-                ]},
-                {"name": "linux-hwe-6.17", "statuses": [
-                    {"release_codename": "noble", "status": "not-affected",
-                     "description": ""},
-                ]},
+                {"name": name, "statuses": [
+                    {"release_codename": codename, "status": "needs-triage", "description": ""}
+                    for codename in ("noble", "resolute")
+                ]}
+                for name in ("linux", "linux-nvidia", "linux-hwe-6.17")
             ],
         }
 
@@ -1340,6 +1337,7 @@ class ExtractorTest(unittest.TestCase):
                 self.assertIs(entry["discovered"], True)
                 self.assertEqual(entry["cve"], "CVE-2026-12345")
                 self.assertEqual(entry["fixed"], "")
+                self.assertEqual(entry["priority"], "critical")
 
         # The audit grades the new CVE from the table with no client change.
         script = Path(fr.__file__).resolve().parent / "scripts/1-audit/ubuntu_kernel_cves.py"
@@ -1367,10 +1365,8 @@ class ExtractorTest(unittest.TestCase):
             generated=GENERATED, existing=baseline(), fetch=self.stub,
             now=self.DISCOVERY_NOW,
         )
-        # A later scan no longer lists the CVE (out of the window, or a lower
-        # priority). The rebuild keeps the group from the existing table.
-        assert self.stub.tracker_files is not None
-        del self.stub.tracker_files["active/CVE-2026-12345"]
+        # A later scan no longer lists the CVE, because it left the window.
+        # The rebuild keeps the group from the existing table.
         later = datetime(2026, 12, 15, tzinfo=timezone.utc)
         second = fr.build_minimums(
             generated=GENERATED, existing=first, fetch=self.stub, now=later
@@ -1381,6 +1377,36 @@ class ExtractorTest(unittest.TestCase):
         del dropped["components"]["ubuntuNoble"]["packages"]["linuxCve2026_12345"]
         with self.assertRaisesRegex(fr.MinimumRefreshError, "CVE-2026-12345 disappeared"):
             fr.verify(dropped, first)
+
+    def test_a_discovered_kernel_cve_leaves_when_its_priority_drops(self) -> None:
+        self.add_unseen_kernel_cve()
+        first = fr.build_minimums(
+            generated=GENERATED, existing=baseline(), fetch=self.stub,
+            now=self.DISCOVERY_NOW,
+        )
+        later = datetime(2026, 12, 15, tzinfo=timezone.utc)
+        assert self.stub.tracker_files is not None
+        tracker = self.stub.tracker_files["active/CVE-2026-12345"]
+        for priority, cvss3, kept in (("high", 9.8, True), ("high", 7.8, False),
+                                      ("medium", None, False)):
+            with self.subTest(priority=priority, cvss3=cvss3):
+                self.stub.tracker_files["active/CVE-2026-12345"] = tracker.replace(
+                    "Priority: critical", f"Priority: {priority}"
+                )
+                self.stub.json_by_url.pop(
+                    f"{fr.UBUNTU_OSV_RAW_URL}2026/UBUNTU-CVE-2026-12345.json", None
+                )
+                if cvss3 is not None:
+                    self.add_osv_score("CVE-2026-12345", priority, cvss3)
+                self.stub.__dict__.pop("_memo_values", None)
+                second = fr.build_minimums(
+                    generated=GENERATED, existing=first, fetch=self.stub, now=later
+                )
+                packages = second["components"]["ubuntuNoble"]["packages"]
+                self.assertEqual("linuxCve2026_12345" in packages, kept)
+                self.assertEqual(
+                    any(k.startswith("linuxCve2026_12345") for k in packages), kept
+                )
 
     def test_the_table_stays_below_the_client_fetch_limit(self) -> None:
         from cmax import minimum_sync
@@ -2687,9 +2713,9 @@ class PullRequestBodyTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             minimums = Path(temp) / "minimum-versions.json"
             if before is None:
-                before = {"schemaVersion": 1, "components": {"docker": {"minimum": "29.4.2"}}}
+                before = {"schemaVersion": 2, "components": {"docker": {"minimum": "29.4.2"}}}
             if after is None:
-                after = {"schemaVersion": 1, "components": {"docker": {"minimum": "29.4.3"}}}
+                after = {"schemaVersion": 2, "components": {"docker": {"minimum": "29.4.3"}}}
             minimums.write_text(json.dumps(after))
             (Path(temp) / "minimums-before.json").write_text(json.dumps(before))
             (Path(temp) / "new-bulletins.txt").write_text(report)
@@ -2704,8 +2730,14 @@ class PullRequestBodyTest(unittest.TestCase):
             with mock.patch.dict("os.environ", env, clear=False):
                 if found is None:
                     __import__("os").environ.pop("NEW_BULLETINS", None)
-                with redirect_stdout(io.StringIO()):
-                    exec(compile(self.script, "pr-body", "exec"), {"__name__": "__main__"})
+                # The step runs from the repository root, as in Actions.
+                cwd = os.getcwd()
+                os.chdir(Path(__file__).resolve().parents[2])
+                try:
+                    with redirect_stdout(io.StringIO()):
+                        exec(compile(self.script, "pr-body", "exec"), {"__name__": "__main__"})
+                finally:
+                    os.chdir(cwd)
             if summary is not None and (Path(temp) / "summary.md").exists():
                 summary.append((Path(temp) / "summary.md").read_text())
             return (Path(temp) / "pr-body.md").read_text()
@@ -2741,7 +2773,7 @@ class PullRequestBodyTest(unittest.TestCase):
 
         def table(fixed: bool) -> dict:
             packages = {f"linuxIpv4InetOptUafFlavor{index}": row(index, fixed) for index in range(rows)}
-            return {"schemaVersion": 1, "components": {"ubuntuNoble": {"packages": packages}}}
+            return {"schemaVersion": 2, "components": {"ubuntuNoble": {"packages": packages}}}
 
         return table(False), table(released)
 
@@ -2762,9 +2794,9 @@ class PullRequestBodyTest(unittest.TestCase):
         self.assertNotIn("no minimum changed", body)
 
     def test_an_oversized_change_list_moves_to_the_job_summary(self) -> None:
-        before = {"schemaVersion": 1, "components": {"docker": {
+        before = {"schemaVersion": 2, "components": {"docker": {
             f"item{index}": "1" for index in range(3000)}}}
-        after = {"schemaVersion": 1, "components": {"docker": {
+        after = {"schemaVersion": 2, "components": {"docker": {
             f"item{index}": "2" * 20 for index in range(3000)}}}
         summary: list = []
         body = self.body(found="false", report="", before=before, after=after, summary=summary)

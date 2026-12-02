@@ -107,7 +107,7 @@ tools/                       Public-data check script
 
 Grading minimums and vendor advisories are published in the [ClusterMAX minimum-versions table](https://www.clustermax.ai/minimum-versions).
 
-At launch, every live `cmax audit` run fetches the latest machine-readable table from [minimum-versions.json](https://semianalysisai.github.io/ClusterMAX/minimum-versions.json) and caches it in `~/.cache/clustermax/` (or `$XDG_CACHE_HOME/clustermax/`). When offline or when `--no-fetch-minimums` is passed, the CLI grades against the cached or bundled table.
+At launch, every live `cmax audit` run fetches the latest machine-readable table from [minimum-versions.json](https://semianalysisai.github.io/ClusterMAX/minimum-versions.json) and caches it in `~/.cache/clustermax/` (or `$XDG_CACHE_HOME/clustermax/`). When offline or when `--no-fetch-minimums` is passed, the CLI grades against the cached or bundled table. A CLI release that predates the table's schema version keeps its bundled table and asks you to update clustermax.
 
 ## Example YAML plan
 

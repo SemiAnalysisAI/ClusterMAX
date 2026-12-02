@@ -55,7 +55,7 @@ def ubuntu_facts(release="24.04", abi=139, upload=None, signed=False):
 def ubuntu_minimums(tmp_path, monkeypatch):
     # Frozen vendor states, independent of daily refreshes. Released fixes in
     # boundary tests below are synthetic, not a claim of fix availability.
-    data = {"schemaVersion": 1, "components": {
+    data = {"schemaVersion": 2, "components": {
         component: {"packages": {"linuxPwnescape": {
             "cve": pwnescape.CVE, "package": package, "status": state, "fixed": fixed,
         }}}

@@ -39,7 +39,7 @@ def frozen_table(tmp_path, monkeypatch):
     spec = minimum_refresh.LINUX_KERNEL_CVE_SPECS[0]
     policy = minimum_refresh.linux_kernel_cve_minimums(spec, fetch=FrozenFeed())
     table = tmp_path / "minimums.json"
-    table.write_text(json.dumps({"schemaVersion": 1, "components": {spec["key"]: policy}}))
+    table.write_text(json.dumps({"schemaVersion": 2, "components": {spec["key"]: policy}}))
     monkeypatch.setenv(minimum_versions.MINIMUMS_ENV, str(table))
     monkeypatch.setattr(minimum_versions, "_CACHE", None)
 

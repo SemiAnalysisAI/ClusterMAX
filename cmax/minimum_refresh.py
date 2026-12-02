@@ -62,6 +62,7 @@ import bz2
 import copy
 import difflib
 import hashlib
+import importlib.util
 import json
 import logging
 import os
@@ -83,7 +84,14 @@ from typing import Any, Iterator, Sequence
 
 from cmax import runtime_paths
 
-SCHEMA_VERSION = 1
+_reader_spec = importlib.util.spec_from_file_location(
+    "cmax_minimum_versions_reader",
+    Path(__file__).resolve().parent / runtime_paths.MINIMUMS_READER_RELATIVE,
+)
+reader = importlib.util.module_from_spec(_reader_spec)
+_reader_spec.loader.exec_module(reader)
+
+SCHEMA_VERSION = 2
 MAX_AGE_DAYS = 10
 GRACE_PERIOD_DAYS = 3
 
@@ -367,8 +375,9 @@ UBUNTU_KERNEL_EXCLUDED = re.compile(r"linux-riscv(?:-\d+\.\d+)?")
 # carry the NVD CVSS v3 score that the policy needs for a `high` CVE, so that
 # score is read from Canonical's OSV record of the CVE.
 # A CVE that the existing table already carries as discovered
-# stays in the table after it leaves the window or the selection (for example,
-# a lowered priority), so a released fix and its grace record cannot vanish.
+# stays in the table after it leaves the window, so a released fix and its
+# grace record cannot vanish. It is dropped when the tracker lowers its
+# priority, or its CVSS v3 score, below the policy.
 # Published CVEs from before UBUNTU_KERNEL_DISCOVERY_SINCE are not backfilled;
 # a reviewer adds such a CVE as a named spec.
 UBUNTU_CVE_TRACKER_GIT = "https://git.launchpad.net/ubuntu-cve-tracker"
@@ -2886,33 +2895,45 @@ def ubuntu_cve_notices(cve: str, fetch: Fetcher | None = None) -> list[dict]:
     return sorted(found, key=lambda notice: (notice["published"], notice["id"]))
 
 
-def ubuntu_cve_doc(cve: str, fetch: Fetcher | None = None) -> dict:
+def ubuntu_cve_doc(
+    cve: str, fetch: Fetcher | None = None, tracker_first: bool = False
+) -> dict:
     """The Ubuntu tracker record of one CVE, read once per refresh.
 
     The Ubuntu security API is the primary source because it also lists the
     USNs of a CVE. It times out (HTTP 504) on CVEs with a long package list,
     sometimes for days, so the tracker file in the ubuntu-cve-tracker
     repository is the fallback. That record has no USN list, so a fix it
-    reports stays unconfirmed until the API answers again.
+    reports stays unconfirmed until the API answers again. `tracker_first`
+    reads the tracker file first, because the API can lag it by hours on a
+    new CVE and still show the untriaged defaults.
     """
     client = _fetcher(fetch)
+    logger = logging.getLogger(__name__)
+
+    def tracker() -> dict | None:
+        text = ubuntu_tracker_file(cve, fetch=client)
+        record = ubuntu_tracker_record(text) if text else None
+        if record is None or record["id"] != cve:
+            return None
+        # The notice list still dates each fix from its USN. Without it a
+        # fix stays unconfirmed, which is safe but loses the grace start.
+        try:
+            record["notices"] = ubuntu_cve_notices(cve, fetch=client)
+        except MinimumRefreshError as notice_exc:
+            logger.warning("ubuntu: %s", notice_exc)
+        return record
 
     def read() -> dict:
+        if tracker_first and (record := tracker()) is not None:
+            return record
         try:
             doc = client.get_json(f"{UBUNTU_CVE_URL}{cve}.json")
         except MinimumRefreshError as exc:
-            text = ubuntu_tracker_file(cve, fetch=client)
-            record = ubuntu_tracker_record(text) if text else None
-            if record is None or record["id"] != cve:
+            record = None if tracker_first else tracker()
+            if record is None:
                 raise
-            logger = logging.getLogger(__name__)
             logger.warning("ubuntu: %s; using the ubuntu-cve-tracker file of %s", exc, cve)
-            # The notice list still dates each fix from its USN. Without it a
-            # fix stays unconfirmed, which is safe but loses the grace start.
-            try:
-                record["notices"] = ubuntu_cve_notices(cve, fetch=client)
-            except MinimumRefreshError as notice_exc:
-                logger.warning("ubuntu: %s", notice_exc)
             return record
         return doc if isinstance(doc, dict) else {}
 
@@ -2995,6 +3016,25 @@ def known_discovered_kernel_cves(existing: dict | None) -> set[str]:
     return found
 
 
+def ubuntu_kernel_cve_lowered(cve: str, fetch: Fetcher | None = None) -> bool:
+    """True when the tracker now rates a discovered CVE below the discovery policy.
+
+    Only the tracker file decides: the API shows untriaged defaults on new
+    CVEs. A missing tracker file or CVSS v3 score keeps the CVE.
+    """
+    text = ubuntu_tracker_file(cve, fetch=fetch)
+    record = ubuntu_tracker_record(text) if text else None
+    if record is None:
+        return False
+    floor = UBUNTU_KERNEL_DISCOVERY_MIN_CVSS.get(str(record.get("priority") or ""))
+    if floor is None:
+        return True
+    if floor == 0:
+        return False
+    score = ubuntu_osv_cvss3(cve, fetch=fetch)
+    return isinstance(score, (int, float)) and not isinstance(score, bool) and score < floor
+
+
 def ubuntu_discovered_kernel_specs(
     existing: dict | None = None,
     fetch: Fetcher | None = None,
@@ -3004,7 +3044,10 @@ def ubuntu_discovered_kernel_specs(
     named = {spec["cve"] for spec in UBUNTU_KERNEL_CVE_PACKAGES}
     named.update(spec["cve"] for spec in UBUNTU_PACKAGES)
     cves = set(discover_ubuntu_kernel_cves(fetch=fetch, now=now))
-    cves |= known_discovered_kernel_cves(existing)
+    known = sorted(known_discovered_kernel_cves(existing) - cves - named, key=_cve_order)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        lowered = list(pool.map(lambda cve: ubuntu_kernel_cve_lowered(cve, fetch=fetch), known))
+    cves.update(cve for cve, drop in zip(known, lowered) if not drop)
     return tuple(
         {
             "key": ubuntu_discovered_kernel_key(cve),
@@ -3055,6 +3098,10 @@ def ubuntu_minimums(
     def kernel_rows(spec: dict) -> dict[str, dict]:
         # A discovered CVE applies only where the tracker lists the GA
         # `linux` package. A named spec requires that row and fails closed.
+        # The tracker selected a discovered CVE, so its rows read the same
+        # tracker file. This first read sets the record every later row reuses.
+        if spec.get("discovered"):
+            ubuntu_cve_doc(spec["cve"], fetch=memo, tracker_first=True)
         if spec.get("discovered") and not ubuntu_kernel_cve_listed(
             spec["cve"], codename, fetch=memo
         ):
@@ -4085,7 +4132,9 @@ def build_minimums(
         }
     record_minimum_bulletin_dates(doc)
     preserve_confirmed_availability(doc, existing)
-    verify(doc, existing)
+    # Known discovered CVEs missing from the specs had their priority lowered.
+    dropped = known_discovered_kernel_cves(existing) - {spec["cve"] for spec in discovered}
+    verify(doc, existing, dropped=dropped)
     return doc
 
 
@@ -4147,7 +4196,7 @@ def _minimum_downgrades(name: str, label: str, new_map: dict, old_map: dict) -> 
     return problems
 
 
-def verify(doc: dict, existing: dict | None = None) -> None:
+def verify(doc: dict, existing: dict | None = None, dropped: set[str] = frozenset()) -> None:
     """Fail closed on any component that lost its data.
 
     Every component must carry a non-empty minimum, except for the named
@@ -4162,7 +4211,9 @@ def verify(doc: dict, existing: dict | None = None) -> None:
     would turn a vulnerable fleet green, so it is a hard error rather than a
     warning. The rule covers every keyed minimum (driver branches, ConnectX
     firmware trains, Instinct ROCm programs, runc and containerd ladder rungs,
-    release lines) and the single-value `minimum` components.
+    release lines) and the single-value `minimum` components. Only the rows
+    of a `dropped` discovered kernel CVE, whose tracker priority fell below
+    the discovery policy, may leave the table.
     """
     problems: list[str] = []
     old_components = ((existing or {}).get("components") or {})
@@ -4333,6 +4384,8 @@ def verify(doc: dict, existing: dict | None = None) -> None:
                 f"on {block.get('release')}{detail} from {_source_url(block)}"
             )
         for key, old_entry in old_packages.items():
+            if old_entry.get("discovered") is True and old_entry.get("cve") in dropped:
+                continue
             if key not in payload and old_entry.get("fixed"):
                 problems.append(f"{name}.{key}: package disappeared from the rebuild")
             elif (
@@ -4364,7 +4417,7 @@ def verify(doc: dict, existing: dict | None = None) -> None:
 
 def serialize(doc: dict) -> str:
     """Render the table exactly as it is committed, so --check is a clean diff."""
-    return json.dumps(doc, indent=2, sort_keys=True) + "\n"
+    return json.dumps(reader.compact(doc), indent=2, sort_keys=True) + "\n"
 
 
 # ---------------------------------------------------------------------------
@@ -4582,7 +4635,7 @@ def default_minimums_path() -> Path | None:
 
 def load_table(path: Path) -> dict:
     try:
-        return json.loads(path.read_text())
+        return reader.expand(json.loads(path.read_text()))
     except FileNotFoundError as exc:
         raise MinimumRefreshError(f"minimum table is missing: {path}") from exc
     except json.JSONDecodeError as exc:
