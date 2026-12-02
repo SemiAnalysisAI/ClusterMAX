@@ -189,7 +189,8 @@ _PASS_ASSESSMENTS = {
     ),
     "healthChecks.dcgmInstalled": "DCGM is installed.",
     "healthChecks.dcgmSlurm": (
-        "DCGM health checks are wired into the Slurm HealthCheckProgram."
+        "DCGM health failures drain the Slurm node, through the HealthCheckProgram "
+        "or NVSentinel."
     ),
     "access.sudoAvailable": "Passwordless sudo is available to the audited user.",
     "access.userManagement": (

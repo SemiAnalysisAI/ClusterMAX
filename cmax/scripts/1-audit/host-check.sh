@@ -2479,6 +2479,33 @@ echo "WORKER_NHC_PATH=${WORKER_NHC_PATH}"
 echo "WORKER_NHC_CONF_CHECKS=${WORKER_NHC_CONF_CHECKS}"
 fi
 
+# dcgm_watch_state reads health watches on every DCGM group that holds GPUs,
+# because sites often watch their own group and leave group 0 Off. "$@" runs
+# dcgmi. Sets DCGM_WATCH_QUERY (active-watches when the watched groups cover
+# every GPU in any group, else no-watches; failed when nothing could be read),
+# DCGM_WATCH_GROUPS (watched group IDs) and DCGM_WATCH_GPUS (watched/total).
+dcgm_watch_state() {
+    local groups gid ents out all="" seen="" read_any=false
+    DCGM_WATCH_QUERY=failed DCGM_WATCH_GROUPS="" DCGM_WATCH_GPUS=""
+    groups=$("$@" group -l 2>/dev/null) || return 0
+    while IFS=$'\t' read -r gid ents; do
+        all+="$ents,"
+        out=$("$@" health -g "$gid" -f 2>/dev/null) || continue
+        read_any=true
+        grep -qE '\|[[:space:]]*On[[:space:]]*\|' <<< "$out" \
+            && seen+="$ents," DCGM_WATCH_GROUPS+="${DCGM_WATCH_GROUPS:+,}$gid"
+    done < <(awk -F'|' 'function out() { if (id != "" && ents ~ /GPU [0-9]/) print id "\t" ents; id = ""; ents = "" }
+        /-> Group ID/ { out(); id = $3; gsub(/[[:space:]]/, "", id); cont = 0; next }
+        /-> Entities/ { ents = $3; cont = 1; next }
+        cont && NF >= 3 && $2 ~ /^[[:space:]]*$/ { ents = ents "," $3; next }
+        { cont = 0 } END { out() }' <<< "$groups")
+    $read_any || return 0
+    all=$(grep -oE 'GPU [0-9]+' <<< "$all" | sort -u | wc -l)
+    seen=$(grep -oE 'GPU [0-9]+' <<< "$seen" | sort -u | wc -l)
+    DCGM_WATCH_GPUS="${seen}/${all}"
+    if (( all > 0 && seen == all )); then DCGM_WATCH_QUERY=active-watches; else DCGM_WATCH_QUERY=no-watches; fi
+}
+
 if ! security_checks_only && (systemctl is-active dcgm &>/dev/null || pgrep nv-hostengine &>/dev/null); then
     echo "WORKER_DCGM_ACTIVE=true"
 else
@@ -2492,17 +2519,11 @@ if command -v dcgmi &>/dev/null; then
     # for subsystems that may not be deployed (for example the IMEX daemon).
     # A site health checker that polls DCGM health then reports a failure and
     # drains the node. Query the current watch state instead.
-    WORKER_DCGM_WATCH_OUTPUT=$(dcgmi health -g 0 -f 2>/dev/null); DCGM_WATCH_QUERY_RC=$?
-    if [[ $DCGM_WATCH_QUERY_RC -ne 0 ]]; then
-        echo "WORKER_DCGM_HEALTH_OK=false"
-        echo "WORKER_DCGM_HEALTH_QUERY=failed"
-    elif printf '%s\n' "$WORKER_DCGM_WATCH_OUTPUT" | grep -qE '\|[[:space:]]*On[[:space:]]*\|'; then
-        echo "WORKER_DCGM_HEALTH_OK=true"
-        echo "WORKER_DCGM_HEALTH_QUERY=active-watches"
-    else
-        echo "WORKER_DCGM_HEALTH_OK=false"
-        echo "WORKER_DCGM_HEALTH_QUERY=no-watches"
-    fi
+    dcgm_watch_state dcgmi
+    echo "WORKER_DCGM_HEALTH_OK=$([[ $DCGM_WATCH_QUERY == active-watches ]] && echo true || echo false)"
+    echo "WORKER_DCGM_HEALTH_QUERY=${DCGM_WATCH_QUERY}"
+    echo "WORKER_DCGM_HEALTH_GROUPS=${DCGM_WATCH_GROUPS}"
+    echo "WORKER_DCGM_HEALTH_GPUS=${DCGM_WATCH_GPUS}"
     timeout 60 dcgmi diag -r 1 >/dev/null 2>&1
     DCGM_DIAG_R1_RC=$?
     if [[ $DCGM_DIAG_R1_RC -eq 0 ]]; then
