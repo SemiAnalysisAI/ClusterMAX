@@ -2100,12 +2100,12 @@ collect_worker_cuda_home
 NVCC_P=$(which nvcc 2>/dev/null || echo "")
 if [[ -n "$NVCC_P" ]]; then
     echo "WORKER_NVCC_PATH=$NVCC_P"
-    echo "WORKER_NVCC_VERSION=$($NVCC_P --version 2>/dev/null | grep -oP 'release \K[0-9.]+' || echo unknown)"
+    echo "WORKER_NVCC_VERSION=$($NVCC_P --version 2>/dev/null | grep -oP 'release \K[0-9.]+(, V\K[0-9.]+)?' || echo unknown)"
 elif [[ -x /usr/local/cuda/bin/nvcc ]]; then
     # Keep PATH availability distinct from an installed toolkit version. The
     # security policy still needs the latter when an image omitted PATH setup.
     echo "WORKER_NVCC_PATH="
-    echo "WORKER_NVCC_VERSION=$(/usr/local/cuda/bin/nvcc --version 2>/dev/null | grep -oP 'release \K[0-9.]+' || echo unknown)"
+    echo "WORKER_NVCC_VERSION=$(/usr/local/cuda/bin/nvcc --version 2>/dev/null | grep -oP 'release \K[0-9.]+(, V\K[0-9.]+)?' || echo unknown)"
 else
     echo "WORKER_NVCC_PATH="
     echo "WORKER_NVCC_VERSION=not-found"

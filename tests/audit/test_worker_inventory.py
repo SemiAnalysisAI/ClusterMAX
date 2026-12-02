@@ -435,3 +435,26 @@ def test_collectors_distinguish_dcgm_watch_states(collector: str) -> None:
         assert run.returncode == 0, run.stderr
         (message,), = run.calls(printer)
         assert word in message, (collector, query)
+
+
+WORKER_NVCC_SCRIPT = bashtest.extract_block(
+    HOST_CHECK, 'NVCC_P=$(which nvcc', 'echo "WORKER_NVCC_VERSION=not-found"'
+) + "fi\n"
+
+
+@pytest.mark.parametrize(
+    ("banner", "expected"),
+    [
+        ("Cuda compilation tools, release 13.4, V13.4.92", "13.4.92"),
+        ("Cuda compilation tools, release 12.8", "12.8"),
+    ],
+    ids=("build-version", "release-only"),
+)
+def test_worker_nvcc_version_reads_the_build_version(banner: str, expected: str) -> None:
+    run = bashtest.run_bash(
+        WORKER_NVCC_SCRIPT,
+        stubs={"nvcc": f"printf '%s\\n' 'nvcc: NVIDIA (R) Cuda compiler driver' '{banner}'"},
+    )
+
+    assert run.returncode == 0, run.stderr
+    assert f"WORKER_NVCC_VERSION={expected}" in run.stdout.splitlines()
