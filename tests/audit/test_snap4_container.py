@@ -1,4 +1,4 @@
-"""Tests for the BlueField SNAP-4 container read and per-train grade."""
+"""Tests for BlueField SNAP-4 read (virtio-net-check.py) and grade (security_version_audit.py)."""
 
 from __future__ import annotations
 
