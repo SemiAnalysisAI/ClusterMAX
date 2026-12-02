@@ -3086,7 +3086,7 @@ fi
     nvidia_branch_floors=$(nvidia_driver_floors)
 
     outcome=$(check_deadline 120 kubectl exec -n "$ns" "$pod" -- \
-        env "CLUSTERMAX_NVIDIA_BRANCH_FLOORS=$nvidia_branch_floors" \
+        /usr/bin/env "CLUSTERMAX_NVIDIA_BRANCH_FLOORS=$nvidia_branch_floors" \
         bash -c "$script" 2>/dev/null | grep '^WORKER_' || true)
     cleanup_audit_check_pod "$ns" "$pod"
     printf '%s\n' "$outcome"
@@ -3106,7 +3106,7 @@ run_container_check_on_node() {
     [[ -z "$pod" ]] && return 0
 
     outcome=$(check_deadline 180 kubectl exec -n "$ns" "$pod" -i -- \
-        chroot /host env CLUSTERMAX_CONTAINER_RUNTIME_SCOPE=host bash -s \
+        chroot /host /usr/bin/env CLUSTERMAX_CONTAINER_RUNTIME_SCOPE=host bash -s \
         < "$WORKLOAD_DIR/container-check.sh" 2>/dev/null | grep '^WORKER_CONTAINER_' || true)
     cleanup_audit_check_pod "$ns" "$pod"
     printf '%s\n' "$outcome"

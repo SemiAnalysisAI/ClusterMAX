@@ -201,3 +201,29 @@ def test_prolog_timing(start: str, flags: str, expected: str) -> None:
         },
     )
     assert out == expected
+
+
+WORKER_CHECK_BLOCK = bashtest.extract_block(
+    SLURM_SCRIPT,
+    'if [[ -n "$GPU_PARTITION" ]]; then',
+    '        print_info "DCGM active: ${WORKER_DCGM_ACTIVE}"',
+)
+
+
+def test_worker_check_reports_srun_stderr_on_failure(tmp_path) -> None:
+    (tmp_path / "host-check.sh").write_text("echo WORKER_HOSTNAME=node-1\n")
+    out = bash(
+        'print_section() { :; }\nprint_info() { :; }\n'
+        'print_warn() { printf "WARN: %s\\n" "$*"; }\n'
+        'print_detail() { printf "DETAIL: %s\\n" "$*"; }\n'
+        'slurm_job_gpus_per_node() { echo 1; }\n'
+        'nvidia_driver_floors() { echo ""; }\n'
+        'GPU_PARTITION=gpu; WORKER_CHECK_OK=false; AUDIT_SRUN_FLAGS=(); GPU_SRUN_SCOPE_ARGS=(-p gpu)\n'
+        + WORKER_CHECK_BLOCK + "\n    fi\nfi\n",
+        stubs={
+            "srun": 'echo "error: execve(): /home/u/.local/bin/env: Permission denied" >&2; exit 13',
+        },
+        env={"WORKLOAD_DIR": str(tmp_path)},
+    )
+    assert "WARN: srun check failed" in out
+    assert "DETAIL: srun stderr: error: execve(): /home/u/.local/bin/env: Permission denied" in out

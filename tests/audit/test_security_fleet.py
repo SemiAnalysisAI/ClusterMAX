@@ -558,3 +558,59 @@ def test_k8s_security_exec_is_bounded_after_the_pod_exits() -> None:
     run = bashtest.run_bash(snippet, stubs={"kubectl": "sleep 60", "timeout": f'shift; exec {timeout_bin} 1 "$@"'})
     assert run.returncode == 124
     assert run.calls("timeout")[0][0] == "300"
+
+
+def test_slurm_security_fleet_preserves_srun_stderr(tmp_path):
+    workload = tmp_path / "workload"
+    workload.mkdir()
+    (workload / "security_fleet.py").symlink_to(WORKLOAD / "security_fleet.py")
+    (workload / "host-check.sh").write_text("HOST_CHECK\n")
+    (workload / "container-check.sh").write_text("CONTAINER_CHECK\n")
+    functions = "\n".join(
+        [bashtest.extract_function(COMMON_SCRIPT, n) for n in COMMON_HELPERS]
+        + [bashtest.extract_function(SECURITY_SCRIPT, n) for n in SLURM_HELPERS]
+    )
+    srun = (
+        'while [[ $# -gt 0 && "$1" != -w ]]; do shift; done\nNODE="$2"\n'
+        'if [[ "$NODE" == "gpu-2" ]]; then\n'
+        '  echo "error: execve(): /home/u/.local/bin/env: Permission denied" >&2\n'
+        '  exit 13\n'
+        'fi\n'
+        'cat >/dev/null\n'
+        'printf "WORKER_HOSTNAME=%s\\nWORKER_DRIVER_VERSION=580.200.01\\n" "$NODE"\n'
+    )
+    run = bashtest.run_bash(
+        STUBS + 'AUDIT_SRUN_FLAGS=()\n' + functions
+        + '\nSECURITY_HOST_RECORDS=""\nSECURITY_HOST_LIMIT=32\n'
+        + 'collect_slurm_security_host_fleet\n'
+        + 'printf "%s" "$SECURITY_HOST_RECORDS"\n',
+        stubs={
+            "sinfo": "printf 'gpu-1|gpu*|gpu:h100:8\\ngpu-2|gpu|gpu:h100:8\\n'",
+            "scontrol": "true",
+            "srun": srun,
+        },
+        env={
+            "WORKLOAD_DIR": str(workload), "SLURM_JOB_ID": "",
+            "WORKER_HOSTNAME": "gpu-1", "WORKER_CHECK_OUTPUT": SAMPLED,
+            "CLUSTERMAX_AUDIT_SECURITY_CONCURRENCY": "1",
+        },
+    )
+    assert run.returncode == 0, run.stderr
+    records = [json.loads(line) for line in run.stdout.splitlines() if line.strip()]
+    gpu2 = next(r for r in records if r["node"] == "gpu-2")
+    assert gpu2["checked"] is False
+    assert "Permission denied" in gpu2["error"]
+
+
+def test_audit_scripts_use_absolute_usr_bin_env() -> None:
+    import re
+
+    for name in ("cluster-audit-slurm.sh", "security-fleet.sh", "cluster-audit-k8s.sh"):
+        text = (WORKLOAD / name).read_text()
+        for lineno, line in enumerate(text.splitlines(), 1):
+            stripped = line.lstrip()
+            if stripped.startswith("#"):
+                continue
+            assert not re.search(r'(?:^|\s|chroot\s+/host\s+)env\s+(?:-u\s|[A-Z_]+=|"[A-Z_]+=)', line), (
+                f"{name}:{lineno} uses bare env instead of /usr/bin/env: {line.strip()}"
+            )
