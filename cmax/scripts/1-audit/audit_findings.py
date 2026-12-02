@@ -1536,7 +1536,7 @@ RULES: tuple[Rule, ...] = (
     ),
     Rule(
         "healthChecks.dcgmSlurm",
-        "DCGM is installed but not wired into the Slurm HealthCheckProgram",
+        "DCGM health failures do not drain the Slurm node (no DCGM HealthCheckProgram or NVSentinel)",
         CONFIG,
         _is_false,
         guard=lambda audit: _not_amd_gpu(audit) and _dcgm_installed(audit),

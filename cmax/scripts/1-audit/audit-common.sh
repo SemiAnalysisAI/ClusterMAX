@@ -740,6 +740,64 @@ dcgm_exporter_from_kubectl() {
     return 0
 }
 
+# slurm_k8s_worker_dcgm reads DCGM and NVSentinel evidence for one Slurm worker
+# from the Kubernetes API on Slurm on Kubernetes (Slinky, SUNK, Soperator).
+#
+# Usage: slurm_k8s_worker_dcgm <worker hostname>
+#
+# There DCGM runs in its own pod (GPU Operator nvidia-dcgm, or the host engine
+# embedded in dcgm-exporter), so the slurmd container has no dcgmi. The worker
+# is the pod whose name or hostname is the worker hostname; that proves the
+# context is this cluster. Sets K8S_DCGM_POD ("<ns>/<pod>" of a Running DCGM
+# pod on the worker's node), K8S_DCGM_EXEC (true when dcgmi runs in that pod),
+# K8S_NVSENTINEL (true, false, or unknown) and K8S_DCGM_REASON.
+#
+# NVSentinel is true when its gpu-health-monitor runs on the worker's node and
+# fault-quarantine runs without --dry-run=true. Quarantine cordons the node,
+# and the Slurm operator marks a cordoned node DRAIN.
+slurm_k8s_worker_dcgm() {
+    local worker="$1" pods_json node
+    K8S_DCGM_POD="" K8S_DCGM_EXEC=false K8S_NVSENTINEL=unknown K8S_DCGM_REASON=""
+    if ! command -v kubectl >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
+        K8S_DCGM_REASON="kubectl or jq is not installed on the audit host"
+        return 0
+    fi
+    if ! pods_json=$(kubectl get pods --all-namespaces -o json --request-timeout=20s 2>/dev/null) \
+            || [[ -z "$pods_json" ]]; then
+        K8S_DCGM_REASON="kubectl could not list pods because it has no context, no access, or timed out"
+        return 0
+    fi
+    node=$(jq -r --arg w "$worker" '[.items[]? | select(.metadata.name == $w or .spec.hostname == $w)
+        | .spec.nodeName // empty] | first // ""' <<< "$pods_json" 2>/dev/null || true)
+    if [[ -z "$node" ]]; then
+        K8S_DCGM_REASON="the kubectl context has no pod for Slurm worker ${worker}, so it is not proven to be this cluster"
+        return 0
+    fi
+    # Prefer a standalone host engine pod: it ships dcgmi, distroless exporters do not.
+    K8S_DCGM_POD=$(jq -r --arg n "$node" '[.items[]? | select(.spec.nodeName == $n and .status.phase == "Running")
+        | select(.metadata.name | test("(^|-)dcgm(-exporter)?-"; "i") and (test("health-monitor") | not))
+        | {k: (if (.metadata.name | test("exporter"; "i")) then 1 else 0 end),
+           p: "\(.metadata.namespace)/\(.metadata.name)"}] | sort_by(.k) | (first // {}).p // ""' \
+        <<< "$pods_json" 2>/dev/null || true)
+    K8S_NVSENTINEL=$(jq -r --arg n "$node" '
+        def named($x): (.metadata.labels["app.kubernetes.io/name"] // .metadata.name) | startswith($x);
+        [.items[]? | select(.status.phase == "Running")] as $p
+        | ([$p[] | select(.spec.nodeName == $n and named("gpu-health-monitor"))] | length > 0)
+          and ([$p[] | select(named("fault-quarantine"))
+                | select([.spec.containers[]?.args[]?] | index("--dry-run=true") | not)] | length > 0)' \
+        <<< "$pods_json" 2>/dev/null || echo unknown)
+    if [[ -n "$K8S_DCGM_POD" ]] && timeout 30 kubectl exec -n "${K8S_DCGM_POD%%/*}" "${K8S_DCGM_POD#*/}" \
+            --request-timeout=20s -- dcgmi --version >/dev/null 2>&1; then
+        K8S_DCGM_EXEC=true
+    fi
+    return 0
+}
+
+# k8s_dcgmi runs dcgmi in the DCGM pod that slurm_k8s_worker_dcgm found.
+k8s_dcgmi() {
+    timeout "${K8S_DCGMI_TIMEOUT:-60}" kubectl exec -n "${K8S_DCGM_POD%%/*}" "${K8S_DCGM_POD#*/}" -- dcgmi "$@"
+}
+
 # dcgm_version_from_check - the DCGM version the host check already collected.
 #
 # host-check.sh owns the `dcgmi --version` parse and emits WORKER_DCGM_VERSION
@@ -2005,7 +2063,9 @@ ${security_advisory_json}
     "program": "${HEALTH_CHECK_PROGRAM:-none}",
     "interval": "${HEALTH_CHECK_INTERVAL:-0}",
     "dcgmInstalled": ${DCGM_INSTALLED},
+    "dcgmEvidence": "${DCGM_EVIDENCE:-none}",
     "dcgmSlurm": ${DCGM_SLURM},
+    "dcgmSlurmEvidence": "${DCGM_SLURM_EVIDENCE:-none}",
     "dcgmHealthWatchesEnabled": ${DCGM_HEALTH_WATCHES_ENABLED},
     "dcgmDiagnostics": {
       "diagR1": "${DCGM_DIAG_R1}",

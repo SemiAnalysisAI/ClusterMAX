@@ -2595,5 +2595,62 @@ def test_slurm_on_kubernetes_reads_the_exporter_tag_through_kubectl(slurm_node, 
         assert exporter["versionSource"] == "kubectl_image_tag" and exporter["status"] != "unknown"
 
 
+def _pod(name, node, phase="Running", hostname=None, labels=None, args=None):
+    spec = {"nodeName": node, "containers": [{"name": "c", "image": "i", **({"args": args} if args else {})}]}
+    if hostname:
+        spec["hostname"] = hostname
+    return {"metadata": {"name": name, "namespace": "ns", "labels": labels or {}},
+            "spec": spec, "status": {"phase": phase}}
+
+
+WORKER = _pod("slurm-worker-0", "gpu-node-1", hostname="h100-001")
+MONITOR = _pod("gpu-health-monitor-dcgm-4.x-abcde", "gpu-node-1",
+               labels={"app.kubernetes.io/name": "gpu-health-monitor"})
+QUARANTINE = _pod("fault-quarantine-6d9f", "cpu-node-1", args=["--dry-run=false"])
+
+
+def _worker_dcgm(pods, exec_rc=1, worker="h100-001"):
+    stub = f'[[ "$1" == exec ]] && exit {exec_rc}; printf "%s" "$PODS"'
+    run = source_common(
+        f'slurm_k8s_worker_dcgm {worker}\n'
+        'printf "%s\\n" "$K8S_DCGM_POD" "$K8S_DCGM_EXEC" "$K8S_NVSENTINEL" "$K8S_DCGM_REASON"\n',
+        stubs={"kubectl": stub}, env={"PODS": json.dumps({"items": pods})},
+    )
+    return run.stdout.split("\n")[:4]
+
+
+@pytest.mark.parametrize(
+    "pods, exec_rc, expected",
+    [
+        ([WORKER, _pod("dcgm-exporter-x1", "gpu-node-1")], 127, ["ns/dcgm-exporter-x1", "false"]),
+        ([WORKER, _pod("nvidia-dcgm-exporter-x1", "gpu-node-1"), _pod("nvidia-dcgm-x2", "gpu-node-1"), MONITOR],
+         0, ["ns/nvidia-dcgm-x2", "true"]),
+        ([WORKER, _pod("dcgm-exporter-x1", "gpu-node-2")], 0, ["", "false"]),
+        ([WORKER, _pod("dcgm-exporter-x1", "gpu-node-1", phase="Pending")], 0, ["", "false"]),
+    ],
+)
+def test_slurm_on_kubernetes_finds_the_dcgm_pod_on_the_worker_node(pods, exec_rc, expected):
+    assert _worker_dcgm(pods, exec_rc)[:2] == expected
+
+
+def test_slurm_on_kubernetes_needs_a_pod_for_the_worker():
+    pod, _, nvsentinel, reason = _worker_dcgm([_pod("dcgm-exporter-x1", "gpu-node-1"), MONITOR, QUARANTINE])
+    assert (pod, nvsentinel) == ("", "unknown") and "no pod for Slurm worker h100-001" in reason
+
+
+@pytest.mark.parametrize(
+    "pods, nvsentinel",
+    [
+        ([WORKER, MONITOR, QUARANTINE], "true"),
+        ([WORKER, MONITOR, _pod("fault-quarantine-6d9f", "cpu-node-1", args=["--dry-run=true"])], "false"),
+        ([WORKER, _pod("gpu-health-monitor-dcgm-zz", "gpu-node-2", labels={"app.kubernetes.io/name": "gpu-health-monitor"}),
+          QUARANTINE], "false"),
+        ([WORKER, MONITOR], "false"),
+    ],
+)
+def test_nvsentinel_needs_a_node_monitor_and_live_quarantine(pods, nvsentinel):
+    assert _worker_dcgm(pods)[2] == nvsentinel
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2948,20 +2948,48 @@ DCGM_HEALTH_WATCHES_ENABLED="false"
 DCGM_DIAG_R1="${WORKER_DCGM_DIAG_R1:-untested}"
 DCGM_DIAG_R2="${WORKER_DCGM_DIAG_R2:-untested}"
 
+DCGM_EVIDENCE="none"
+K8S_NVSENTINEL="unknown"
 if [[ "$WORKER_CHECK_OK" == "true" ]]; then
+    # On Slurm on Kubernetes, DCGM and NVSentinel run in pods beside slurmd.
+    slurm_k8s_worker_dcgm "$WORKER_HOSTNAME"
     if [[ "$WORKER_DCGM_VERSION" != "not-found" && -n "$WORKER_DCGM_VERSION" ]]; then
         DCGM_INSTALLED="true"
+        DCGM_EVIDENCE="dcgmi on ${WORKER_HOSTNAME}"
         print_info "dcgmi: Available on compute node ${WORKER_HOSTNAME}"
         print_detail "Version: ${WORKER_DCGM_VERSION}"
+    elif [[ -n "$K8S_DCGM_POD" ]]; then
+        DCGM_INSTALLED="true"
+        DCGM_EVIDENCE="Kubernetes pod ${K8S_DCGM_POD}"
+        print_info "DCGM: Runs in Kubernetes pod ${K8S_DCGM_POD} on the node of ${WORKER_HOSTNAME}"
+        if [[ "${CLUSTERMAX_AUDIT_SCOPE:-full}" == "security" ]]; then
+            WORKER_DCGM_HEALTH_QUERY="skipped" DCGM_DIAG_R1="skipped" DCGM_DIAG_R2="skipped"
+        elif [[ "$K8S_DCGM_EXEC" == "true" ]]; then
+            if K8S_WATCHES=$(K8S_DCGMI_TIMEOUT=30 k8s_dcgmi health -g 0 -f 2>/dev/null); then
+                WORKER_DCGM_HEALTH_QUERY="no-watches"
+                grep -qE '\|[[:space:]]*On[[:space:]]*\|' <<< "$K8S_WATCHES" \
+                    && WORKER_DCGM_HEALTH_OK="true" WORKER_DCGM_HEALTH_QUERY="active-watches"
+            else
+                WORKER_DCGM_HEALTH_QUERY="failed"
+            fi
+            k8s_dcgmi diag -r 1 >/dev/null 2>&1
+            case $? in 0) DCGM_DIAG_R1="pass" ;; 124) DCGM_DIAG_R1="timeout" ;; *) DCGM_DIAG_R1="fail" ;; esac
+            DCGM_DIAG_R2="skipped"
+        else
+            # A distroless exporter has no dcgmi, so watches and diag are unread.
+            WORKER_DCGM_HEALTH_QUERY="unknown" DCGM_DIAG_R1="unknown" DCGM_DIAG_R2="unknown"
+            print_detail "dcgmi cannot run in ${K8S_DCGM_POD}; health watches and diag are unknown"
+        fi
     else
         print_error "DCGM: dcgmi not found on compute node ${WORKER_HOSTNAME}"
         print_detail "Install: sudo apt install datacenter-gpu-manager"
+        print_detail "Kubernetes: ${K8S_DCGM_REASON:-no Running DCGM pod on the node of ${WORKER_HOSTNAME}}"
     fi
 
     if [[ "$WORKER_DCGM_ACTIVE" == "true" ]]; then
         print_info "DCGM service: Active on compute node (dcgm systemd or nv-hostengine running)"
         DCGM_INSTALLED="true"
-    else
+    elif [[ -z "$K8S_DCGM_POD" ]]; then
         [[ "$DCGM_INSTALLED" == "true" ]] && print_warn "DCGM binary found but service NOT active on compute node" \
             || print_error "DCGM service: Not running on compute node"
         print_detail "Start with: sudo systemctl enable --now dcgm"
@@ -2970,6 +2998,8 @@ if [[ "$WORKER_CHECK_OK" == "true" ]]; then
     if [[ "$WORKER_DCGM_HEALTH_OK" == "true" ]]; then
         DCGM_HEALTH_WATCHES_ENABLED="true"
         print_info "DCGM health watches: Active on compute node (dcgmi health -g 0 -f)"
+    elif [[ "${WORKER_DCGM_HEALTH_QUERY:-}" == "unknown" || "${WORKER_DCGM_HEALTH_QUERY:-}" == "skipped" ]]; then
+        DCGM_HEALTH_WATCHES_ENABLED="null"
     elif [[ "${WORKER_DCGM_HEALTH_QUERY:-}" == "failed" ]]; then
         print_warn "DCGM health watches: Could not read watch status on compute node (dcgmi health -g 0 -f failed)"
         print_detail "Check GPU group 0 and the DCGM host engine: dcgmi group -l && dcgmi health -g 0 -f"
@@ -3006,23 +3036,31 @@ else
     fi
 fi
 
-# Check if HealthCheckProgram points to DCGM (scontrol - always valid from head node)
-if [[ "$HEALTH_CHECK_CONFIGURED" == "true" ]]; then
-    if echo "$HEALTH_CHECK_PROGRAM" | grep -qi "dcgm"; then
-        DCGM_SLURM="true"
-        print_info "DCGM integrated with SLURM HealthCheckProgram: ${HEALTH_CHECK_PROGRAM}"
-    elif [[ "${WORKER_HEALTH_PROGRAM_DCGM:-false}" == "true" ]]; then
-        DCGM_SLURM="true"
-        print_info "DCGM integrated with SLURM HealthCheckProgram plugin: ${WORKER_HEALTH_PROGRAM_DCGM_EVIDENCE}"
-    else
-        print_warn "HealthCheckProgram is set but is NOT dcgm-based: ${HEALTH_CHECK_PROGRAM}"
-        print_detail "For GPU health: set HealthCheckProgram=/usr/bin/dcgm-health-check in slurm.conf"
-    fi
+# GPU health failures must drain the Slurm node: a DCGM HealthCheckProgram, or
+# NVSentinel on Slurm on Kubernetes.
+DCGM_SLURM_EVIDENCE="none"
+if [[ "$HEALTH_CHECK_CONFIGURED" == "true" ]] && echo "$HEALTH_CHECK_PROGRAM" | grep -qi "dcgm"; then
+    DCGM_SLURM="true"
+    DCGM_SLURM_EVIDENCE="HealthCheckProgram ${HEALTH_CHECK_PROGRAM}"
+    print_info "DCGM integrated with SLURM HealthCheckProgram: ${HEALTH_CHECK_PROGRAM}"
+elif [[ "$HEALTH_CHECK_CONFIGURED" == "true" && "${WORKER_HEALTH_PROGRAM_DCGM:-false}" == "true" ]]; then
+    DCGM_SLURM="true"
+    DCGM_SLURM_EVIDENCE="HealthCheckProgram plugin ${WORKER_HEALTH_PROGRAM_DCGM_EVIDENCE}"
+    print_info "DCGM integrated with SLURM HealthCheckProgram plugin: ${WORKER_HEALTH_PROGRAM_DCGM_EVIDENCE}"
+elif [[ "$K8S_NVSENTINEL" == "true" ]]; then
+    DCGM_SLURM="true"
+    DCGM_SLURM_EVIDENCE="NVSentinel"
+    print_info "DCGM health drains the node through NVSentinel (gpu-health-monitor on the worker node, fault-quarantine live)"
+elif [[ "$HEALTH_CHECK_CONFIGURED" == "true" ]]; then
+    print_warn "HealthCheckProgram is set but is NOT dcgm-based: ${HEALTH_CHECK_PROGRAM}"
+    print_detail "For GPU health: set HealthCheckProgram=/usr/bin/dcgm-health-check in slurm.conf"
+    print_detail "On Slurm on Kubernetes, NVSentinel with fault-quarantine also meets this check"
 else
     print_error "HealthCheckProgram not set - DCGM health checks not integrated with SLURM"
     print_detail "Unhealthy GPUs will NOT be automatically drained from the cluster"
     print_detail "Set in slurm.conf: HealthCheckProgram=/usr/bin/dcgm-health-check"
     print_detail "              and: HealthCheckInterval=30"
+    print_detail "On Slurm on Kubernetes, NVSentinel with fault-quarantine also meets this check"
 fi
 
 # Prolog/Epilog
