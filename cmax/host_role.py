@@ -1,17 +1,4 @@
-"""Find the role of this host in a Slurm or Kubernetes cluster.
-
-The target says what a command runs against. The host role says where the
-command runs. A standalone run on a cluster node covers only that node, and a
-Slurm run from a compute node starts work from a job instead of a login node.
-`confirm` asks about these runs before any work starts, unless the operator
-already accepted them.
-
-The guard is not specific to the audit. Every cmax command that runs against
-a target declares a host role policy in the CLI (see `cmax.cli`), and
-`cmax.target_selection.prepare_target` calls `confirm` for it. A new command
-gets the same checks, wording, and `--run-here` option without code
-of its own.
-"""
+"""Detect whether this host is a Slurm or Kubernetes cluster node and guard mismatched targets."""
 
 from __future__ import annotations
 

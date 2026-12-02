@@ -101,7 +101,6 @@ def run(
     )
     if returncode:
         progress.print_failure_tail(output)
-    if returncode:
         raise AuditError(f"audit failed with exit {returncode}; results: {audit_dir}")
 
     values_path = audit_dir / "audit.values.json"

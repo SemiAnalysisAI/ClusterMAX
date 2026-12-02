@@ -1,34 +1,4 @@
-"""Startup banner for the ClusterMAX command line interface.
-
-The CLI opens straight into a check list or a progress region, so a long
-campaign gives an operator no visual mark for where one invocation starts.
-A screenshot of a mid-run terminal therefore does not show which tool produced
-it. This module draws the SemiAnalysis mark and the product name once at the
-top of a run.
-
-Three things degrade independently, because a banner must never be the reason a
-run fails or a terminal wraps into noise.
-
-Width. `select_font` picks the widest wordmark the terminal can fit, and the
-mark is added only when the terminal can also hold the mark, the gap, and the
-wordmark together. A terminal too narrow for any font gets the plain word.
-
-Encoding. `Theme.encodable` in `cmax/progress.py` exists because one code point
-outside the terminal's range raises UnicodeEncodeError on write and takes the
-display down. The block wordmark and the mark are offered only when the stream
-reports a UTF encoding, and `ASCII_FONT` covers every other terminal.
-
-Color depth. `Ink.codes` in `cmax/logo.py` sends a 24-bit sequence only to a
-terminal that advertises truecolor, because a terminal that cannot read one
-prints its digits as text across the art.
-
-The mark itself lives in `cmax/logo.py`. This module owns the wordmark fonts
-and the composition of the two.
-
-Every letter in a font is a fixed cell of `Font.width` columns and `Font.height`
-rows. `cmax/test_banner.py` checks the dimensions and characters of composed
-output so a malformed glyph cannot shift the wordmark.
-"""
+"""Startup banner for the ClusterMAX CLI (degrades gracefully across width, encoding, and color depth)."""
 
 from __future__ import annotations
 
@@ -52,15 +22,7 @@ STARTUP_PRAYER = (
     "Amen.",
 )
 
-# The SemiAnalysis brand gold. `dashboard/STYLING-STACK.md` names it SA Amber,
-# and `dashboard/src/app/globals.css` sets the same value as the dashboard
-# `--primary` and `--tier-gold` tokens. The wordmark therefore matches the
-# product's own color rather than defining a second one.
-#
-# The 16-color stand-in is bold yellow. The progress display gives yellow the
-# warning meaning in `color_status_text`, and that overlap cannot be avoided at
-# 16 colors. The banner carries no status, and it sits above the report rather
-# than inside it.
+# SA Amber brand gold (bold yellow in 16-color terminals).
 GOLD = Ink(
     name="SA Amber",
     hex="#E8A830",

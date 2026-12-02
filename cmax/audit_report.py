@@ -626,6 +626,10 @@ def _unverified_recommendation(audit: dict[str, Any], key: str) -> str:
     return _UNVERIFIED_RECOMMENDATIONS[key]
 
 
+def _display_bool(value: Any) -> str:
+    return str(value).lower() if isinstance(value, bool) else str(value)
+
+
 def _version_observation(audit: dict[str, Any], key: str, value: Any) -> Any:
     """Show the evidence that lets an operator interpret each check."""
     if key == "containers.pyxisRuntimeWorks":
@@ -661,10 +665,6 @@ def _version_observation(audit: dict[str, Any], key: str, value: Any) -> Any:
     if key == "containers.nvidiaContainerToolkit":
         installed = f"installed={str(value).lower()}"
         if value is not True and str(value).strip().lower() != "true":
-            # A version on a not-installed observation is noise: there is no
-            # package the version could describe, and the collector's
-            # placeholder rendered as a literal "version=unknown" beside the
-            # finding that already says the toolkit is missing.
             return installed
         version = _nested(audit, "containers.nvidiaContainerToolkitVersion")
         return f"{installed}; version={version if version is not None else 'unknown'}"
@@ -700,14 +700,8 @@ def _version_observation(audit: dict[str, Any], key: str, value: Any) -> Any:
     if key == "security.januscape.status":
         januscape = _nested(audit, "security.januscape")
         if isinstance(januscape, dict):
-            def display(field: str) -> str:
-                observed = januscape.get(field, "unknown")
-                if isinstance(observed, bool):
-                    return str(observed).lower()
-                return str(observed)
-
             return "; ".join(
-                f"{label}={display(field)}"
+                f"{label}={_display_bool(januscape.get(field, 'unknown'))}"
                 for label, field in (
                     ("CPU virtualization exposed", "cpuVirtualizationExposed"),
                     ("KVM device exposed", "kvmDeviceExposed"),
@@ -796,14 +790,11 @@ def _version_observation(audit: dict[str, Any], key: str, value: Any) -> Any:
                 "internalCpuRshim", "rshimRestricted", "rshimDeviceNode", "tmfifoNet0",
             )):
                 return str(evidence.get("status", "unknown"))
-            def dpu_display(field: str) -> str:
-                value = evidence.get(field, "unknown")
-                return str(value).lower() if isinstance(value, bool) else str(value)
             return (
                 f"INTERNAL_CPU_RSHIM={evidence.get('internalCpuRshim', 'unknown')}; "
-                f"RShim restricted={dpu_display('rshimRestricted')}; "
-                f"/dev/rshim0={dpu_display('rshimDeviceNode')}; "
-                f"tmfifo_net0={dpu_display('tmfifoNet0')}; "
+                f"RShim restricted={_display_bool(evidence.get('rshimRestricted', 'unknown'))}; "
+                f"/dev/rshim0={_display_bool(evidence.get('rshimDeviceNode', 'unknown'))}; "
+                f"tmfifo_net0={_display_bool(evidence.get('tmfifoNet0', 'unknown'))}; "
                 f"basis={evidence.get('findingBasis', 'unknown')}"
             )
     if key == "security.fragnesia.status":
@@ -858,13 +849,7 @@ def _version_observation(audit: dict[str, Any], key: str, value: Any) -> Any:
     if observed is None:
         devices = source.get("devices")
         if isinstance(devices, list):
-            # Per-device readings stay labelled so a multi-NIC host remains
-            # attributable. The collector pads a failed read with an entry
-            # whose device and version are both "unknown"; rendering that
-            # produced the literal "unknown unknown", which reads as if a
-            # version had been observed. An all-placeholder list means no
-            # device was actually read, and an empty list means a completed
-            # scan found nothing to grade.
+            # Drop placeholder entries where both device and version are "unknown".
             def _field(entry: dict[str, Any], name: str) -> str:
                 text = str(entry.get(name) or "").strip()
                 return text or "unknown"
@@ -1439,17 +1424,7 @@ def evaluate(
             if rule.guard is None or rule.guard(audit)
         ]
         if matched and not failing:
-            # The finding rules suppress a matched failing value for one of
-            # three reasons, and the report must not present them alike: the
-            # check does not apply to this hardware or configuration (skip it
-            # as not applicable, not as unverified), sibling evidence already
-            # proves the checked property (a pass, naming that evidence), or
-            # the check never produced a verdict (an unverified skip). The
-            # classification reads only the audit blob and the rule key -
-            # never the profile - so both audit commands render a suppressed
-            # value identically and the subset property holds. Do not drop the
-            # check either: an operator comparing profiles must see the same
-            # check set.
+            # Classify suppressed matches as verified_ok, not_applicable, or unverified.
             classify = getattr(findings, "classify_suppression", None)
             kind, reason = (
                 classify(key, audit) if classify is not None else ("unverified", "")

@@ -1,34 +1,4 @@
-"""Bounded, read-only observability-backend isolation check for the security audit.
-
-This is the operator-host counterpart to the in-pod check used by the
-`tenant-observability-backend-isolation` diagnostic. It ships inside the `cmax`
-package so the checkout-free `cmax audit security` can run it.
-
-Given one or more monitoring backend URLs (a Grafana or a Prometheus-compatible
-datastore) plus optional credentials from the environment, it checks whether the
-backend enforces tenancy on the query path or exposes every tenant's data. The
-motivating failure mode: a dashboard filters each customer client-side while the
-underlying store applies no per-tenant query enforcement, so any authenticated
-tenant reads all tenants' series. `cmax.obs_discovery` supplies the URLs when the
-operator has not named any.
-
-The check also reports two facts an operator needs in order to act on a result,
-both read from responses it already collects:
-
-- the backend PRODUCT (Prometheus, Thanos, VictoriaMetrics, Grafana Mimir,
-  Cortex, Grafana), from `/api/v1/status/buildinfo` or `/-/healthy`;
-- the AUTHENTICATION SCHEME that guards the query path (basic, bearer, a
-  single-sign-on proxy redirect, or none), from the `WWW-Authenticate` or
-  `Location` response header.
-
-SAFETY / PRIVACY:
-- Read-only. Bounded GETs only; never writes, deletes, or POSTs. The admin check
-  reads the HTTP status of a GET against the delete endpoint and never invokes it.
-- The returned summary is SANITIZED: it reports COUNTS and booleans only (e.g.
-  "34 distinct account values visible"), never the label values themselves, so a
-  security report can be shared without leaking other tenants' identities.
-- HTTPS uses the host trust store and verifies the certificate and hostname.
-"""
+"""Bounded, read-only, counts-only observability-backend isolation check."""
 
 from __future__ import annotations
 
@@ -55,33 +25,17 @@ GRAFANA_DATASOURCES = "/api/datasources"
 TENANT_LABEL_KEYS = ("account", "org_id", "tenant", "project", "namespace")
 
 MAX_TARGETS = 8
-# Covers MAX_TARGETS targets, each with one anonymous pass and up to four
-# credential passes over MAX_DATASOURCES datasources (36 requests per target).
-# A backend that answers every label with a non-guarded error sweeps more and can
-# exceed this; it is then counted in `targets_skipped`, so the result is
-# incomplete rather than a clean pass. Both cases are pinned in test_obs_check.py.
-MAX_REQUESTS = 448
+MAX_REQUESTS = 448  # MAX_TARGETS * (anonymous + up to 4 credentials over MAX_DATASOURCES)
 MAX_DATASOURCES = 2
 REQUEST_TIMEOUT_S = 4.0
-# Time spent on requests that get no answer is bounded separately from the
-# request count, cumulatively across the run. A total-time limit would cut off
-# slow but healthy backends, and a deadline reset by any answer never fires,
-# because every pass opens with requests that do answer. A firewalled tenant
-# whose connections hang until timeout must still finish every target and pass.
+# Bound cumulative unanswered request time separately from request count so slow healthy backends finish.
 DEAD_DIRECT_PATH_REQUESTS = 4  # health, buildinfo, /-/healthy, first label
-# Run-wide allowance: 40 full timeouts.
 MAX_UNANSWERED_REQUESTS = MAX_TARGETS * 5
-# Held as integer milliseconds so the boundary is exact. Each charge is measured
-# wall clock (connect, TLS, teardown), which exceeds REQUEST_TIMEOUT_S, so the
-# allowance carries an overhead factor or it empties before the Nth timeout.
-UNANSWERED_OVERHEAD = 1.5
+UNANSWERED_OVERHEAD = 1.5  # Wall-clock overhead factor (connect, TLS, teardown)
 MAX_UNANSWERED_MS = int(
     MAX_UNANSWERED_REQUESTS * REQUEST_TIMEOUT_S * UNANSWERED_OVERHEAD * 1000
 )
-# Per-target share, refilled for each target, so one hanging backend cannot spend
-# the coverage of the targets after it. It fits one full Grafana proxy sweep of
-# timeouts plus overhead, so a hanging target's anonymous pass always completes
-# and only its escalation is cut short, with `budget_exhausted` set.
+# Per-target share refilled per target so one hanging backend cannot starve later targets.
 MAX_UNANSWERED_PER_TARGET_MS = int(
     MAX_DATASOURCES
     * len(TENANT_LABEL_KEYS)
@@ -89,25 +43,17 @@ MAX_UNANSWERED_PER_TARGET_MS = int(
     * UNANSWERED_OVERHEAD
     * 1000
 )
-# Credentials tried against one guarded endpoint before giving up. Escalation
-# stops at the first TENANT-OWNED credential that reads, so this only bounds the
-# worst case.
 MAX_CREDENTIALS_PER_TARGET = 4
-# Tries reserved for vendor default credentials, which `harvest` appends last, so
-# hosts with many harvested values still try `admin:admin` and the like.
 RESERVED_DEFAULT_TRIES = 2
 DEFAULT_CREDENTIAL_SOURCE = "default"
 OPERATOR_CREDENTIAL_SOURCE = "env"
-# Neither source is evidence of what a tenant holds, so a read by either does not
-# stop the credential sweep. Attribution still reports `process-env`.
 PROCESS_ENV_CREDENTIAL_SOURCE = "process-env"
+# Non-tenant sources do not stop the credential sweep when they read.
 NON_TENANT_CREDENTIAL_SOURCES = frozenset(
     {OPERATOR_CREDENTIAL_SOURCE, PROCESS_ENV_CREDENTIAL_SOURCE}
 )
 
-# Build-information payload tokens that name the backend product. Checked before
-# the Prometheus key shape, because Grafana Mimir, Cortex, and Thanos all serve
-# the Prometheus query API and would otherwise all read as "prometheus".
+# Checked before Prometheus key shape since Mimir, Cortex, and Thanos expose the same query API.
 BUILDINFO_TOKENS: tuple[tuple[str, str], ...] = (
     ("mimir", "mimir"),
     ("cortex", "cortex"),
@@ -116,10 +62,6 @@ BUILDINFO_TOKENS: tuple[tuple[str, str], ...] = (
 )
 PROM_BUILDINFO_KEYS = frozenset({"version", "revision", "goVersion"})
 
-# Authentication schemes that mean the query path is guarded. A guard is correct
-# behavior; it tells the operator which credential reproduces an authenticated
-# read that is not tenant-scoped. `forbidden` is a guard too: a 403 on the query
-# path refused this identity, whether or not it named a scheme.
 GUARDED_SCHEMES = frozenset(
     {"basic", "bearer", "challenge", "oauth-proxy", "login-redirect", "forbidden"}
 )
@@ -162,13 +104,7 @@ def credential_header(kind: str, value: str) -> str:
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """Stop urllib from following redirects, so a guard stays visible.
-
-    A redirect is DATA here. A single-sign-on proxy answers an unauthenticated
-    query with `302` to its own login path. Following that redirect turns the
-    guard into a `200` on a login page, which reads as "no authentication" and
-    hides the scheme the operator needs.
-    """
+    """Disable redirect following so SSO login redirects remain visible as guards."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D102
         return None
@@ -591,15 +527,7 @@ def select_credentials(
 def check_endpoint_escalating(
     base: str, credentials: Sequence[tuple[str, str]], budget: list
 ) -> dict:
-    """Check anonymously first, then retry with each credential until one reads.
-
-    The anonymous pass comes first so an authenticated read is never recorded as an
-    unauthenticated one. Escalation stops at the first tenant-owned credential that
-    reads and records its source label, never its value. A read by a non-tenant
-    source is held and returned only if no tenant-owned source also reads.
-
-    `credentials` is a sequence of `(source_label, header_value)` pairs.
-    """
+    """Check anonymously first, then retry with routed credentials until a tenant credential reads."""
     result = check_endpoint(base, "", budget)
     result["credential_source"] = ""
     if result.get("query_ok"):
@@ -663,12 +591,7 @@ def check(
     credentials_by_target: Mapping[str, Sequence[tuple[str, str]]] | None = None,
     progress: Callable[[str], None] | None = None,
 ) -> dict:
-    """Check backends and return a SANITIZED counts-only summary.
-
-    A credential can be used only for the exact canonical target key that owns
-    it. This prevents a discovered lookalike service from receiving credentials
-    that came from another backend.
-    """
+    """Check backends using per-target routed credentials and return a counts-only summary."""
     routed_credentials = {
         str(target).strip().rstrip("/"): list(credentials)
         for target, credentials in (credentials_by_target or {}).items()

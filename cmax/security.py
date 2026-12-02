@@ -21,20 +21,13 @@ from cmax.yaml_support import load_yaml_module
 PASS = "pass"
 WARNING = "warning"
 CRITICAL = "critical"
-# A criterion that cannot apply to this machine, such as a BlueField check on a
-# host with no BlueField. Reporting it as a pass would credit a provider for
-# hardware it does not have and inflate the passed count on every cluster
-# without the device. It is neither an issue nor a pass, so it is counted and
-# printed on its own.
+# Excluded from pass/fail counts when a check does not apply to this hardware.
 NOT_APPLICABLE = "not_applicable"
 REPO_ENV = "CLUSTERMAX_REPO_ROOT"
 
-# The generated CVE minimum table and its reader ship with the audit workload.
 MINIMUMS_READER_RELATIVE = str(runtime_paths.MINIMUMS_READER_RELATIVE)
 MINIMUMS_TABLE_RELATIVE = str(runtime_paths.MINIMUMS_TABLE_RELATIVE)
-# The reader and the collector scripts read the minimum table from this variable
-# when it holds a path. `sync_minimum_table` sets it for the current process, so
-# the CLI and the collector subprocess grade against the same fetched table.
+# Path override read by both the CLI and collector subprocesses.
 MINIMUMS_ENV = "CLUSTERMAX_MINIMUM_VERSIONS"
 
 
@@ -1048,24 +1041,6 @@ def _ufm(audit: dict[str, Any]) -> tuple[str, str, str]:
     )
 
 
-def _boolean_exposure(
-    path: str, label: str
-) -> Callable[[dict[str, Any]], tuple[str, str, str]]:
-    def evaluate(audit: dict[str, Any]) -> tuple[str, str, str]:
-        value = _get(audit, path)
-        if value is True or str(value).lower() == "true":
-            return CRITICAL, f"{label}=true", f"{label} is exposed to the tenant."
-        if value is False or str(value).lower() == "false":
-            return PASS, f"{label}=false", f"{label} was not exposed to the tenant."
-        return (
-            WARNING,
-            f"{label}={_display(value)}",
-            f"{label} exposure could not be verified.",
-        )
-
-    return evaluate
-
-
 _BMC_PRIVILEGED_ACCESS_MODE = "administrative-privileged-host-root-pod"
 _BMC_PRIVILEGED_EXPOSED = (
     "The in-band BMC/IPMI path was reachable from the privileged audit pod, "
@@ -1078,14 +1053,7 @@ _BMC_PRIVILEGED_EXPOSED = (
 
 
 def _bmc_ipmi(audit: dict[str, Any]) -> tuple[str, str, str]:
-    """Grade BMC/IPMI exposure in light of the context that probed it.
-
-    On Slurm and standalone hosts the probe runs as the tenant user, so an
-    exposed BMC is CRITICAL. On Kubernetes the probe runs only in the
-    privileged host-root audit pod. Root on a bare-metal host is expected to
-    reach the in-band BMC, so there an exposed BMC is a WARNING that defers
-    to privileged-pod admission control.
-    """
+    """Grade BMC/IPMI exposure (CRITICAL for tenant probes, WARNING for privileged k8s pods)."""
     value = _get(audit, "security.bmcIpmi")
     if not isinstance(value, dict):
         return (
@@ -1443,32 +1411,6 @@ def _kubernetes_nodes_proxy(audit: dict[str, Any]) -> tuple[str, str, str]:
     )
 
 
-def _manual_boundary(
-    path: str, label: str
-) -> Callable[[dict[str, Any]], tuple[str, str, str]]:
-    def evaluate(audit: dict[str, Any]) -> tuple[str, str, str]:
-        value = _get(audit, path)
-        if value is True or str(value).lower() == "true":
-            return (
-                WARNING,
-                f"{label}=true",
-                "This isolation boundary is controlled by the physical host and needs provider verification.",
-            )
-        if value is False or str(value).lower() == "false":
-            return (
-                PASS,
-                f"{label}=false",
-                "No additional provider-side verification was requested by the check.",
-            )
-        return (
-            WARNING,
-            f"{label}={_display(value)}",
-            "The provider-side isolation state could not be determined.",
-        )
-
-    return evaluate
-
-
 def _pcie_boundary(audit: dict[str, Any]) -> tuple[str, str, str]:
     evidence = _get(audit, "security.pciePassthrough")
     virt = _get(audit, "security.virtualization")
@@ -1486,11 +1428,7 @@ def _pcie_boundary(audit: dict[str, Any]) -> tuple[str, str, str]:
         f"scope={evidence.get('scope', 'unknown')}"
     )
     if guest is False and type(devices) is int and type(unsafe) is int:
-        # The sampled worker is the physical host, not a guest. When it binds
-        # no VFIO device, no guest consumes a passed-through device on this
-        # target, so an incomplete inventory cannot turn that result into a
-        # warning. A real guest, or a bare-metal host that does bind a VFIO
-        # device, keeps the WARNING path below when its inventory is incomplete.
+        # On a physical host with zero VFIO devices, incomplete inventory stays clean.
         if unsafe > 0:
             return CRITICAL, observed, (
                 "A host VFIO device has no IOMMU group or shares it with a "
@@ -1636,15 +1574,7 @@ def _nvlink_boundary(audit: dict[str, Any]) -> tuple[str, str, str]:
 
 
 def _virtio_net_bluefield(audit: dict[str, Any]) -> tuple[str, str, str]:
-    """Grade the BlueField VIRTIO-Net controller against its release-line minimum.
-
-    The audit already decided this. It reports `exposure` separately from
-    `status` precisely so a consumer does not have to re-derive urgency from a
-    grade: `live` means the controller is running, `latent` means the firmware is
-    installed on a card in NIC mode that a mode change would activate, and
-    `unknown` means the fleet was not cleared. Re-deriving any of that here would
-    put a second opinion next to the audit's own.
-    """
+    """Grade the BlueField VIRTIO-Net controller from the audit's precomputed status and exposure."""
     verdict = _get(audit, "securityVersions.virtioNetBluefield")
     if not isinstance(verdict, dict):
         return (
@@ -1716,12 +1646,7 @@ def _virtio_net_bluefield(audit: dict[str, Any]) -> tuple[str, str, str]:
 
 
 def _snap4_container(audit: dict[str, Any]) -> tuple[str, str, str]:
-    """Grade the BlueField SNAP-4 container against its release-train minimum.
-
-    SNAP-4 runs on the DPU Arm cores, so the audit reads it on the same DPU
-    path as the virtio-net controller. The audit already graded every reading
-    against its own train; this only words the result.
-    """
+    """Grade the BlueField SNAP-4 container from its precomputed status."""
     verdict = _get(audit, "securityVersions.snap4Container")
     if not isinstance(verdict, dict):
         return (
@@ -1767,13 +1692,7 @@ def _snap4_container(audit: dict[str, Any]) -> tuple[str, str, str]:
 
 
 def _dpu_host_isolation(audit: dict[str, Any]) -> tuple[str, str, str]:
-    """Grade whether the host can reach the DPU control plane over RShim.
-
-    RShim is enabled by default, because an out-of-box BlueField assumes a
-    trusted host. On a multi-tenant cluster that assumption does not hold: a
-    tenant with host root reaches the DPU's own Arm cores, which sit outside the
-    hypervisor boundary the tenant is otherwise confined by.
-    """
+    """Grade whether the host can reach the BlueField DPU control plane over RShim."""
     verdict = _get(audit, "securityVersions.dpuHostIsolation")
     if not isinstance(verdict, dict):
         return (
@@ -1830,12 +1749,7 @@ _MINIMUM_READER_CACHE: dict[str, ModuleType | None] = {}
 
 
 def minimum_reader(repo: str | None = None) -> ModuleType | None:
-    """Return the generated minimum table reader, or None when it is unavailable.
-
-    `minimum_versions.py` ships inside the audit workload, so it is loaded by
-    path from the resolved runtime root rather than imported as a package. The
-    result is cached because every audit reads the table several times.
-    """
+    """Return the cached minimum_versions module from the runtime root, or None."""
     try:
         root = find_runtime_root(repo)
     except SecurityAuditError:
@@ -1871,11 +1785,7 @@ def minimum_table_path(repo: str | None = None) -> Path:
 
 
 def minimum_component(name: str, repo: str | None = None) -> dict[str, Any]:
-    """Return one component block of the generated minimum table, or {}.
-
-    The minimums are read only through the shipped reader, so the CLI cannot
-    drift from the collector that graded the versions.
-    """
+    """Return one component block of the generated minimum table, or {}."""
     reader = minimum_reader(repo)
     if reader is None:
         return {}
@@ -1889,15 +1799,7 @@ def minimum_component(name: str, repo: str | None = None) -> dict[str, Any]:
 def minimum_freshness(
     *, repo: str | None = None, now: datetime | None = None
 ) -> dict[str, Any]:
-    """Report the age of the generated minimum table this report graded against.
-
-    Freshness is a statement about this tool rather than about the cluster, so
-    it is a report notice and never a graded check: it stays out of `counts()`
-    and out of the exit code, and a provider is never marked down because the
-    daily refresh job stalled. `notice` is None when the table is current; the
-    stale wording comes from `minimum_versions.staleness_message`, so exactly one
-    copy of it exists.
-    """
+    """Report the age and staleness notice for the installed minimum table."""
     state: dict[str, Any] = {
         "generated": None,
         "age_days": None,
@@ -1958,13 +1860,7 @@ def _unassessed_observed(
     reachable: int,
     skipped: int,
 ) -> str:
-    """Describe a partially assessed run without losing the evidence it did gather.
-
-    A measured backend that answered stays visible, and so does a truncated
-    check, because the single sentence has to carry everything the operator needs
-    to separate "this backend passed", "this backend was cut short", and "this
-    backend was never reachable from here".
-    """
+    """Format observed summary for a partially assessed observability run."""
     parts: list[str] = []
     if answered:
         parts.append(f"{answered} of {reachable} assessed backend(s) answered a query")
@@ -1975,11 +1871,7 @@ def _unassessed_observed(
 
 
 def _observability_context(obs: dict[str, Any]) -> str:
-    """Render the backend product, guard, and discovery vantage for the report.
-
-    An operator who must reproduce or escalate a finding needs to know which
-    product answered, what guards it, and how the check found it.
-    """
+    """Render backend product, auth guard, and discovery vantage for the report."""
     parts: list[str] = []
     platforms = obs.get("backend_platforms")
     if not isinstance(platforms, dict) or not platforms:
@@ -1999,16 +1891,7 @@ def _observability_context(obs: dict[str, Any]) -> str:
     return f" [{'; '.join(parts)}]" if parts else ""
 
 def _observability(audit: dict[str, Any]) -> tuple[str, str, str]:
-    """Evaluate the sanitized observability-backend check result.
-
-    Facts live at `security.observability` and are populated by
-    run_security_audit whenever a target was named or discovered. Counts only;
-    the check never records other tenants' identities.
-
-    A PASS needs an ANSWERED query. Reachability alone proves nothing: a backend
-    that refuses every read is reachable, so grading it as enforced tenancy would
-    be a vacuous green check.
-    """
+    """Evaluate sanitized observability-backend check facts under security.observability."""
     obs = _get(audit, "security.observability")
     if not isinstance(obs, dict) or not obs.get("configured"):
         return (
@@ -3243,11 +3126,7 @@ def write_reports(
 
 
 def _minimum_leaves(table: dict[str, Any]) -> dict[str, str]:
-    """Flatten every component minimum to a `dotted.path -> value` mapping.
-
-    Provenance (`source`) is skipped: it changes with every regeneration and
-    says nothing about the graded minimums.
-    """
+    """Flatten component minimums to dotted paths, skipping provenance (`source`)."""
     leaves: dict[str, str] = {}
 
     def walk(prefix: str, node: Any) -> None:
@@ -3278,20 +3157,7 @@ def minimum_changes(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
 
 
 def sync_minimum_table(*, repo: str | None = None) -> bool:
-    """Fetch the published minimum table and grade this run against it.
-
-    Every audit calls this by default on startup, and
-    `--no-fetch-minimums` skips it. This function needs one HTTPS GET request,
-    so it also works for a pip installation, where the installed table is
-    read-only and the upstream generator cannot write.
-
-    Returns True when this run grades against a fetched table.
-
-    This never raises. When the fetch fails, the audit grades against the
-    last successfully fetched table in the cache when that copy is not older
-    than the installed table, and against the installed table otherwise. The
-    warning names the failure and the generated date of the table in use.
-    """
+    """Fetch the published minimum table; fall back to cache or installed copy without raising."""
     try:
         from cmax import minimum_sync
     except ImportError as exc:
@@ -3446,16 +3312,7 @@ def sync_minimum_table(*, repo: str | None = None) -> bool:
 
 
 def refresh_minimum_table(*, repo: str | None = None) -> bool:
-    """Regenerate the installed minimum table from the upstream advisory feeds.
-
-    Opt-in only. The default audit never reaches the network, so a host with no
-    outbound access grades identically and every committed run stays
-    reproducible. Returns True when the table on disk was replaced.
-
-    This never raises. A refresh failure (no generator, no network, a parse
-    error, a fail-closed generator abort, or a read-only install) prints a
-    warning and leaves the committed table in place so the audit still runs.
-    """
+    """Regenerate the installed minimum table from upstream advisory feeds without raising."""
     try:
         path = minimum_table_path(repo)
     except SecurityAuditError as exc:
