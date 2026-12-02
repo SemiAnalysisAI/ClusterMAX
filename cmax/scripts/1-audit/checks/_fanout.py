@@ -8,9 +8,9 @@ import os
 import re
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Optional
 
-PerNode = Callable[[Any], tuple[dict[str, Any] | None, str | None]]
+PerNode = Callable[[Any], "tuple[Optional[dict[str, Any]], Optional[str]]"]
 MAX_K8S_FANOUT_WORKERS = 8
 
 

@@ -2354,8 +2354,13 @@ check_netutil LSPCI lspci -D
 # --- ibhosts for tenant isolation ---
 if command -v ibhosts &>/dev/null; then
     _ibhosts_out=$(ibhosts 2>/dev/null || true)
-    CNT=$(printf '%s' "$_ibhosts_out" | grep -c . || true)
-    SAMPLE=$(printf '%s\n' "$_ibhosts_out" | head -5 | tr '\n' '|' | sed "s/'//g")
+    if [[ -n "$_ibhosts_out" ]]; then
+        CNT=$(printf '%s\n' "$_ibhosts_out" | wc -l | tr -d '[:space:]')
+        SAMPLE=$(printf '%s\n' "$_ibhosts_out" | head -5 | tr '\n' '|' | sed "s/'//g")
+    else
+        CNT=0
+        SAMPLE=""
+    fi
     echo "WORKER_IBHOSTS_COUNT=${CNT:-0}"
     echo "WORKER_IBHOSTS_SAMPLE=$SAMPLE"
 fi
@@ -2476,6 +2481,8 @@ W_NVME_TOTAL=0
 if command -v lsblk &>/dev/null; then
     _nvme_bytes=0
     while IFS= read -r line; do
+        [[ -z "$line" ]] && continue
+        NAME="" TYPE="" SIZE="" MOUNTPOINT="" FSTYPE="" TRAN=""
         eval "$line" 2>/dev/null || continue
         echo "WORKER_BLKDEV_${NAME}=${TYPE}|${SIZE}|${MOUNTPOINT}|${FSTYPE}|${TRAN}"
         if [[ "$NAME" == nvme* ]]; then
@@ -2484,6 +2491,7 @@ if command -v lsblk &>/dev/null; then
             [[ "$SIZE" =~ ^[0-9]+$ ]] && _nvme_bytes=$((_nvme_bytes + SIZE))
         fi
     done < <(lsblk -d -b -o NAME,TYPE,SIZE,MOUNTPOINT,FSTYPE,TRAN -P -n 2>/dev/null)
+    unset NAME TYPE SIZE MOUNTPOINT FSTYPE TRAN
     W_NVME_TOTAL=$(awk -v s="$_nvme_bytes" 'BEGIN {printf "%.0f\n", s/1073741824}')
 fi
 echo "WORKER_NVME_DEVICES=${W_NVME_DEVS}"

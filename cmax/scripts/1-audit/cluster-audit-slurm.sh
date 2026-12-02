@@ -2378,7 +2378,8 @@ if [[ -n "$TOPOLOGY_CONF" && "$TOPOLOGY_CONF" != "(null)" ]]; then
     # Prefer live data from scontrol; fall back to the located topology file.
     TOPO_OUTPUT=""
     TOPO_SOURCE=""
-    if [[ "$SCONTROL_OK" == "true" ]] && TOPO_OUTPUT=$(scontrol show topo 2>/dev/null) && [[ -n "$TOPO_OUTPUT" ]]; then
+    if [[ "$SCONTROL_OK" == "true" ]] && _topo_live=$(scontrol show topo 2>/dev/null); then
+        TOPO_OUTPUT="$_topo_live"
         TOPO_SOURCE="scontrol show topology"
     elif [[ -n "$TOPO_FILE" ]]; then
         TOPO_OUTPUT=$(cat "$TOPO_FILE" 2>/dev/null || echo "")
@@ -3210,10 +3211,11 @@ if [[ -d /etc/sssd ]]; then
     IDP_PROVIDER=$(grep -hE '^id_provider' /etc/sssd/sssd.conf /etc/sssd/conf.d/*.conf 2>/dev/null | head -1 | awk -F= '{print $2}' | tr -d ' ')
     [[ -n "$IDP_PROVIDER" ]] && print_detail "SSSD id_provider: ${IDP_PROVIDER}"
 fi
-PAM_MODS=$(grep -rhE 'pam_oauth2|pam_okta|pam_oidc|pam_google_auth|pam_ldap' /etc/pam.d/ 2>/dev/null | awk '{print $3}' | sort -u | paste -sd,)
-if [[ -n "$PAM_MODS" ]]; then
+_pam_matches=$(grep -rhE 'pam_oauth2|pam_okta|pam_oidc|pam_google_auth|pam_ldap' /etc/pam.d/ 2>/dev/null || true)
+if [[ -n "$_pam_matches" ]]; then
     IDP_DETECTED="true"
     [[ "$IDP_TYPE" == "none" ]] && IDP_TYPE="pam"
+    PAM_MODS=$(awk '$3 != "" {print $3}' <<< "$_pam_matches" | sort -u | paste -sd, -)
     print_info "PAM IDP modules: ${PAM_MODS}"
 fi
 [[ "$IDP_DETECTED" == "false" ]] && print_warn "No external IDP integration detected (local /etc/passwd auth only)"

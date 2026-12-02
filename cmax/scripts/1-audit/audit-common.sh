@@ -213,9 +213,9 @@ apply_k8s_nodeinfo_kernel_fallback() {
     command -v jq >/dev/null 2>&1 || return 0
     parsed=$(printf '%s' "$nodes_json" | jq -r '
         def one: unique | if length == 1 then .[0] else "unknown" end;
-        ([.items[].status.nodeInfo.kernelVersion // empty] | one),
-        ([.items[].status.nodeInfo.osImage // "" | if test("^Ubuntu "; "i") then "ubuntu" else "unknown" end] | one),
-        ([.items[].status.nodeInfo.osImage // "" | if test("^Ubuntu [0-9]+\\.[0-9]+"; "i") then capture("^Ubuntu (?<r>[0-9]+\\.[0-9]+)"; "i").r else "unknown" end] | one)
+        (try ([.items[].status.nodeInfo.kernelVersion // empty | strings] | one | if . == "" then "unknown" else . end) catch "unknown"),
+        (try ([.items[].status.nodeInfo.osImage // "" | if test("^Ubuntu "; "i") then "ubuntu" else "unknown" end] | one) catch "unknown"),
+        (try ([.items[].status.nodeInfo.osImage // "" | if test("^Ubuntu [0-9]+\\.[0-9]+"; "i") then capture("^Ubuntu (?<r>[0-9]+\\.[0-9]+)"; "i").r else "unknown" end] | one) catch "unknown")
     ' 2>/dev/null) || parsed=""
     if [[ -n "$parsed" ]]; then
         {
