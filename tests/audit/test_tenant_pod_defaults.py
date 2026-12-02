@@ -1,9 +1,7 @@
-#!/usr/bin/env python3
 """Tenant pod parsing, admission, manifests, and report integration."""
 
 from __future__ import annotations
 
-import importlib.util
 import os
 import sys
 import unittest
@@ -12,27 +10,13 @@ from unittest import mock
 
 import pytest
 
-from cmax import audit_report, runtime_paths
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bashtest  # noqa: E402
+from cmax import audit_report, runtime_paths  # noqa: E402
 
-SCRIPT_DIR = (
-    Path(__file__).resolve().parents[2]
-    / "cmax" / "scripts" / "1-audit"
-)
-
+SCRIPT_DIR = Path(__file__).resolve().parents[2] / "cmax" / "scripts" / "1-audit"
 CHECK_PATH = SCRIPT_DIR / "checks" / "system" / "tenant_pod_defaults.py"
-
-
-def load_check_module():
-    name = "tenant_pod_defaults_under_test"
-    spec = importlib.util.spec_from_file_location(name, CHECK_PATH)
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-check = load_check_module()
+check = bashtest.load_python_script(CHECK_PATH, "tenant_pod_defaults_under_test")
 REPORT_RUNTIME_ROOT = runtime_paths.package_runtime_root()
 
 STOCK_DEFAULTS_STDOUT = """\
@@ -48,13 +32,8 @@ TENANT_UID=0
 """
 
 EMPTY_TUNED = {
-    "attempted": False,
-    "admitted": False,
-    "ready": False,
-    "reason": "",
-    "node": "",
-    "rdmaResourceRequested": "",
-    "facts": None,
+    "attempted": False, "admitted": False, "ready": False,
+    "reason": "", "node": "", "rdmaResourceRequested": "", "facts": None,
 }
 
 
@@ -62,19 +41,20 @@ def stock_facts():
     return check.pod_facts(check.parse_facts(STOCK_DEFAULTS_STDOUT))
 
 
-def evaluate(default_facts, tuned=EMPTY_TUNED, *, gpu_requested=True, rdma_resources=()):
+def evaluate(default_facts, tuned=EMPTY_TUNED, *, gpu_requested=True, rdma_resources=(), **extra):
     return check.evaluate_checks(
-        default_facts,
-        dict(tuned),
-        gpu_requested=gpu_requested,
-        rdma_resources=list(rdma_resources),
-        memlock_min_mb=65536,
-        shm_min_mb=1024,
+        default_facts, dict(tuned),
+        gpu_requested=gpu_requested, rdma_resources=list(rdma_resources),
+        memlock_min_mb=65536, shm_min_mb=1024, **extra,
     )
 
 
-class ParseFactsTests(unittest.TestCase):
-    def test_parses_stock_defaults(self) -> None:
+def _aggregate(checks, default_pod):
+    return check.aggregate(checks, default_pod=default_pod, tuned=dict(EMPTY_TUNED), errors=[], context={})
+
+
+class ParseAndDecodeTests(unittest.TestCase):
+    def test_parses_stock_defaults_unlimited_and_ignores_noise(self) -> None:
         facts = stock_facts()
         self.assertEqual(facts["memlockHardKb"], "8192")
         self.assertFalse(facts["memlockUnlimited"])
@@ -85,17 +65,9 @@ class ParseFactsTests(unittest.TestCase):
         self.assertEqual(facts["ibUverbsDevices"], 0)
         self.assertFalse(facts["gdrdrvDevice"])
         self.assertEqual(facts["nvidiaDevices"], 8)
+        self.assertEqual(check.parse_facts("noise\nTENANT_SHM_KB=1024\nOTHER=x\n"), {"TENANT_SHM_KB": "1024"})
+        self.assertTrue(check.pod_facts({"TENANT_MEMLOCK_HARD_KB": "unlimited"})["memlockUnlimited"])
 
-    def test_ignores_non_tenant_lines(self) -> None:
-        facts = check.parse_facts("noise\nTENANT_SHM_KB=1024\nOTHER=x\n")
-        self.assertEqual(facts, {"TENANT_SHM_KB": "1024"})
-
-    def test_unlimited_memlock(self) -> None:
-        facts = check.pod_facts({"TENANT_MEMLOCK_HARD_KB": "unlimited"})
-        self.assertTrue(facts["memlockUnlimited"])
-
-
-class DecodeCapsTests(unittest.TestCase):
     def test_capability_masks(self) -> None:
         for mask, expected in (
             ("00000000a80425fb", (False, False, False)),
@@ -111,7 +83,7 @@ class DecodeCapsTests(unittest.TestCase):
 
 
 class NodeScanTests(unittest.TestCase):
-    def test_rdma_resource_discovery(self) -> None:
+    def test_rdma_dra_and_gpu_resource_discovery(self) -> None:
         cases = (
             ("any-node", [
                 {"nvidia.com/gpu": "8"},
@@ -119,128 +91,75 @@ class NodeScanTests(unittest.TestCase):
             ], ["nvidia.com/rdma_ib", "rdma/hca_shared_devices_a"]),
             ("non-rdma-names", [
                 {"vpc.amazonaws.com/efa": "4", "nvidia.com/gpu": "8"},
-                {"nvidia.com/mlnxics": "8"},
-                {"nvidia.com/hostdev": "8"},
-                {"nvidia.com/switchdev": "8"},
-            ], ["nvidia.com/hostdev", "nvidia.com/mlnxics",
-                "nvidia.com/switchdev", "vpc.amazonaws.com/efa"]),
+                {"nvidia.com/mlnxics": "8"}, {"nvidia.com/hostdev": "8"}, {"nvidia.com/switchdev": "8"},
+            ], ["nvidia.com/hostdev", "nvidia.com/mlnxics", "nvidia.com/switchdev", "vpc.amazonaws.com/efa"]),
             ("unrelated", [{"nvidia.com/gpu": "8", "cpu": "128",
                            "hugepages-2Mi": "4Gi", "nvidia.com/mig-1g.10gb": "7"}], []),
             ("zero", [{"rdma/rdma_nic": "0"}], []),
         )
         for name, resources, expected in cases:
             with self.subTest(case=name):
-                nodes = {"items": [
-                    {"status": {"allocatable": values}} for values in resources
-                ]}
+                nodes = {"items": [{"status": {"allocatable": v}} for v in resources]}
                 self.assertEqual(check.cluster_rdma_resources(nodes), expected)
 
-    def test_dra_class_name_filter_matches_public_resource_tokens(self) -> None:
         self.assertEqual(
             check.filter_dra_rdma_class_names(
                 ["mrdma.google.com", "dranet.net", "gpu.dra.net", "gpu.nvidia.com", ""]
             ),
             ["dranet.net", "gpu.dra.net", "mrdma.google.com"],
         )
-
-    def test_gpu_resource_key(self) -> None:
-        for resources, expected in (
-            ({"nvidia.com/gpu": "8"}, "nvidia.com/gpu"),
-            ({"cpu": "128"}, ""),
-        ):
-            with self.subTest(resources=resources):
-                nodes = {"items": [{"status": {"allocatable": resources}}]}
-                self.assertEqual(check.gpu_resource_key(nodes), expected)
+        for resources, expected in (({"nvidia.com/gpu": "8"}, "nvidia.com/gpu"), ({"cpu": "128"}, "")):
+            with self.subTest(gpu=resources):
+                self.assertEqual(check.gpu_resource_key({"items": [{"status": {"allocatable": resources}}]}), expected)
 
 
 class EvaluateChecksTests(unittest.TestCase):
-    def test_memlock_remedies_pass(self) -> None:
+    def test_memlock_and_shm_remedies_pass(self) -> None:
         for remedy in (
             {"memlockHardKb": "unlimited", "memlockUnlimited": True},
             {"capIpcLock": True},
             {"memlockHardKb": str(128 * 1024 * 1024)},
         ):
             with self.subTest(remedy=remedy):
-                facts = {**stock_facts(), **remedy}
-                self.assertEqual(evaluate(facts)["memlock"]["status"], "pass")
+                self.assertEqual(evaluate({**stock_facts(), **remedy})["memlock"]["status"], "pass")
+        self.assertEqual(evaluate({**stock_facts(), "shmMb": 32768})["shm"]["status"], "pass")
 
-    def test_large_shm_passes(self) -> None:
-        facts = stock_facts()
-        facts["shmMb"] = 32768
-        self.assertEqual(evaluate(facts)["shm"]["status"], "pass")
-
-    def test_rdma_devices_requestable_via_tuned_pod(self) -> None:
-        tuned_facts = stock_facts()
-        tuned_facts["ibUverbsDevices"] = 9
+    def test_rdma_device_states(self) -> None:
         tuned = {
-            "attempted": True,
-            "admitted": True,
-            "ready": True,
-            "reason": "",
-            "node": "n1",
+            **EMPTY_TUNED, "attempted": True, "admitted": True, "ready": True, "node": "n1",
             "rdmaResourceRequested": "rdma/hca_shared_devices_a",
-            "facts": tuned_facts,
+            "facts": {**stock_facts(), "ibUverbsDevices": 9},
         }
-        checks = evaluate(stock_facts(), tuned, rdma_resources=["rdma/hca_shared_devices_a"])
-        self.assertEqual(checks["rdmaDevices"]["status"], "requestable")
-
-    def test_rdma_devices_unknown_when_advertised_but_unverified(self) -> None:
-        checks = evaluate(stock_facts(), rdma_resources=["rdma/rdma_nic"])
-        self.assertEqual(checks["rdmaDevices"]["status"], "unknown")
-
-    def test_dra_only_rdma_exposure_is_unknown_not_absent(self) -> None:
-        checks = check.evaluate_checks(
-            stock_facts(),
-            dict(EMPTY_TUNED),
-            gpu_requested=True,
-            rdma_resources=[],
-            memlock_min_mb=65536,
-            shm_min_mb=1024,
-            dra_rdma_classes=["mrdma.google.com"],
+        self.assertEqual(
+            evaluate(stock_facts(), tuned, rdma_resources=["rdma/hca_shared_devices_a"])["rdmaDevices"]["status"],
+            "requestable",
         )
-        self.assertEqual(checks["rdmaDevices"]["status"], "unknown")
-        self.assertIn("mrdma.google.com", checks["rdmaDevices"]["detail"])
-
-    def test_privileged_namespace_voids_the_admission_signal(self) -> None:
-        tuned_facts = stock_facts()
-        tuned_facts["capIpcLock"] = True
-        tuned_facts["shmMb"] = 8192
-        tuned = {
-            "attempted": True,
-            "admitted": True,
-            "ready": True,
-            "reason": "",
-            "node": "n1",
-            "rdmaResourceRequested": "",
-            "facts": tuned_facts,
-        }
-        checks = check.evaluate_checks(
-            stock_facts(),
-            tuned,
-            gpu_requested=True,
-            rdma_resources=[],
-            memlock_min_mb=65536,
-            shm_min_mb=1024,
-            privileged_namespace=True,
+        self.assertEqual(
+            evaluate(stock_facts(), rdma_resources=["rdma/rdma_nic"])["rdmaDevices"]["status"],
+            "unknown",
         )
-        self.assertEqual(checks["tunedPodAdmission"]["status"], "unknown")
-        self.assertIn("privileged pod-security profile", checks["tunedPodAdmission"]["detail"])
+        dra = evaluate(stock_facts(), dra_rdma_classes=["mrdma.google.com"])["rdmaDevices"]
+        self.assertEqual(dra["status"], "unknown")
+        self.assertIn("mrdma.google.com", dra["detail"])
 
     def test_tuned_pod_admission_states(self) -> None:
-        for name, state, fact_updates, status, detail in (
+        for name, state, fact_updates, extra, status, detail in (
             ("denied", {"attempted": True, "reason": "IPC_LOCK forbidden by policy"},
-             None, "warning", "IPC_LOCK forbidden by policy"),
-            ("unschedulable", {"attempted": True, "admitted": True,
-                              "reason": "0/2 nodes available"}, None, "unknown", None),
-            ("effective", {"attempted": True, "admitted": True, "ready": True,
-                           "node": "n1"}, {"capIpcLock": True, "shmMb": 8192}, "pass", None),
-            ("ineffective", {"attempted": True, "admitted": True, "ready": True,
-                             "node": "n1"}, {}, "warning", None),
+             None, {}, "warning", "IPC_LOCK forbidden by policy"),
+            ("unschedulable", {"attempted": True, "admitted": True, "reason": "0/2 nodes available"},
+             None, {}, "unknown", None),
+            ("effective", {"attempted": True, "admitted": True, "ready": True, "node": "n1"},
+             {"capIpcLock": True, "shmMb": 8192}, {}, "pass", None),
+            ("privileged-ns", {"attempted": True, "admitted": True, "ready": True, "node": "n1"},
+             {"capIpcLock": True, "shmMb": 8192}, {"privileged_namespace": True},
+             "unknown", "privileged pod-security profile"),
+            ("ineffective", {"attempted": True, "admitted": True, "ready": True, "node": "n1"},
+             {}, {}, "warning", None),
         ):
             with self.subTest(case=name):
                 facts = None if fact_updates is None else {**stock_facts(), **fact_updates}
                 tuned = {**EMPTY_TUNED, **state, "facts": facts}
-                result = evaluate(stock_facts(), tuned)["tunedPodAdmission"]
+                result = evaluate(stock_facts(), tuned, **extra)["tunedPodAdmission"]
                 self.assertEqual(result["status"], status)
                 if detail is not None:
                     self.assertIn(detail, result["detail"])
@@ -262,45 +181,25 @@ class AggregateTests(unittest.TestCase):
         self.assertEqual(checks["rdmaDevices"]["status"], "absent")
         self.assertEqual(checks["gdrcopyDevice"]["status"], "absent")
         self.assertNotIn("fail", {entry["status"] for entry in checks.values()})
-        result = check.aggregate(
-            checks,
-            default_pod={"admitted": True, "ready": True, "reason": "", "node": "n1", "facts": stock_facts()},
-            tuned=dict(EMPTY_TUNED),
-            errors=[],
-            context={},
-        )
+        result = _aggregate(checks, {"admitted": True, "ready": True, "reason": "", "node": "n1", "facts": stock_facts()})
         self.assertEqual(result["status"], "warning")
         self.assertEqual(result["failures"], [])
         self.assertTrue(result["warnings"])
 
-    def test_check_that_never_ran_is_unknown(self) -> None:
-        result = check.aggregate(
-            {},
-            default_pod={"admitted": False, "ready": False, "reason": "kubectl get nodes failed", "node": "", "facts": None},
-            tuned=dict(EMPTY_TUNED),
-            errors=[],
-            context={},
-        )
-        self.assertEqual(result["status"], "unknown")
-        self.assertIn("kubectl get nodes failed", result["message"])
+    def test_unrun_is_unknown_and_clean_pod_passes(self) -> None:
+        unrun = _aggregate({}, {"admitted": False, "ready": False, "reason": "kubectl get nodes failed", "node": "", "facts": None})
+        self.assertEqual(unrun["status"], "unknown")
+        self.assertIn("kubectl get nodes failed", unrun["message"])
 
-    def test_clean_pod_aggregates_to_pass(self) -> None:
-        facts = stock_facts()
-        facts.update(memlockHardKb="unlimited", memlockUnlimited=True, shmMb=32768, ibUverbsDevices=9, gdrdrvDevice=True)
-        checks = evaluate(facts)
-        result = check.aggregate(
-            checks,
-            default_pod={"admitted": True, "ready": True, "reason": "", "node": "n1", "facts": facts},
-            tuned=dict(EMPTY_TUNED),
-            errors=[],
-            context={},
-        )
-        self.assertEqual(result["status"], "pass")
-        self.assertEqual(result["failures"], [])
+        facts = {**stock_facts(), "memlockHardKb": "unlimited", "memlockUnlimited": True,
+                 "shmMb": 32768, "ibUverbsDevices": 9, "gdrdrvDevice": True}
+        passed = _aggregate(evaluate(facts), {"admitted": True, "ready": True, "reason": "", "node": "n1", "facts": facts})
+        self.assertEqual(passed["status"], "pass")
+        self.assertEqual(passed["failures"], [])
 
 
-class PodManifestTests(unittest.TestCase):
-    def test_default_pod_has_no_privileged_context_or_host_network(self) -> None:
+class PodManifestAndGateTests(unittest.TestCase):
+    def test_default_and_tuned_pod_manifests(self) -> None:
         for gpu_key in ("nvidia.com/gpu", ""):
             with self.subTest(gpu_key=gpu_key):
                 manifest = check.pod_manifest(
@@ -316,49 +215,36 @@ class PodManifestTests(unittest.TestCase):
                 else:
                     self.assertNotIn("resources", container)
 
-    def test_tuned_pod_adds_only_the_documented_remedies(self) -> None:
-        manifest = check.pod_manifest(
-            "default", "cmax-tenant-tuned-x", "img", gpu_key="nvidia.com/gpu", tuned=True, rdma_resource="rdma/rdma_nic", tuned_shm="8Gi"
+        tuned = check.pod_manifest(
+            "default", "cmax-tenant-tuned-x", "img",
+            gpu_key="nvidia.com/gpu", tuned=True, rdma_resource="rdma/rdma_nic", tuned_shm="8Gi",
         )
-        container = manifest["spec"]["containers"][0]
+        container = tuned["spec"]["containers"][0]
         self.assertEqual(container["securityContext"], {"capabilities": {"add": ["IPC_LOCK"]}})
         self.assertEqual(
-            manifest["spec"]["volumes"],
+            tuned["spec"]["volumes"],
             [{"name": "shm", "emptyDir": {"medium": "Memory", "sizeLimit": "8Gi"}}],
         )
-        self.assertEqual(
-            container["resources"]["limits"],
-            {"nvidia.com/gpu": "1", "rdma/rdma_nic": "1"},
-        )
+        self.assertEqual(container["resources"]["limits"], {"nvidia.com/gpu": "1", "rdma/rdma_nic": "1"})
 
-
-class HarnessGateTests(unittest.TestCase):
-    def test_non_k8s_harness_is_not_applicable(self) -> None:
-        result = check.run_default_check("slurm")["tenant_pod_defaults"]
-        self.assertEqual(result["status"], "not_applicable")
-        self.assertEqual(result["failures"], [])
-
-    def test_check_disable_switch_grades_unknown(self) -> None:
+    def test_harness_and_disable_gates(self) -> None:
+        slurm = check.run_default_check("slurm")["tenant_pod_defaults"]
+        self.assertEqual((slurm["status"], slurm["failures"]), ("not_applicable", []))
         with mock.patch.dict(os.environ, {"CLUSTERMAX_AUDIT_TENANT_POD_CHECK": "0"}):
-            result = check.run_default_check("k8s")["tenant_pod_defaults"]
-        self.assertEqual(result["status"], "unknown")
+            self.assertEqual(check.run_default_check("k8s")["tenant_pod_defaults"]["status"], "unknown")
 
 
 def test_tenant_check_is_executable_and_excluded_from_security():
-    spec = importlib.util.spec_from_file_location("tenant_run_checks", SCRIPT_DIR / "run_checks.py")
-    runner = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(runner)
-    path = SCRIPT_DIR / "checks/system/tenant_pod_defaults.py"
-    assert path in runner.iter_checks(SCRIPT_DIR / "checks", "k8s", "orchestration")
-    assert path not in runner.iter_checks(SCRIPT_DIR / "checks", "k8s", "security")
-    assert path not in runner.iter_checks(SCRIPT_DIR / "checks", "slurm")
+    runner = bashtest.load_python_script(SCRIPT_DIR / "run_checks.py", "tenant_run_checks")
+    assert CHECK_PATH in runner.iter_checks(SCRIPT_DIR / "checks", "k8s", "orchestration")
+    assert CHECK_PATH not in runner.iter_checks(SCRIPT_DIR / "checks", "k8s", "security")
+    assert CHECK_PATH not in runner.iter_checks(SCRIPT_DIR / "checks", "slurm")
 
 
 def test_tenant_warning_preserves_detail_and_recommendation():
     values = {"audit_data": {"tenant_pod_defaults": {
-        "status": "warning", "checks": {"memlock": {
-            "status": "warning", "detail": "The pod has an 8 MiB limit."
-        }}
+        "status": "warning",
+        "checks": {"memlock": {"status": "warning", "detail": "The pod has an 8 MiB limit."}},
     }}}
     checks = audit_report.evaluate(values, REPORT_RUNTIME_ROOT, harness="k8s")
     result = next(c for c in checks if c.key == "tenant_pod_defaults.checks.memlock.status")
@@ -373,13 +259,13 @@ def test_absent_rdma_devices_do_not_crash_report(ports):
         "networking": {"hostRdma": {"activePorts": ports}},
         "tenant_pod_defaults": {"checks": {"rdmaDevices": {"status": "absent"}}},
     }}
-    checks = audit_report.evaluate(values, REPORT_RUNTIME_ROOT, harness="k8s")
-    check = next(c for c in checks if c.key == "tenant_pod_defaults.checks.rdmaDevices.status")
-    assert check.status == (audit_report.WARNING if ports in (2, "2") else audit_report.SKIPPED)
+    row = next(c for c in audit_report.evaluate(values, REPORT_RUNTIME_ROOT, harness="k8s")
+               if c.key == "tenant_pod_defaults.checks.rdmaDevices.status")
+    assert row.status == (audit_report.WARNING if ports in (2, "2") else audit_report.SKIPPED)
     if ports == 0:
-        assert "no active RDMA" in check.assessment
+        assert "no active RDMA" in row.assessment
     elif ports in (None, "unknown"):
-        assert "unverified" in check.assessment.lower()
+        assert "unverified" in row.assessment.lower()
 
 
 @pytest.mark.parametrize("loaded", [False, "false", None])
@@ -388,51 +274,37 @@ def test_gdrcopy_skip_uses_collected_host_path(loaded):
         "gpus": {"gdrcopy": {"gdrdrvLoaded": loaded}},
         "tenant_pod_defaults": {"checks": {"gdrcopyDevice": {"status": "absent"}}},
     }}
-    checks = audit_report.evaluate(values, REPORT_RUNTIME_ROOT, harness="k8s")
-    check = next(c for c in checks if c.key == "tenant_pod_defaults.checks.gdrcopyDevice.status")
-    assert check.status == audit_report.SKIPPED
-    if loaded is None:
-        assert "unverified" in check.assessment.lower()
-    else:
-        assert "gdrdrv is not loaded" in check.assessment
+    row = next(c for c in audit_report.evaluate(values, REPORT_RUNTIME_ROOT, harness="k8s")
+               if c.key == "tenant_pod_defaults.checks.gdrcopyDevice.status")
+    assert row.status == audit_report.SKIPPED
+    assert ("unverified" in row.assessment.lower()) if loaded is None else ("gdrdrv is not loaded" in row.assessment)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
-def test_unreadable_namespace_policy_never_renders_as_pass():
+def test_aggregate_and_unreadable_policy_report_rendering():
     detail = "the namespace pod-security policy could not be read"
-    values = {"audit_data": {"tenant_pod_defaults": {
+    unreadable = {"audit_data": {"tenant_pod_defaults": {
         "status": "unknown", "message": detail, "namespaceEnforcesPrivileged": None,
         "checks": {"tunedPodAdmission": {"status": "unknown", "detail": detail}},
     }}}
-    checks = audit_report.evaluate(values, REPORT_RUNTIME_ROOT, harness="k8s")
-    rows = [row for row in checks if row.key in {
-        "tenant_pod_defaults.status", "tenant_pod_defaults.checks.tunedPodAdmission.status",
-    }]
+    rows = [r for r in audit_report.evaluate(unreadable, REPORT_RUNTIME_ROOT, harness="k8s")
+            if r.key in {"tenant_pod_defaults.status", "tenant_pod_defaults.checks.tunedPodAdmission.status"}]
     assert len(rows) == 2
-    assert all(row.status != audit_report.PASS for row in rows)
-    assert any("policy could not be read" in row.assessment for row in rows)
+    assert all(r.status != audit_report.PASS for r in rows)
+    assert any("policy could not be read" in r.assessment for r in rows)
 
-
-def test_aggregate_warning_never_renders_as_pass():
-    values = {"audit_data": {"tenant_pod_defaults": {
+    warning = {"audit_data": {"tenant_pod_defaults": {
         "status": "warning",
         "message": "shm: /dev/shm is 64 MiB; multi-GPU shared-memory transports need at least 1024 MiB",
         "checks": {"shm": {"status": "warning", "detail": "/dev/shm is 64 MiB"}},
     }}}
-    checks = audit_report.evaluate(values, REPORT_RUNTIME_ROOT, harness="k8s")
-    row = next(c for c in checks if c.key == "tenant_pod_defaults.status")
-    assert row.status == audit_report.WARNING
-    assert "64 MiB" in row.assessment
-    assert row.recommendation
+    warn_row = next(c for c in audit_report.evaluate(warning, REPORT_RUNTIME_ROOT, harness="k8s")
+                    if c.key == "tenant_pod_defaults.status")
+    assert warn_row.status == audit_report.WARNING
+    assert "64 MiB" in warn_row.assessment and warn_row.recommendation
 
-
-def test_aggregate_pass_still_renders_as_pass():
-    values = {"audit_data": {"tenant_pod_defaults": {
+    passed = {"audit_data": {"tenant_pod_defaults": {
         "status": "pass", "checks": {"shm": {"status": "pass", "detail": "8192 MiB"}},
     }}}
-    checks = audit_report.evaluate(values, REPORT_RUNTIME_ROOT, harness="k8s")
-    row = next(c for c in checks if c.key == "tenant_pod_defaults.status")
-    assert row.status == audit_report.PASS
+    pass_row = next(c for c in audit_report.evaluate(passed, REPORT_RUNTIME_ROOT, harness="k8s")
+                    if c.key == "tenant_pod_defaults.status")
+    assert pass_row.status == audit_report.PASS
