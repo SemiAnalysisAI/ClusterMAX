@@ -1055,31 +1055,27 @@ class ExtractorTest(unittest.TestCase):
             ]}
 
     def add_unseen_kernel_cve(self) -> None:
+        cve = "CVE-2026-12345"
         self.add_tracker_cve(
-            "CVE-2026-12345", "critical", None, "2026-10-20",
-            {"noble": "needed", "resolute": "pending"},
+            cve, "critical", None, "2026-10-20",
+            {"noble": "needed", "resolute": "pending (7.0.0-43.43)"},
         )
-        self.stub.json_by_url[f"{fr.UBUNTU_CVE_URL}CVE-2026-12345.json"] = {
-            "id": "CVE-2026-12345",
-            "priority": "critical",
+        self.stub.tracker_files[f"active/{cve}"] += (
+            "noble_linux-nvidia: needs-triage\n"
+            "resolute_linux-nvidia: needed\n"
+            "noble_linux-hwe-6.17: not-affected\n"
+        )
+        # The API still shows the untriaged defaults of a new CVE.
+        self.stub.json_by_url[f"{fr.UBUNTU_CVE_URL}{cve}.json"] = {
+            "id": cve,
+            "priority": "medium",
             "notices": [],
             "packages": [
-                {"name": "linux", "statuses": [
-                    {"release_codename": "jammy", "status": "DNE", "description": ""},
-                    {"release_codename": "noble", "status": "needed", "description": ""},
-                    {"release_codename": "resolute", "status": "pending",
-                     "description": "7.0.0-43.43"},
-                ]},
-                {"name": "linux-nvidia", "statuses": [
-                    {"release_codename": "noble", "status": "needs-triage",
-                     "description": ""},
-                    {"release_codename": "resolute", "status": "needed",
-                     "description": ""},
-                ]},
-                {"name": "linux-hwe-6.17", "statuses": [
-                    {"release_codename": "noble", "status": "not-affected",
-                     "description": ""},
-                ]},
+                {"name": name, "statuses": [
+                    {"release_codename": codename, "status": "needs-triage", "description": ""}
+                    for codename in ("noble", "resolute")
+                ]}
+                for name in ("linux", "linux-nvidia", "linux-hwe-6.17")
             ],
         }
 
@@ -1340,6 +1336,7 @@ class ExtractorTest(unittest.TestCase):
                 self.assertIs(entry["discovered"], True)
                 self.assertEqual(entry["cve"], "CVE-2026-12345")
                 self.assertEqual(entry["fixed"], "")
+                self.assertEqual(entry["priority"], "critical")
 
         # The audit grades the new CVE from the table with no client change.
         script = Path(fr.__file__).resolve().parent / "scripts/1-audit/ubuntu_kernel_cves.py"

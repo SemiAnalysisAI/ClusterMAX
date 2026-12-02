@@ -78,7 +78,7 @@ Alongside named kernel CVE specs (`linuxSctpSendall`, `linuxIpv4InetOptUaf`, `li
 - **Window**: Active CVEs published on or after `max(now - 30 days, 2026-10-01)` (`UBUNTU_KERNEL_DISCOVERY_WINDOW_DAYS = 30`, `UBUNTU_KERNEL_DISCOVERY_SINCE = "2026-10-01"`).
 - **Severity criteria**: Ubuntu tracker priority `critical` (selected immediately, CVSS threshold `0.0`), or priority `high` with a CVSS v3 base score of at least `9.0` computed from Canonical's OSV record (`canonical/ubuntu-security-notices/main/osv/cve/<year>/UBUNTU-<CVE>.json`).
 - **Release filter**: Must list `linux` on at least one of `jammy`, `noble`, or `resolute` with a state other than `DNE` or `not-affected`.
-- **Table output**: Emits per-kernel rows under `kernelGroup: linuxCve<year>_<number>` with `"discovered": true`, excluding `linux-riscv*` packages because they reuse the `generic` flavor string. Discovered rows accept `needs-triage` during refresh; named specs reject `needs-triage`.
+- **Table output**: Emits per-kernel rows under `kernelGroup: linuxCve<year>_<number>` with `"discovered": true`, excluding `linux-riscv*` packages because they reuse the `generic` flavor string. The package list, states, and priority come from the same tracker file that selected the CVE, because the Ubuntu security API can lag it by hours on a new CVE. A released fix still comes from OSV. Discovered rows accept `needs-triage` during refresh; named specs reject `needs-triage`.
 - **Retention**: Once added, a discovered CVE stays in the table on subsequent refreshes even after leaving the 30-day window or dropping in priority, preserving released fixes and grace records.
 
 ### Named advisory graders (`bad_epoll.py` and `sctp_sendall.py`)
