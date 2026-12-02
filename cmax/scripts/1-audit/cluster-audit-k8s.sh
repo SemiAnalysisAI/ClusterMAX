@@ -1,39 +1,19 @@
 #!/bin/bash
-# =============================================================================
-# Kubernetes GPU Cluster Audit Script
-# =============================================================================
-# Run this script first to understand your cluster configuration.
-# Checks: Kubernetes version, provider, GPU Operator, Network Operator,
-#         RDMA configuration, storage classes, and node/GPU inventory.
-#
-# Usage:
-#   cmax audit                          # Bench harness entrypoint
-#   cmax/scripts/1-audit/cluster-audit-k8s.sh --json
-#   cmax/scripts/1-audit/cluster-audit-k8s.sh --name "my-cluster"
-#   cmax/scripts/1-audit/cluster-audit-k8s.sh --output-dir ./results
-#
-# Output: Saves JSON to the requested output directory.
-# =============================================================================
+# Kubernetes GPU Cluster Audit Script — audits K8s version, provider, operators, RDMA, storage, and inventory.
 
 set -e
 
-# Preserve the collector's original stderr so a caller-level `2>/dev/null`
-# cannot hide a persistent JSON collection failure from the operator.
+# Preserve original stderr so caller-level 2>/dev/null cannot hide persistent JSON failures.
 exec {CLUSTERMAX_KUBECTL_ERROR_FD}>&2
 
-# Locate this collector's dir and source the shared audit library. Sourced
-# BEFORE this script's own print_* definitions below, so those still win (k8s
-# keeps its console formatting); we want kv_lines_to_json and the shared
-# host-check.sh for host-level parity with the slurm/standalone collectors.
+# Source shared audit helpers before this script's own print_* definitions so K8s formatting wins.
 WORKLOAD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=/dev/null
 . "$WORKLOAD_DIR/audit-common.sh"
 # shellcheck source=/dev/null
 . "$WORKLOAD_DIR/security-fleet.sh"
 k8s_audit_source_control_helpers() {
-    # k8s-control.sh enables nounset and pipefail for workload launchers. The
-    # audit intentionally uses only errexit because many legacy checks accept
-    # absent optional variables and empty pipeline matches.
+    # Keep errexit only (k8s-control.sh enables nounset/pipefail).
     # shellcheck source=/dev/null
     . "$WORKLOAD_DIR/k8s-control.sh"
     set +u
@@ -41,9 +21,6 @@ k8s_audit_source_control_helpers() {
 }
 k8s_audit_source_control_helpers
 
-# =============================================================================
-# ARGUMENT PARSING
-# =============================================================================
 JSON_ONLY=false
 CUSTOM_NAME=""
 OUTPUT_DIR=""
@@ -63,13 +40,15 @@ while [[ $# -gt 0 ]]; do
             shift 2
             ;;
         -h|--help)
-            echo "Usage: $0 [OPTIONS]"
-            echo ""
-            echo "Options:"
-            echo "  --json            Output JSON to stdout only (no file save)"
-            echo "  --name NAME       Override cluster name for output file"
-            echo "  --output-dir DIR  Custom output directory"
-            echo "  -h, --help        Show this help"
+            cat <<EOF
+Usage: $0 [OPTIONS]
+
+Options:
+  --json            Output JSON to stdout only (no file save)
+  --name NAME       Override cluster name for output file
+  --output-dir DIR  Custom output directory
+  -h, --help        Show this help
+EOF
             exit 0
             ;;
         *)
@@ -79,11 +58,6 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-# =============================================================================
-# SETUP
-# =============================================================================
-
-# Colors for output
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
@@ -92,7 +66,6 @@ CYAN='\033[0;36m'
 BOLD='\033[1m'
 NC='\033[0m'
 
-# Timestamp
 AUDIT_TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 AUDIT_TIMESTAMP_FILE=$(date -u +"%Y%m%d-%H%M%S")
 
@@ -246,29 +219,8 @@ if ! kubectl get --raw /version &> /dev/null; then
     exit 1
 fi
 
-# ---------------------------------------------------------------------------
-# kubectl JSON hardening
-#
-# This collector runs under `set -e`, and most checks are bare
-# command-substitution assignments of the form
-#     VAR=$(kubectl get <resource> -o json | jq '...')
-# If kubectl returns anything other than a single clean JSON document on stdout
-# (a truncated body or transient partial result over a flaky/remote connection,
-# two concatenated documents, or version-skew / auth noise), `jq` exits non-zero
-# and `set -e` aborts the ENTIRE audit at that line. That is what killed a
-# laptop-driven remote run at section 6 ("Storage Classes"): `kubectl get
-# storageclass -o json` returned unparseable stdout, the bare assignment failed,
-# and the audit exited before storage, monitoring, or inventory were collected.
-#
-# Wrap `kubectl get ... -o json` so it emits exactly one parseable JSON
-# document. Healthy output is passed through unchanged, and multi-document
-# output is reduced to its last complete value. A missing optional resource
-# becomes an empty list. Other failures are retried and then fail the audit,
-# because an empty list would turn an API or DNS failure into a false claim that
-# the cluster has no matching resources. Non-get and non-JSON calls (apply,
-# exec, `-o jsonpath`, `--no-headers`, ...) pass straight through, so streaming
-# and exit-code semantics are unchanged.
-# ---------------------------------------------------------------------------
+# Wrap `kubectl get ... -o json` to guarantee one valid JSON doc (retrying transient
+# errors and returning {"items":[]} for absent optional CRDs); pass other calls through.
 kubectl() {
     local arg is_get=0 wants_json=0 out status attempt=1
     local error_file error_text="" salvaged=""
@@ -426,12 +378,7 @@ k8s_audit_merge_gpu_allocations() {
 }
 
 k8s_audit_slinky_controller_separate() {
-    # Slinky labels its daemon pods with app.kubernetes.io/name. The slurmd
-    # worker pods also carry slinky.slurm.net/cluster, and the slurmctld pod
-    # carries the same cluster name in app.kubernetes.io/instance. Print true
-    # when every Slinky worker has a controller in its cluster and no
-    # controller shares a node with that worker. Print null when the cluster
-    # runs no Slinky workers.
+    # Print true if every Slinky slurmd worker has a slurmctld on a different node, or null if none.
     jq -c '
         [.items[]? | .metadata.labels["app.kubernetes.io/name"] as $daemon
          | select(.metadata.deletionTimestamp == null and
@@ -461,18 +408,25 @@ if k8s_gpu_dra_enabled; then
     NODES_JSON=$(k8s_audit_inject_dra_gpu_capacity "$NODES_JSON" "$DRA_GPU_COUNTS")
 fi
 
-# =============================================================================
 # SECTION 1: Kubernetes Version & Cluster Identity
-# =============================================================================
 print_header "1. KUBERNETES VERSION & CLUSTER IDENTITY"
 
 K8S_VERSION_JSON=$(kubectl version -o json 2>/dev/null || echo '{}')
-K8S_VERSION=$(echo "$K8S_VERSION_JSON" | jq -r '.serverVersion.gitVersion // "unknown"')
-K8S_MAJOR=$(echo "$K8S_VERSION_JSON" | jq -r '.serverVersion.major // "0"')
-K8S_MINOR=$(echo "$K8S_VERSION_JSON" | jq -r '.serverVersion.minor // "0"' | tr -d '+')
-K8S_PLATFORM=$(echo "$K8S_VERSION_JSON" | jq -r '.serverVersion.platform // "unknown"')
-K8S_BUILD_DATE=$(echo "$K8S_VERSION_JSON" | jq -r '.serverVersion.buildDate // "unknown"')
-K8S_GIT_COMMIT=$(echo "$K8S_VERSION_JSON" | jq -r '.serverVersion.gitCommit // "unknown"' | cut -c1-12)
+mapfile -t _k8s_ver < <(jq -r '
+    (.serverVersion // {}) |
+    (.gitVersion // "unknown"),
+    (.major // "0"),
+    ((.minor // "0") | gsub("\\+"; "")),
+    (.platform // "unknown"),
+    (.buildDate // "unknown"),
+    ((.gitCommit // "unknown")[0:12])
+' <<< "$K8S_VERSION_JSON")
+K8S_VERSION="${_k8s_ver[0]:-unknown}"
+K8S_MAJOR="${_k8s_ver[1]:-0}"
+K8S_MINOR="${_k8s_ver[2]:-0}"
+K8S_PLATFORM="${_k8s_ver[3]:-unknown}"
+K8S_BUILD_DATE="${_k8s_ver[4]:-unknown}"
+K8S_GIT_COMMIT="${_k8s_ver[5]:-unknown}"
 
 print_section "Kubernetes Version"
 print_info "Version: ${K8S_VERSION}"
@@ -480,23 +434,26 @@ print_info "Platform: ${K8S_PLATFORM}"
 print_info "Build: ${K8S_BUILD_DATE} (${K8S_GIT_COMMIT})"
 
 CURRENT_CONTEXT=$(kubectl config current-context 2>/dev/null || echo "unknown")
-CLUSTER_NAME=$(kubectl config view --minify -o jsonpath='{.clusters[0].name}' 2>/dev/null || echo "unknown")
-CLUSTER_SERVER=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}' 2>/dev/null || echo "unknown")
+KUBECONFIG_MIN_JSON=$(kubectl config view --minify -o json 2>/dev/null || echo '{}')
+mapfile -t _kc_fields < <(jq -r '
+    (.clusters[0].name // "unknown"),
+    (.clusters[0].cluster.server // "unknown"),
+    (.users[0].user["auth-provider"].name // ""),
+    (if .users[0].user.exec then ([.users[0].user.exec.command // ""] + (.users[0].user.exec.args // [])) | join(" ") else "" end)
+' <<< "$KUBECONFIG_MIN_JSON" 2>/dev/null || true)
+CLUSTER_NAME="${_kc_fields[0]:-unknown}"
+CLUSTER_SERVER="${_kc_fields[1]:-unknown}"
+KUBECONFIG_AUTH_PROVIDER="${_kc_fields[2]:-}"
+KUBECONFIG_EXEC="${_kc_fields[3]:-}"
 
 print_section "Cluster Context"
 print_info "Context: ${CURRENT_CONTEXT}"
 print_info "Cluster Name: ${CLUSTER_NAME}"
 print_info "API Server: ${CLUSTER_SERVER}"
 
-# External IdP from the kubeconfig user. API server OIDC flags are not visible
-# to a tenant (and vCluster Platform SSO does not use them), so read how this
-# kubeconfig authenticates: an OIDC auth-provider or an exec plugin that signs
-# in through an IdP counts; static tokens and client certificates do not.
-KUBECONFIG_USER_JSON=$(kubectl config view --minify -o json 2>/dev/null | jq -c '.users[0].user // {}' 2>/dev/null || echo '{}')
+# External IdP from kubeconfig auth-provider or exec plugin.
 IDP_DETECTED="false"
 IDP_TYPE=""
-KUBECONFIG_AUTH_PROVIDER=$(echo "$KUBECONFIG_USER_JSON" | jq -r '.["auth-provider"].name // ""' 2>/dev/null)
-KUBECONFIG_EXEC=$(echo "$KUBECONFIG_USER_JSON" | jq -r 'if .exec then ([.exec.command // ""] + (.exec.args // [])) | join(" ") else "" end' 2>/dev/null)
 if [[ "$KUBECONFIG_AUTH_PROVIDER" == "oidc" ]]; then
     IDP_DETECTED="true"; IDP_TYPE="oidc"
 elif [[ -n "$KUBECONFIG_EXEC" ]]; then
@@ -608,10 +565,7 @@ if [[ -n "$NODE_REGION" ]]; then
     [[ -n "$NODE_ZONE" ]] && print_info "Zone: ${NODE_ZONE}"
 fi
 
-# Method 2: in-cluster curl pod, apply + poll + logs (kubectl run --rm -i is
-# unreliable on DOKS and Mac clients). The pod egresses through a cluster
-# node, so the answer reflects the cluster's location; the operator may be on
-# a laptop or VPN nowhere near the data center.
+# Method 2: in-cluster curl pod (reflects cluster egress, not operator VPN/laptop).
 GEO_POD="cmax-audit-geo-$$-${RANDOM}"
 GEO_JSON="{}"
 apply_geolocation_check_pod() {
@@ -635,8 +589,7 @@ spec:
     args: ["-sf", "--max-time", "10", "https://ipinfo.io/json"]
 EOF
 }
-if apply_geolocation_check_pod
-then
+if apply_geolocation_check_pod; then
     _geo_deadline=$((SECONDS + 90))
     while [[ "$SECONDS" -lt "$_geo_deadline" ]]; do
         _geo_phase=$(kubectl get pod "$GEO_POD" --request-timeout=30s -o jsonpath='{.status.phase}' 2>/dev/null || true)
@@ -652,44 +605,31 @@ then
 fi
 kubectl delete pod "$GEO_POD" --ignore-not-found=true --wait=false --request-timeout=30s >/dev/null 2>&1 || true
 
-if echo "$GEO_JSON" | jq -e '.ip' &>/dev/null; then
-    GEO_IP=$(echo "$GEO_JSON" | jq -r '.ip // ""')
-    GEO_CITY=$(echo "$GEO_JSON" | jq -r '.city // ""')
-    GEO_COUNTRY=$(echo "$GEO_JSON" | jq -r '.country // ""')
-    GEO_ORG=$(echo "$GEO_JSON" | jq -r '.org // ""')
-    GEO_LOC=$(echo "$GEO_JSON" | jq -r '.loc // ""')  # lat,lon
-    GEO_REGION=$(echo "$GEO_JSON" | jq -r '.region // ""')
-    print_info "External IP (in-cluster): ${GEO_IP}"
+_geo_source="in-cluster"
+if ! jq -e '.ip' &>/dev/null <<< "$GEO_JSON"; then
+    # Method 3: operator-side curl fallback.
+    _geo_source="operator vantage"
+    GEO_JSON=$(curl -sf --max-time 10 "https://ipinfo.io/json" 2>/dev/null || echo "{}")
+fi
+if jq -e '.ip' &>/dev/null <<< "$GEO_JSON"; then
+    mapfile -t _geo_fields < <(jq -r '(.ip // ""), (.city // ""), (.country // ""), (.org // ""), (.loc // ""), (.region // "")' <<< "$GEO_JSON")
+    GEO_IP="${_geo_fields[0]:-}"
+    GEO_CITY="${_geo_fields[1]:-}"
+    GEO_COUNTRY="${_geo_fields[2]:-}"
+    GEO_ORG="${_geo_fields[3]:-}"
+    GEO_LOC="${_geo_fields[4]:-}"
+    if [[ "$_geo_source" == "in-cluster" || -z "$GEO_REGION" ]]; then
+        GEO_REGION="${_geo_fields[5]:-}"
+    fi
+    print_info "External IP (${_geo_source}): ${GEO_IP}"
     print_info "Location: ${GEO_CITY}, ${GEO_REGION}, ${GEO_COUNTRY}"
     print_info "ISP/Org: ${GEO_ORG}"
     [[ -n "$GEO_LOC" ]] && print_detail "Coordinates: ${GEO_LOC}"
 else
-    # Method 3: operator-side curl, matching the SLURM collector, where the
-    # operator host sits inside the cluster. On a remotely driven k8s audit
-    # this reports the operator's vantage point, so it is the last resort.
-    GEO_JSON=$(curl -sf --max-time 10 "https://ipinfo.io/json" 2>/dev/null || echo "{}")
-    if echo "$GEO_JSON" | jq -e '.ip' &>/dev/null; then
-        GEO_IP=$(echo "$GEO_JSON" | jq -r '.ip // ""')
-        GEO_CITY=$(echo "$GEO_JSON" | jq -r '.city // ""')
-        GEO_COUNTRY=$(echo "$GEO_JSON" | jq -r '.country // ""')
-        GEO_ORG=$(echo "$GEO_JSON" | jq -r '.org // ""')
-        GEO_LOC=$(echo "$GEO_JSON" | jq -r '.loc // ""')
-        [[ -z "$GEO_REGION" ]] && GEO_REGION=$(echo "$GEO_JSON" | jq -r '.region // ""')
-        print_info "External IP (operator vantage): ${GEO_IP}"
-        print_info "Location: ${GEO_CITY}, ${GEO_REGION}, ${GEO_COUNTRY}"
-        print_info "ISP/Org: ${GEO_ORG}"
-        [[ -n "$GEO_LOC" ]] && print_detail "Coordinates: ${GEO_LOC}"
-    else
-        print_warn "Could not determine server location (no egress or API unreachable)"
-    fi
+    print_warn "Could not determine server location (no egress or API unreachable)"
 fi
 
-# =============================================================================
-# SECTION 2: Cluster Provider Detection (Expanded)
-# =============================================================================
-# Provider detection based on SemiAnalysis ClusterMax 2.0 taxonomy
-# https://newsletter.semianalysis.com/p/clustermax-20-the-industry-standard
-# =============================================================================
+# SECTION 2: Cluster Provider Detection
 print_header "2. CLUSTER PROVIDER DETECTION"
 
 # Initialize detection variables
@@ -856,19 +796,7 @@ if kubectl get namespace castai-agent &>/dev/null 2>&1; then
     add_signal "castai-detected"
 fi
 
-# vCluster (loft.sh) virtual-cluster tenancy
-# A vCluster tenant gets its own virtual control plane. What matters for grading
-# is where its workloads run, so classify the worker-node mode:
-#   host-nodes - worker nodes are synced from the host cluster (vCluster shared
-#                nodes, or dedicated host nodes picked by a node selector). The
-#                tenant shares the host kernel pool, CNI and CSI.
-#   private    - vCluster private nodes or Standalone: real nodes joined to the
-#                tenant control plane with their own CNI and CSI. vCluster turns
-#                host <-> virtual syncing off in this mode, so the host-sync
-#                markers below are absent.
-#   none       - no vCluster evidence.
-# Dedicated host nodes look the same as shared host nodes from inside the tenant
-# (both are synced host nodes), so both report host-nodes.
+# vCluster (loft.sh) virtual-cluster tenancy (modes: host-nodes, private, none).
 VCLUSTER_DETECTED="false"
 VCLUSTER_MODE="none"
 VCLUSTER_MANAGED_BY=""
@@ -1007,14 +935,14 @@ else
     done
 fi
 
-# =============================================================================
 # SECTION 3: Node Inventory
-# =============================================================================
 print_header "3. NODE INVENTORY"
 
-TOTAL_NODES=$(echo "$NODES_JSON" | jq '.items | length')
-READY_NODES=$(echo "$NODES_JSON" | jq '[.items[] | select(.status.conditions[] | select(.type=="Ready" and .status=="True"))] | length')
-CONTROL_PLANE=$(echo "$NODES_JSON" | jq '[.items[] | select(.metadata.labels["node-role.kubernetes.io/control-plane"] or .metadata.labels["node-role.kubernetes.io/master"])] | length')
+read -r TOTAL_NODES READY_NODES CONTROL_PLANE < <(jq -r '[
+    (.items | length),
+    ([.items[] | select(.status.conditions[]? | select(.type=="Ready" and .status=="True"))] | length),
+    ([.items[] | select(.metadata.labels["node-role.kubernetes.io/control-plane"] or .metadata.labels["node-role.kubernetes.io/master"])] | length)
+] | @tsv' <<< "$NODES_JSON")
 WORKER_NODES=$((TOTAL_NODES - CONTROL_PLANE))
 
 print_section "Node Summary"
@@ -1023,7 +951,6 @@ print_info "Ready Nodes: ${READY_NODES}"
 print_info "Control Plane: ${CONTROL_PLANE}"
 print_info "Workers: ${WORKER_NODES}"
 
-# Node details
 print_section "Node Details"
 echo "$NODES_JSON" | jq -r '.items[] | "\(.metadata.name)|\(.status.conditions[] | select(.type=="Ready") | .status)|\(.status.nodeInfo.kubeletVersion)|\(.status.nodeInfo.osImage)"' | while IFS='|' read -r name ready version os; do
     if [[ "$ready" == "True" ]]; then
@@ -1034,28 +961,27 @@ echo "$NODES_JSON" | jq -r '.items[] | "\(.metadata.name)|\(.status.conditions[]
     print_detail "OS: ${os}"
 done
 
-# Sample node resources
 print_section "Node Resources (Sample)"
 SAMPLE_NODE_JSON=$(echo "$NODES_JSON" | jq -e 'first(.items[] | select(.metadata.labels["node-role.kubernetes.io/control-plane"] == null and .metadata.labels["node-role.kubernetes.io/master"] == null))' 2>/dev/null || echo "$NODES_JSON" | jq '.items[0]')
 if [[ -n "$SAMPLE_NODE_JSON" ]] && [[ "$SAMPLE_NODE_JSON" != "null" ]]; then
-    NODE_CPU=$(echo "$SAMPLE_NODE_JSON" | jq -r '.status.capacity.cpu // "N/A"')
-    NODE_MEM=$(echo "$SAMPLE_NODE_JSON" | jq -r '.status.capacity.memory // "N/A"')
+    mapfile -t _sample_node < <(jq -r '
+        (.status.capacity.cpu // "N/A"),
+        (.status.capacity.memory // "N/A"),
+        (.metadata.labels["node.kubernetes.io/instance-type"] // .metadata.labels["beta.kubernetes.io/instance-type"] // "N/A")
+    ' <<< "$SAMPLE_NODE_JSON")
+    NODE_CPU="${_sample_node[0]:-N/A}"
+    NODE_MEM="${_sample_node[1]:-N/A}"
     NODE_MEM_DISPLAY=$(format_k8s_memory "$NODE_MEM")
-    NODE_INSTANCE=$(echo "$SAMPLE_NODE_JSON" | jq -r '.metadata.labels["node.kubernetes.io/instance-type"] // .metadata.labels["beta.kubernetes.io/instance-type"] // "N/A"')
+    NODE_INSTANCE="${_sample_node[2]:-N/A}"
     print_info "CPU: ${NODE_CPU}"
     print_info "Memory: ${NODE_MEM_DISPLAY}"
     print_info "Instance Type: ${NODE_INSTANCE}"
 fi
 
-# =============================================================================
 # SECTION 4: GPU Operator & GPU Inventory
-# =============================================================================
 print_header "4. GPU OPERATOR & GPU INVENTORY"
 
-# Find GPU Operator (NVIDIA GPU Operator or AMD GPU Operator). kube-amd-gpu is
-# the AMD GPU Operator's default namespace; amd-gpu-operator is a common helm
-# release name. The OPERATOR_POD match below ("gpu-operator") covers both, since
-# the AMD controller pod name also contains "gpu-operator".
+# Find NVIDIA or AMD GPU Operator namespace.
 find_gpu_operator_namespace() {
     local ns pods
     for ns in gpu-operator gpu-operator-resources nvidia-gpu-operator nvidia kube-amd-gpu amd-gpu-operator gpu \
@@ -1116,26 +1042,15 @@ else
     fi
 fi
 
-# GPU Inventory
 print_section "GPU Inventory"
 
-# Pick the GPU resource key the cluster's device plugin actually advertises.
-# NVIDIA GPU Operator / device plugin -> nvidia.com/gpu; AMD GPU Operator /
-# device plugin -> amd.com/gpu. The AMD plugin reports whole GPUs and CPX/SPX
-# partitions under the single amd.com/gpu resource, so summing its capacity is
-# the scheduling-accurate count. Sum capacity (not allocatable) so detection is
-# stable even when every GPU is allocated or a node is cordoned. NVIDIA wins ties
-# so existing NVIDIA clusters behave byte-for-byte as before.
-NV_GPU_CAPACITY=$(echo "$NODES_JSON" | jq '[.items[].status.capacity["nvidia.com/gpu"] // "0" | tonumber] | add // 0')
-AMD_GPU_CAPACITY=$(echo "$NODES_JSON" | jq '[.items[].status.capacity["amd.com/gpu"] // "0" | tonumber] | add // 0')
-NVIDIA_GPU_NODE_COUNT=$(echo "$NODES_JSON" | jq \
-    '[.items[] | select((.status.capacity["nvidia.com/gpu"] // "0" | tonumber) > 0)] | length')
+# Pick the advertised GPU resource key by capacity (NVIDIA wins ties).
+read -r NV_GPU_CAPACITY AMD_GPU_CAPACITY NVIDIA_GPU_NODE_COUNT < <(jq -r '[
+    ([.items[].status.capacity["nvidia.com/gpu"] // "0" | tonumber] | add // 0),
+    ([.items[].status.capacity["amd.com/gpu"] // "0" | tonumber] | add // 0),
+    ([.items[] | select((.status.capacity["nvidia.com/gpu"] // "0" | tonumber) > 0)] | length)
+] | @tsv' <<< "$NODES_JSON")
 
-# AMD GPU stack facts are populated later from the privileged host-check
-# (run_host_check_on_node); these defaults also seed the gpus.amd JSON block so
-# NVIDIA clusters emit only an inert amd:{present:false} block. present is set
-# from the device-plugin resource (not the host-check) so vendor classification
-# holds even when the host-check cannot run.
 AMD_GPUS_PRESENT="false"
 ROCM_SMI_AVAILABLE=false
 AMD_SMI_AVAILABLE=false
@@ -1147,8 +1062,10 @@ if [[ "${NV_GPU_CAPACITY:-0}" -eq 0 && "${AMD_GPU_CAPACITY:-0}" -gt 0 ]]; then
     AMD_GPUS_PRESENT="true"
 fi
 
-TOTAL_GPUS=$(echo "$NODES_JSON" | jq --arg key "$GPU_RESOURCE_KEY" '[.items[].status.capacity[$key] // "0" | tonumber] | add // 0')
-ALLOCATABLE_GPUS=$(echo "$NODES_JSON" | jq --arg key "$GPU_RESOURCE_KEY" '[.items[].status.allocatable[$key] // "0" | tonumber] | add // 0')
+read -r TOTAL_GPUS ALLOCATABLE_GPUS < <(jq -r --arg key "$GPU_RESOURCE_KEY" '[
+    ([.items[].status.capacity[$key] // "0" | tonumber] | add // 0),
+    ([.items[].status.allocatable[$key] // "0" | tonumber] | add // 0)
+] | @tsv' <<< "$NODES_JSON")
 if ! GPU_PROFILE_INVENTORY=$(printf '%s\n' "$NODES_JSON" | python3 "$WORKLOAD_DIR/gpu_profiles.py" \
     --resource-key "$GPU_RESOURCE_KEY" --vendor "$GPU_VENDOR"); then
     print_error "GPU profile inventory failed; refusing to promote unscoped GPU metadata"
@@ -1750,29 +1667,7 @@ else
     print_warn "NCU checks: Skipped (no GPUs detected)"
 fi
 
-# perf top / perf stat access (Linux performance counters)
-# perf is essential for CPU-side profiling - identifying bottlenecks in data
-# loading, preprocessing, kernel launch overhead, and host-device sync.
-#
-# Access issues typically come down to:
-#   1. perf_event_paranoid (/proc/sys/kernel/perf_event_paranoid):
-#      -1 = no restrictions (allow all)
-#       0 = allow raw tracepoint access for non-root
-#       1 = allow non-root per-process monitoring (default on many distros)
-#       2 = allow non-root per-process only, no kernel profiling
-#       3 = no perf event access for non-root at all (Ubuntu default since ~20.04)
-#   2. kptr_restrict (/proc/sys/kernel/kptr_restrict):
-#      0 = kernel symbol addresses visible to all
-#      1 = hidden from non-root (perf top shows [unknown] for kernel functions)
-#      2 = always hidden
-#   3. Container/VM - host perf subsystem may not be accessible; need
-#      securityContext.privileged=true or CAP_SYS_ADMIN / CAP_PERFMON (Linux 5.8+)
-#   4. SELinux/AppArmor - can block perf even if paranoid is permissive
-#
-# Quick fix on host nodes:
-#   sudo sysctl -w kernel.perf_event_paranoid=-1
-#   sudo sysctl -w kernel.kptr_restrict=0
-# Persistent: add to /etc/sysctl.d/99-perf.conf
+# perf access (Linux performance counters)
 print_section "perf Access (Linux Performance Counters)"
 PERF_INSTALLED="false"
 PERF_EVENT_PARANOID="unknown"
@@ -1839,9 +1734,7 @@ else
     print_warn "perf checks: Skipped (no driver daemonset pod found)"
 fi
 
-# =============================================================================
 # SECTION 5: Network Operator & RDMA
-# =============================================================================
 print_header "5. NETWORK OPERATOR & RDMA CONFIGURATION"
 
 # Network Operator detection
@@ -2030,35 +1923,8 @@ else
     print_warn "Multus: Not detected"
 fi
 
-# =============================================================================
-# Topology-Aware Scheduling (K8s equivalent of Slurm topology.conf/topology.yaml)
-#
-# Slurm encodes network topology in topology.conf/topology.yaml and the scheduler
-# uses it for locality-aware placement. Kubernetes has no single built-in
-# equivalent; topology-aware GPU/network scheduling is provided by one (or more)
-# of the mechanisms below. We detect whichever is present so the audit can report
-# that locality-aware placement is available, mirroring the Slurm check.
-#
-#   1. Kueue Topology-Aware Scheduling (TAS) - upstream-standard Topology CRD
-#      (kueue.x-k8s.io). Levels map to node labels (block/rack/host).
-#   2. Volcano network-topology-aware scheduling - HyperNode CRD.
-#   3. NVIDIA MNNVL / NVLink domains - nvidia.com/gpu.clique labels (GB200 NVL72),
-#      the K8s-native key for NVLink-domain-aware placement, set by GPU Feature
-#      Discovery / the DRA driver.
-#   4. Network/cloud topology node labels usable as scheduling topology keys
-#      (topology.kubernetes.io/region|zone, plus finer-grained vendor labels:
-#      cloud.google.com/gce-topology-*, topology.k8s.aws/*, network.*).
-# =============================================================================
+# Topology-Aware Scheduling, Gang Scheduling, and Bin Packing
 print_section "Topology-Aware Scheduling"
-# Three related capabilities a well-configured GPU cluster should expose so the
-# scheduler can place tightly-coupled distributed jobs efficiently:
-#   (A) Topology awareness  - place pods on network-adjacent nodes (rack/block/NVLink)
-#   (B) Gang scheduling     - all-or-nothing placement; avoids partial-allocation
-#                             deadlock and the "thundering herd" (pods wait at a
-#                             Permit gate until quorum/minMember, then bind atomically)
-#   (C) Bin packing         - consolidate jobs onto fewest nodes (least-free-first)
-#                             to cut GPU fragmentation and keep whole nodes free for
-#                             large gang jobs.
 TOPOLOGY_AWARE_SCHEDULING="false"
 GANG_SCHEDULING="false"
 BIN_PACKING="false"
@@ -2066,9 +1932,7 @@ TOPOLOGY_MECHANISMS=()
 GANG_MECHANISMS=()
 BINPACK_MECHANISMS=()
 
-# ---------------------------------------------------------------------------
-# 1. Kueue Topology-Aware Scheduling (TAS): Topology CRD under kueue.x-k8s.io
-# ---------------------------------------------------------------------------
+# 1. Kueue Topology-Aware Scheduling (TAS)
 KUEUE_TOPO_CRD=$(kubectl api-resources --api-group=kueue.x-k8s.io 2>/dev/null \
     | awk '$1=="topologies"{print $1}' | head -1 || true)
 if [[ -n "$KUEUE_TOPO_CRD" ]]; then
@@ -2470,8 +2334,8 @@ done
 print_section "ReadWriteMany Capability"
 RWX_CAPABLE=false
 RWX_CLASSES=()
-for SC in $(echo "$SC_JSON" | jq -r '.items[].metadata.name'); do
-    PROVISIONER=$(echo "$SC_JSON" | jq -r ".items[] | select(.metadata.name==\"$SC\") | .provisioner")
+while IFS=$'\t' read -r SC PROVISIONER; do
+    [[ -n "$SC" ]] || continue
     if [[ "$PROVISIONER" == *"nfs"* ]] || [[ "$PROVISIONER" == *"cephfs"* ]] || \
        [[ "$PROVISIONER" == *"gluster"* ]] || [[ "$PROVISIONER" == *"efs"* ]] || \
        [[ "$PROVISIONER" == *"azurefile"* ]] || [[ "$PROVISIONER" == "file.csi.azure.com" ]] || \
@@ -2482,7 +2346,7 @@ for SC in $(echo "$SC_JSON" | jq -r '.items[].metadata.name'); do
         RWX_CLASSES+=("$SC")
         print_info "RWX: ${SC} (${PROVISIONER})"
     fi
-done
+done < <(jq -r '.items[] | "\(.metadata.name)\t\(.provisioner // "")"' <<< "$SC_JSON")
 
 if [[ "$RWX_CAPABLE" == "false" ]]; then
     # Some clusters (e.g. DOKS) ship without an RWX-capable StorageClass but
@@ -2516,8 +2380,8 @@ print_section "Host Path Storage"
 HOSTPATH_AVAILABLE="false"
 HOSTPATH_CLASSES=()
 
-for SC in $(echo "$SC_JSON" | jq -r '.items[].metadata.name'); do
-    PROVISIONER=$(echo "$SC_JSON" | jq -r ".items[] | select(.metadata.name==\"$SC\") | .provisioner")
+while IFS=$'\t' read -r SC PROVISIONER; do
+    [[ -n "$SC" ]] || continue
     if [[ "$PROVISIONER" == *"hostpath"* ]] || [[ "$PROVISIONER" == *"local"* ]] || \
        [[ "$PROVISIONER" == *"openebs.io/local"* ]] || [[ "$PROVISIONER" == *"rancher.io/local-path"* ]] || \
        [[ "$PROVISIONER" == *"microk8s.io/hostpath"* ]]; then
@@ -2525,7 +2389,7 @@ for SC in $(echo "$SC_JSON" | jq -r '.items[].metadata.name'); do
         HOSTPATH_CLASSES+=("$SC")
         print_info "Host Path: ${SC} (${PROVISIONER})"
     fi
-done
+done < <(jq -r '.items[] | "\(.metadata.name)\t\(.provisioner // "")"' <<< "$SC_JSON")
 
 if [[ "$HOSTPATH_AVAILABLE" == "false" ]]; then
     # Check if nodes have local-storage labels or local PVs
@@ -2575,18 +2439,16 @@ TESTPVC
                 PVC_TEST_MESSAGE="PVC bound in ${i}s"
                 print_info "Provisioning: ✓ PVC bound in ${i}s"
                 break
-            elif [[ "$PVC_STATUS" == "Pending" ]]; then
-                # Check for events/errors
+            elif [[ "$PVC_STATUS" == "Pending" && "$i" == "10" ]]; then
                 PVC_EVENTS=$(kubectl get events -n "$TEST_NS" --field-selector involvedObject.name="$TEST_PVC" -o json 2>/dev/null | jq -r '.items[-1].message // ""' || true)
                 PVC_REASON=$(kubectl get events -n "$TEST_NS" --field-selector involvedObject.name="$TEST_PVC",reason=ProvisioningFailed -o json 2>/dev/null | jq -r '.items | length' || echo 0)
-                if [[ "$i" == "10" && "${PVC_REASON:-0}" -gt 0 ]]; then
+                if [[ "${PVC_REASON:-0}" -gt 0 ]]; then
                     PVC_TEST_RESULT="failed"
                     PVC_TEST_MESSAGE="PVC provisioning failed: ${PVC_EVENTS}"
                     print_warn "Provisioning: PVC provisioning failed"
                     [[ -n "$PVC_EVENTS" ]] && print_detail "${PVC_EVENTS}"
-                elif [[ "$i" == "10" ]]; then
-                    # Check if it's WaitForFirstConsumer (which is expected behavior)
-                    BINDING_MODE=$(echo "$SC_JSON" | jq -r ".items[] | select(.metadata.name==\"$DEFAULT_SC\") | .volumeBindingMode")
+                else
+                    BINDING_MODE=$(jq -r --arg sc "$DEFAULT_SC" '.items[] | select(.metadata.name==$sc) | .volumeBindingMode' <<< "$SC_JSON")
                     if [[ "$BINDING_MODE" == "WaitForFirstConsumer" ]]; then
                         PVC_TEST_RESULT="passed"
                         PVC_TEST_MESSAGE="WaitForFirstConsumer mode (normal)"
@@ -2661,12 +2523,7 @@ print_section "Per-Node Storage (drive config)"
 NODE_STORAGE_JSON="["
 NODE_STORAGE_FIRST="true"
 
-# Sample up to 3 Ready GPU worker nodes. The storage layout that matters for
-# GPU workloads is the GPU nodes' (local NVMe scratch is provisioned there);
-# the rest of this collector also iterates GPU_CHECK_NODE_NAMES for live pods.
-# On a mixed cluster the old "any non-control-plane node" selection could
-# sample a CPU-only service node and report its (different) storage. Fall
-# back to any Ready non-control-plane node only if no Ready GPU node exists.
+# Sample up to 3 Ready GPU workers (fall back to any Ready non-control-plane node).
 WORKER_NODE_NAMES=$(echo "$GPU_CHECK_NODE_NAMES" | tr ' ' '\n' | sed '/^$/d' | head -3)
 if [[ -z "$WORKER_NODE_NAMES" ]]; then
     WORKER_NODE_NAMES=$(echo "$NODES_JSON" | jq -r '
@@ -2686,26 +2543,28 @@ if [[ -z "$WORKER_NODE_NAMES" ]]; then
 else
     # Storage check script (runs inside a pod on the target node)
     STORAGE_CHECK_SCRIPT='
-BOOT_DEV=$(findmnt -n -o SOURCE / 2>/dev/null || df / 2>/dev/null | tail -1 | awk "{print \$1}")
-BOOT_FS=$(findmnt -n -o FSTYPE / 2>/dev/null || df -T / 2>/dev/null | tail -1 | awk "{print \$2}")
-BOOT_SIZE=$(df -h / 2>/dev/null | tail -1 | awk "{print \$2}")
+read -r _df_dev _df_fs _df_sz _ < <(df -hT / 2>/dev/null | tail -1)
+BOOT_DEV=$(findmnt -n -o SOURCE / 2>/dev/null || echo "$_df_dev")
+BOOT_FS=$(findmnt -n -o FSTYPE / 2>/dev/null || echo "$_df_fs")
 echo "BOOT_DEVICE=${BOOT_DEV:-unknown}"
 echo "BOOT_FSTYPE=${BOOT_FS:-unknown}"
-echo "BOOT_SIZE=${BOOT_SIZE:-unknown}"
+echo "BOOT_SIZE=${_df_sz:-unknown}"
 
+NVME_C=0; NVME_GB=0; NVME_LIST=""
 if command -v lsblk >/dev/null 2>&1; then
-    lsblk -d -b -o NAME,TYPE,SIZE,MOUNTPOINT,FSTYPE,TRAN -P -n 2>/dev/null | while IFS= read -r line; do
+    _nvme_bytes=0
+    while IFS= read -r line; do
         eval "$line" 2>/dev/null || continue
         echo "BLKDEV_${NAME}=${TYPE}|${SIZE}|${MOUNTPOINT}|${FSTYPE}|${TRAN}"
-    done
-fi
-
-if command -v lsblk >/dev/null 2>&1; then
-    NVME_C=$(lsblk -d -o NAME -n 2>/dev/null | grep -c "^nvme" || echo 0)
-    NVME_GB=$(lsblk -d -b -o NAME,SIZE -n 2>/dev/null | awk "\$1~/^nvme/{s+=\$2}END{printf \"%.0f\n\",s/1073741824}")
-    NVME_LIST=$(lsblk -d -o NAME -n 2>/dev/null | grep "^nvme" | tr "\n" "," | sed "s/,$//" || echo "")
-else
-    NVME_C=0; NVME_GB=0; NVME_LIST=""
+        case "$NAME" in
+            nvme*)
+                NVME_C=$((NVME_C + 1))
+                _nvme_bytes=$((_nvme_bytes + ${SIZE:-0}))
+                NVME_LIST="${NVME_LIST:+${NVME_LIST},}${NAME}"
+                ;;
+        esac
+    done < <(lsblk -d -b -o NAME,TYPE,SIZE,MOUNTPOINT,FSTYPE,TRAN -P -n 2>/dev/null)
+    NVME_GB=$(awk -v s="$_nvme_bytes" "BEGIN{printf \"%.0f\n\", s/1073741824}")
 fi
 echo "NVME_COUNT=${NVME_C}"
 echo "NVME_TOTAL_GB=${NVME_GB}"
@@ -2716,10 +2575,7 @@ if command -v findmnt >/dev/null 2>&1; then
         -n -o TARGET,SOURCE,FSTYPE,OPTIONS 2>/dev/null | while read -r tgt src fst opts; do
         [ -z "$tgt" ] && continue
         SAFE=$(echo "$tgt" | tr "/" "_" | sed "s/^_//")
-        DF_LINE=$(df -h "$tgt" 2>/dev/null | tail -1)
-        DF_SZ=$(echo "$DF_LINE" | awk "{print \$2}")
-        DF_US=$(echo "$DF_LINE" | awk "{print \$3}")
-        DF_AV=$(echo "$DF_LINE" | awk "{print \$4}")
+        read -r _ DF_SZ DF_US DF_AV _ < <(df -h "$tgt" 2>/dev/null | tail -1)
         echo "SHARED_${SAFE}=${src}|${fst}|${DF_SZ}|${DF_US}|${DF_AV}|${opts}"
     done
 fi
@@ -2902,35 +2758,21 @@ else
     AUDIT_CLUSTER_NAME=$(echo "$CLUSTER_NAME" | sed 's/[^a-zA-Z0-9._-]/_/g' | cut -c1-64)
 fi
 
-# =============================================================================
-# HOST-LEVEL CHECK (shared host-check.sh via the nvidia-driver daemonset pod)
-# =============================================================================
-# Bring k8s to parity with the slurm/standalone host checks (driver, NCCL,
-# GDRCopy, IB sysfs, perf, dmesg Xids, BMC). The same host-check.sh the other
-# collectors run is exec'd inside a privileged nvidia-driver daemonset pod; its
-# WORKER_* facts are folded, additively, into audit_data.hostCheck. Degrades to
-# {} when there is no driver pod or the pod lacks host access.
+# HOST-LEVEL CHECK (shared host-check.sh)
 print_section "Host-Level Check (shared host-check.sh)"
 HOST_CHECK_JSON="{}"
 HOST_CHECK_OUT=""
 HOST_CHECK_OK=false
 NCCL_VERSION="unknown"
 GPU_DIRECT_RDMA=false
-# PCIe ACS (Access Control Services). ACS ON for a switch on the GPU<->backend-NIC
-# path reroutes P2P traffic through the CPU root complex and breaks GPUDirect
-# RDMA, slowing NCCL/RCCL collectives. We only flag the switches attached to the
-# backend NICs and GPUs (not every bridge). Populated from the shared
-# host-check.sh run via the privileged pod, which resolves the topology from the
-# host's sysfs and reports path-scoped counts.
+# PCIe ACS path-scoped counts populated from host-check.sh.
 ACS_SCOPED=false
 ACS_SUPPORTED=false
 ACS_BRIDGES=0
 ACS_ENABLED_COUNT=0
 ACS_TOTAL_BRIDGES=0
 ACS_ENABLED="unknown"
-# How ACS_ENABLED was determined: "config" (static lspci ACSCtl) or
-# "functional" (the no-root GDR self-test in host-check.sh, which catches the
-# footgun when lspci is unreadable - the unprivileged tenant case).
+# ACS detection method: "config" (lspci ACSCtl) or "functional" (GDR self-test).
 ACS_METHOD="config"
 ACS_FUNCTIONAL_PAIR="none"
 ACS_FUNCTIONAL_SYNDROME=""
@@ -2939,15 +2781,7 @@ host_check_kv() {
     printf '%s\n' "$HOST_CHECK_OUT" | grep "^${1}=" | head -1 | cut -d= -f2- || true
 }
 
-# host_check_stdin - the host check as this collector delivers it.
-#
-# The check is piped into a container (or a chroot of the host root) that cannot
-# see this checkout, so it cannot resolve the minimum version table itself.
-# Prepend the Fragnesia kernel ABI minimum the collector already read from the
-# table. minimum_version() yields "unknown" when the reader or the table is
-# unavailable, and the check then reports an unknown Fragnesia state rather than
-# grading the worker against a guessed minimum. The NVIDIA driver branch floors
-# are injected the same way.
+# Inject minimum-version floors before piping host-check.sh into a remote pod/chroot.
 host_check_stdin() {
     printf 'CLUSTERMAX_FRAGNESIA_ABI_MINIMUM=%s\n' \
         "$(minimum_version components.ubuntuNoble.packages.linuxFragnesia.abi)"
@@ -3092,10 +2926,7 @@ fi
     printf '%s\n' "$outcome"
 }
 
-# Container runtimes live on Kubernetes worker hosts, not on the machine
-# running kubectl.  Use the same privileged host-pod path as the hardware
-# check, then chroot into the selected GPU worker before running the shared
-# container inventory.
+# Run shared container inventory via chroot /host on a GPU worker.
 run_container_check_on_node() {
     local node="$1"
     local ns="$K8S_AUDIT_CHECK_NS"
@@ -3112,11 +2943,7 @@ run_container_check_on_node() {
     printf '%s\n' "$outcome"
 }
 
-# Probe local BMC access through the same administrative host-root path that
-# the Kubernetes collector uses for worker facts. The result does not claim
-# that a regular workload pod can reach IPMI. It records the exact node and
-# access path so the final report can distinguish cluster administrator access
-# from ordinary tenant access.
+# Probe local BMC/IPMI access via an administrative privileged host-root pod.
 run_bmc_ipmi_check_on_node() {
     local node="$1"
     local ns="$K8S_AUDIT_CHECK_NS"
@@ -3546,13 +3373,7 @@ if [[ -n "$HOST_CHECK_OUT" ]]; then
         GPU_DIRECT_RDMA=true
     fi
 
-    # PCIe ACS - read from the same host-check.sh output. Counts are scoped to
-    # the GPU<->backend-NIC PCIe switches (host-check.sh resolves the topology
-    # from the host's sysfs). ACS_ENABLED is a 3-state string
-    # ("true"/"false"/"unknown"). When the topology could not be resolved
-    # (ACS_SCOPED=false) we only warn, never fail, since we cannot tell which
-    # bridges are on the path. See https://www.clustermax.ai/k8s and
-    # https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/troubleshooting.html
+    # PCIe ACS (3-state: "true"/"false"/"unknown"), scoped to GPU<->NIC switches.
     HP_ACS_CHECK_OK=$(host_check_kv "WORKER_ACS_CHECK_OK")
     HP_ACS_METHOD=$(host_check_kv "WORKER_ACS_METHOD")
     HP_ACS_FN_PAIR=$(host_check_kv "WORKER_ACS_FUNCTIONAL_PAIR")
@@ -3561,17 +3382,10 @@ if [[ -n "$HOST_CHECK_OUT" ]]; then
     [[ -n "$HP_ACS_FN_PAIR" ]] && ACS_FUNCTIONAL_PAIR="$HP_ACS_FN_PAIR"
     [[ -n "$HP_ACS_FN_SYN" ]] && ACS_FUNCTIONAL_SYNDROME="$HP_ACS_FN_SYN"
     if [[ "$HP_ACS_METHOD" == "functional" ]]; then
-        # The no-root functional GDR self-test decided this. It targets the PIX
-        # pair directly, so it is authoritative regardless of whether lspci was
-        # readable (this is the unprivileged-tenant path the static read misses).
         HP_ACS_ENABLED=$(host_check_kv "WORKER_ACS_ENABLED")
         [[ -n "$HP_ACS_ENABLED" ]] && ACS_ENABLED="$HP_ACS_ENABLED"
         ACS_SCOPED=true
         ACS_SUPPORTED=true
-        # Three-way verdict (match slurm/standalone): a non-"true" value is NOT
-        # automatically a pass - only an explicit "false" passes; anything else
-        # (self-test ran but inconclusive) stays unknown/warn so an enabled=
-        # "unknown" JSON value can never be logged as success.
         if [[ "$ACS_ENABLED" == "true" ]]; then
             print_error "PCIe ACS: ENABLED (functional) - GPUDirect RDMA self-test on PIX pair ${ACS_FUNCTIONAL_PAIR} faulted (syndrome ${ACS_FUNCTIONAL_SYNDROME:-?}) while host-memory RDMA on the same NIC passed. Same-switch GPUDirect RDMA is blocked; disable ACS on the GPU<->NIC PCIe switches (see https://www.clustermax.ai/k8s)"
         elif [[ "$ACS_ENABLED" == "false" ]]; then
@@ -3593,12 +3407,8 @@ if [[ -n "$HOST_CHECK_OUT" ]]; then
         [[ -n "$HP_ACS_ENABLED_COUNT" ]] && ACS_ENABLED_COUNT="$HP_ACS_ENABLED_COUNT"
         [[ -n "$HP_ACS_TOTAL_BRIDGES" ]] && ACS_TOTAL_BRIDGES="$HP_ACS_TOTAL_BRIDGES"
         if [[ "$HP_ACS_SCOPED" != "true" ]]; then
-            # Topology not resolved - report unknown, warn only.
             ACS_ENABLED="unknown"
         elif [[ "$HP_ACS_SUPPORTED" != "true" ]]; then
-            # supported=false is a pass only when the path switches were read and
-            # none were ACS-capable; enabled=unknown means they were unread ->
-            # inconclusive, not a false "no ACS".
             if [[ "$HP_ACS_ENABLED" == "unknown" ]]; then
                 ACS_ENABLED="unknown"
             else
@@ -3620,10 +3430,7 @@ if [[ -n "$HOST_CHECK_OUT" ]]; then
         print_warn "PCIe ACS: UNTESTED (no root lspci -vvv and no GDR self-test tooling). Check manually: sudo lspci -vvv | grep ACSCtl"
     fi
 
-    # AMD reconciliation. On AMD hosts the NVIDIA WORKER_* fields above are empty
-    # or "no-nvidia-smi"; the GPU model/driver come from the shared host-check's
-    # rocm-smi/amd-smi fields instead. These HP_AMD_* vars also feed the gpus.amd
-    # JSON block below.
+    # AMD reconciliation from rocm-smi/amd-smi host-check fields.
     if [[ "$GPU_VENDOR" == "amd" ]]; then
         HP_AMD_MODEL=$(host_check_kv "WORKER_AMD_GPU_MODEL")
         HP_AMD_DRIVER=$(host_check_kv "WORKER_AMD_DRIVER_VERSION")
@@ -3637,20 +3444,12 @@ if [[ -n "$HOST_CHECK_OUT" ]]; then
 
         [[ -n "$HP_ROCM_SMI" ]] && ROCM_SMI_AVAILABLE=true
         [[ -n "$HP_AMD_SMI" ]] && AMD_SMI_AVAILABLE=true
-        # ROCm container toolkit (amd-container-toolkit) is the AMD analog of the
-        # NVIDIA Container Toolkit. The containers.* block only reports NVIDIA, so
-        # surface the AMD side here. Absent on cri-o + device-plugin clusters that
-        # use no container-runtime hook (fine) - report it rather than leave blank.
         if [[ -n "$HP_ROCM_CT" ]]; then
             print_info "ROCm container toolkit: present (${HP_ROCM_CT})"
         else
             print_detail "ROCm container toolkit: not detected (cri-o + device-plugin clusters may not use one)"
         fi
 
-        # Model: prefer the host-check product name. Tag it with an AMD/Instinct
-        # token when missing so normalize_chip_name yields the bare chip (e.g.
-        # MI355X) and the dashboard shows it correctly. Vendor classification
-        # downstream comes from gpus.amd.present, not this string.
         if [[ "$GPU_MODEL" == "unknown" || -z "$GPU_MODEL" ]]; then
             if [[ -n "$HP_AMD_MODEL" && "$HP_AMD_MODEL" != "unknown" ]]; then
                 if printf '%s' "$HP_AMD_MODEL" | grep -qiE 'amd|instinct'; then
@@ -3665,19 +3464,12 @@ if [[ -n "$HOST_CHECK_OUT" ]]; then
         if [[ "$DRIVER_VERSION" == "unknown" && -n "$HP_AMD_DRIVER" && "$HP_AMD_DRIVER" != "unknown" ]]; then
             DRIVER_VERSION="$HP_AMD_DRIVER"
         fi
-        # HBM per GPU (MiB) from the host-check when the AMD node-labeller did not
-        # publish amd.com/gpu.vram (the common OKE / bare-plugin case).
         if [[ ( "$GPU_MEMORY" == "unknown" || -z "$GPU_MEMORY" ) && -n "$HP_AMD_MEMORY" && "$HP_AMD_MEMORY" != "unknown" ]]; then
             GPU_MEMORY="$HP_AMD_MEMORY"
         fi
         if [[ "$HP_AMD_PEERMEM" == "true" ]]; then
             GPU_DIRECT_RDMA=true
         fi
-        # GPUDirect RDMA verdict + AMD evidence. The blessed path is the amdgpu
-        # dma_buf export (legacy amd_peermem is deprecated). The verdict was
-        # computed but never printed; report it explicitly with the underlying
-        # signals and how to verify - a disabled GDR path is a ClusterMAX footgun
-        # for multinode RCCL, so a plain false deserves an actionable explanation.
         HP_AMD_DMABUF=$(host_check_kv "WORKER_AMD_DMABUF")
         HP_AMD_PEERMEM_LEGACY=$(host_check_kv "WORKER_AMD_PEERMEM_LEGACY")
         if [[ "$GPU_DIRECT_RDMA" == "true" ]]; then
@@ -3689,10 +3481,7 @@ if [[ -n "$HOST_CHECK_OUT" ]]; then
     fi
 fi
 
-# BMC and IPMI exposure varies by worker model and generation. A single host
-# sample cannot support a cluster-wide claim. Check each worker through an
-# explicit privileged host-root pod, up to a configurable safety limit, and
-# retain an unassessed record for every node beyond that limit.
+# Check each worker's local BMC/IPMI access via privileged host-root pod up to safety limit.
 print_section "BMC and IPMI Fleet Check"
 BMC_IPMI_JSON='{
   "exposed": false,
@@ -3744,8 +3533,7 @@ else
         BMC_HOSTS_JSONL+="${BMC_HOST_JSON}"$'\n'
     done
     BMC_IPMI_JSON=$(printf '%s' "$BMC_HOSTS_JSONL" | summarize_bmc_ipmi_nodes)
-    BMC_EXPOSED_COUNT=$(printf '%s' "$BMC_IPMI_JSON" | jq -r '.exposedNodes | length')
-    BMC_CHECKED_COUNT=$(printf '%s' "$BMC_IPMI_JSON" | jq -r '.nodesChecked')
+    read -r BMC_EXPOSED_COUNT BMC_CHECKED_COUNT < <(jq -r '[(.exposedNodes | length), .nodesChecked] | @tsv' <<< "$BMC_IPMI_JSON")
     if [[ "$BMC_EXPOSED_COUNT" -gt 0 ]]; then
         print_error "BMC and IPMI: local management access succeeded on ${BMC_EXPOSED_COUNT}/${#BMC_NODE_NAMES[@]} worker nodes through administrative privileged host-root pods"
     elif [[ "$BMC_CHECKED_COUNT" -eq "${#BMC_NODE_NAMES[@]}" ]]; then
@@ -3801,11 +3589,7 @@ HP_UBUNTU_KERNEL_STATUS=$(host_check_kv "WORKER_UBUNTU_KERNEL_MINIMUM_STATUS")
 HP_UBUNTU_KERNEL_ABI=$(host_check_kv "WORKER_UBUNTU_KERNEL_ABI")
 HP_UBUNTU_KERNEL_ABI_MINIMUM=$(host_check_kv "WORKER_UBUNTU_KERNEL_ABI_FLOOR")
 
-# The provisional section 8 prints GPU facts from node labels, which managed
-# clusters (OKE/GKE/EKS) frequently omit - so it can read "unknown" there. The
-# host-check (above) resolves them from rocm-smi/nvidia-smi after that section
-# already printed. Re-print the resolved values so a human reading the log sees
-# the truth; the structured JSON below already carries them.
+# Re-print GPU facts resolved by host-check (section 8 used node labels only).
 print_header "8b. RESOLVED SUMMARY (post host-check)"
 print_section "Resolved GPU Facts"
 echo ""
@@ -3818,13 +3602,7 @@ fi
 echo "  GPUDirect RDMA:     ${GPU_DIRECT_RDMA}"
 echo ""
 
-# =============================================================================
-# MONITORING STACK (folded in from the former platform-audit add-on)
-# =============================================================================
-# monitoring-k8s.sh (was platform-audit/workload/monitoring-audit.sh) detects the
-# Prometheus/Grafana/DCGM-exporter/Alertmanager/KSM/node-exporter/GFD/log stack
-# and a 0-10 readiness score - the one capability the core k8s collector lacked.
-# Run it and fold its JSON into audit_data.monitoring (additive; degrades to {}).
+# MONITORING STACK (shared monitoring-k8s.sh)
 print_section "Monitoring Stack (shared monitoring-k8s.sh)"
 MONITORING_JSON="{}"
 if [[ -f "$WORKLOAD_DIR/monitoring-k8s.sh" ]]; then
@@ -3837,32 +3615,19 @@ if [[ -f "$WORKLOAD_DIR/monitoring-k8s.sh" ]]; then
     print_info "Monitoring stack audit captured"
 fi
 
-# dcgm-exporter is a Kubernetes deployment, so its container image tag is the
-# only place this audit can read the DCGM and dcgm-exporter versions together
-# (NVIDIA a_id 5857). monitoring-k8s.sh already captured the tag; read it from
-# that JSON instead of querying the cluster a second time. An unreadable or
-# absent monitoring block leaves both empty, which grades unknown.
-# security.nvidiaMay2026 is an NVIDIA-named key, so it must never carry a
-# non-NVIDIA driver version. gpus.driverVersion is vendor-neutral, and the AMD
-# reconciliation block above promotes the amdgpu version into DRIVER_VERSION;
-# interpolating that here stamps an amdgpu version (42 committed records carry
-# 6.16.13 this way) under an NVIDIA bulletin key. The bulletin verdict itself
-# already reports not_applicable on AMD, so this only stops the evidence field
-# from contradicting it.
+# Keep NVIDIA-only bulletin fields free of non-NVIDIA driver versions.
 NVIDIA_MAY_2026_DRIVER_VERSION="unknown"
 if [[ "${GPU_VENDOR:-nvidia}" == "nvidia" ]]; then
     NVIDIA_MAY_2026_DRIVER_VERSION="${DRIVER_VERSION:-unknown}"
 fi
 [[ -n "$NVIDIA_MAY_2026_DRIVER_VERSION" ]] || NVIDIA_MAY_2026_DRIVER_VERSION="unknown"
 
-DCGM_EXPORTER_IMAGE=""
-DCGM_EXPORTER_PRESENT="unknown"
-if command -v jq >/dev/null 2>&1; then
-    DCGM_EXPORTER_IMAGE=$(printf '%s' "$MONITORING_JSON" \
-        | jq -r 'if (.dcgm.version // "unknown") == "unknown" then "" else .dcgm.version end' 2>/dev/null || true)
-    DCGM_EXPORTER_PRESENT=$(printf '%s' "$MONITORING_JSON" \
-        | jq -r 'if .dcgm.installed == true then "true" elif .dcgm.installed == false then "false" else "unknown" end' 2>/dev/null || echo "unknown")
-fi
+mapfile -t _dcgm_mon < <(jq -r '
+    (if (.dcgm.version // "unknown") == "unknown" then "" else .dcgm.version end),
+    (if .dcgm.installed == true then "true" elif .dcgm.installed == false then "false" else "unknown" end)
+' <<< "$MONITORING_JSON" 2>/dev/null || true)
+DCGM_EXPORTER_IMAGE="${_dcgm_mon[0]:-}"
+DCGM_EXPORTER_PRESENT="${_dcgm_mon[1]:-unknown}"
 [[ -n "$DCGM_EXPORTER_PRESENT" ]] || DCGM_EXPORTER_PRESENT="unknown"
 
 # The kubelet reports the containerd release of each node. Use that report
@@ -4202,14 +3967,7 @@ fi
 if [[ "$JSON_ONLY" == "true" ]]; then
     echo "$JSON_OUTPUT" | jq .
 else
-    # Save to file
-    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    if [[ -n "$OUTPUT_DIR" ]]; then
-        RESULTS_DIR="$OUTPUT_DIR"
-    else
-        RESULTS_DIR="${SCRIPT_DIR}/audit-results"
-    fi
-
+    RESULTS_DIR="${OUTPUT_DIR:-${WORKLOAD_DIR}/audit-results}"
     mkdir -p "$RESULTS_DIR"
     OUTPUT_FILE="${RESULTS_DIR}/${AUDIT_TIMESTAMP_FILE}_${AUDIT_CLUSTER_NAME}.json"
 
