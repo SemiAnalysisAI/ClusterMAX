@@ -750,8 +750,8 @@ dcgm_exporter_from_kubectl() {
 #
 # There DCGM runs in its own pod (GPU Operator nvidia-dcgm, or the host engine
 # embedded in dcgm-exporter), so the slurmd container has no dcgmi. The worker
-# is the pod whose name or hostname is the worker hostname; that proves the
-# context is this cluster. Sets K8S_DCGM_POD ("<ns>/<pod>" of a Running DCGM
+# is the pod whose name or hostname is the worker hostname, or the node with
+# that name; that proves the context is this cluster. Sets K8S_DCGM_POD ("<ns>/<pod>" of a Running DCGM
 # pod on the worker's node), K8S_DCGM_EXEC (true when dcgmi runs in that pod),
 # K8S_NVSENTINEL (true, false, or unknown) and K8S_DCGM_REASON.
 #
@@ -770,8 +770,10 @@ slurm_k8s_worker_dcgm() {
         K8S_DCGM_REASON="kubectl could not list pods because it has no context, no access, or timed out"
         return 0
     fi
-    node=$(jq -r --arg w "$worker" '[.items[]? | select(.metadata.name == $w or .spec.hostname == $w)
-        | .spec.nodeName // empty] | first // ""' <<< "$pods_json" 2>/dev/null || true)
+    # Host-networked slurmd reports the node name, so a node name match counts too.
+    node=$(jq -r --arg w "$worker" '([.items[]? | select(.metadata.name == $w or .spec.hostname == $w)
+        | .spec.nodeName // empty] | first) // ([.items[]? | select(.spec.nodeName == $w)] | first
+        | .spec.nodeName) // ""' <<< "$pods_json" 2>/dev/null || true)
     if [[ -z "$node" ]]; then
         K8S_DCGM_REASON="the kubectl context has no pod for Slurm worker ${worker}, so it is not proven to be this cluster"
         return 0

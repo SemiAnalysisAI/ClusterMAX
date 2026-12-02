@@ -2633,6 +2633,11 @@ def test_slurm_on_kubernetes_finds_the_dcgm_pod_on_the_worker_node(pods, exec_rc
     assert _worker_dcgm(pods, exec_rc)[:2] == expected
 
 
+def test_slurm_on_kubernetes_matches_a_host_network_worker_by_node_name():
+    pods = [_pod("slurm-worker-0", "h100-001"), _pod("dcgm-exporter-x1", "h100-001"), _pod("dcgm-exporter-x2", "gpu-node-1")]
+    assert _worker_dcgm(pods)[0] == "ns/dcgm-exporter-x1"
+
+
 def test_slurm_on_kubernetes_needs_a_pod_for_the_worker():
     pod, _, nvsentinel, reason = _worker_dcgm([_pod("dcgm-exporter-x1", "gpu-node-1"), MONITOR, QUARANTINE])
     assert (pod, nvsentinel) == ("", "unknown") and "no pod for Slurm worker h100-001" in reason
