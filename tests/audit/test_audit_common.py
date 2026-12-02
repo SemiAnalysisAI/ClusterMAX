@@ -1393,6 +1393,28 @@ class ContainerWorkerCheckTests(unittest.TestCase):
                 facts = dict(line.split("=", 1) for line in run.stdout.splitlines() if "=" in line)
                 self.assertEqual(facts["WORKER_CONTAINER_DOCKER_USABLE"], expected)
 
+    def test_amd_device_node_wins_over_nvidia_smi_on_path(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            (Path(root) / "dev").mkdir()
+            (Path(root) / "dev" / "kfd").touch()
+            run = bashtest.run_bash(
+                f'/bin/bash "{AUDIT_SCRIPTS / "container-check.sh"}"',
+                stubs={
+                    "docker": (
+                        'case "$1" in\n'
+                        '--version) echo "Docker version 29.4.3, build test" ;;\n'
+                        "info) echo '{\"runc\":{}}' ;;\n"
+                        'version) echo 29.4.3 ;;\nesac'
+                    ),
+                    "nvidia-smi": "exit 0",
+                    **{name: f'exec "{shutil.which(name)}" "$@"' for name in ("grep", "head", "hostname", "tr")},
+                },
+                env={"CLUSTERMAX_CONTAINER_RUNTIME_SCOPE": "host", "CLUSTERMAX_AUDIT_ROOT": root},
+                path_only=True,
+            )
+        facts = dict(line.split("=", 1) for line in run.stdout.splitlines() if "=" in line)
+        self.assertEqual(facts["WORKER_CONTAINER_DOCKER_USABLE"], "no-amd-runtime")
+
     def test_docker_daemon_state_separates_denied_from_down(self) -> None:
         for error, expected in (
             ("permission denied while trying to connect to the docker API", "not_applicable"),

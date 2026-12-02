@@ -42,10 +42,16 @@ if [[ -n "$DOCKER_PATH" ]]; then
     fi
 fi
 NVIDIA_RUNTIME_CONFIGURED=false
+# Device nodes come first. srun passes the login PATH to the worker, so a
+# tool on PATH does not prove which GPU the worker has.
 GPU_VENDOR=none
-if [[ -e /dev/nvidiactl ]] || command -v nvidia-smi >/dev/null 2>&1; then
+if [[ -e "${CLUSTERMAX_AUDIT_ROOT:-}/dev/nvidiactl" ]]; then
     GPU_VENDOR=nvidia
-elif [[ -e /dev/kfd ]] || command -v amd-smi >/dev/null 2>&1 || command -v rocm-smi >/dev/null 2>&1; then
+elif [[ -e "${CLUSTERMAX_AUDIT_ROOT:-}/dev/kfd" ]]; then
+    GPU_VENDOR=amd
+elif command -v nvidia-smi >/dev/null 2>&1; then
+    GPU_VENDOR=nvidia
+elif command -v amd-smi >/dev/null 2>&1 || command -v rocm-smi >/dev/null 2>&1; then
     GPU_VENDOR=amd
 fi
 # Missing Docker is only a warning. Installed Docker must work: its daemon
