@@ -69,7 +69,8 @@ The grader parses `<x.y.z>-<abi>-<flavor>` and selects the unique row matching `
 | Tracker state | Audit verdict | Notes |
 | --- | --- | --- |
 | `released` | `pass` or `fail` | Compares running ABI against fixed `abi`; below-minimum ABIs check `active_grace_period()` before failing. |
-| `needed`, `pending`, `deferred`, `ignored` | `fail` | Vulnerable; no fix shipped or kernel is end of life. |
+| `needed`, `pending`, `deferred` | `pass` | No fix shipped, so no update can fix the kernel. Listed in `ubuntuUnfixedCves`. |
+| `ignored` | `fail` | Kernel is end of life; move to a supported kernel. |
 | `not-affected`, `DNE` | `pass` | Checked and unaffected (`DNE` packages omit rows in the table). |
 | `needs-triage` or other | `unknown` | Unverified tracker state. Missing or ambiguous rows in a per-kernel group or for a GA kernel also return `unknown`. |
 

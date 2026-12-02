@@ -304,31 +304,34 @@ class UbuntuKernelCveTests(TempDirMixin):
         run = bashtest.run_bash(
             f'source "{AUDIT_COMMON}"\n'
             f'grade_ubuntu_kernel_cves ubuntu "{release}" "{kernel}"\n'
-            'printf "%s\\n%s\\n%s\\n" "$UBUNTU_KERNEL_CVE_STATUS" '
+            'printf "%s\\n%s\\n%s\\n%s\\n" "$UBUNTU_KERNEL_CVE_STATUS" '
             '"$UBUNTU_KERNEL_VULNERABLE_CVES_JSON" '
-            '"$UBUNTU_KERNEL_CVE_GRACE_PERIODS_JSON"\n',
+            '"$UBUNTU_KERNEL_CVE_GRACE_PERIODS_JSON" "$UBUNTU_KERNEL_UNFIXED_CVES_JSON"\n',
             env={"CLUSTERMAX_MINIMUM_VERSIONS": str(path)},
         )
         self.assertEqual(run.returncode, 0, run.stderr)
-        return tuple(run.stdout.splitlines())
+        *result, unfixed = run.stdout.splitlines()
+        self.unfixed = json.loads(unfixed)
+        return tuple(result)
 
-    def test_jammy_kernel_fails_the_unreleased_and_the_below_minimum_cves(self) -> None:
+    def test_jammy_kernel_fails_the_below_minimum_cve_and_lists_the_unfixed(self) -> None:
         status, cves, grace = self.grade(minimum_table(), "22.04", "5.15.0-185-generic")
         self.assertEqual(status, "fail")
-        self.assertEqual(
-            json.loads(cves), ["CVE-2026-46227", "CVE-2026-64378", "CVE-2026-64531"]
-        )
+        self.assertEqual(json.loads(cves), ["CVE-2026-46227"])
+        self.assertEqual(self.unfixed, ["CVE-2026-64378", "CVE-2026-64531"])
         self.assertEqual(json.loads(grace), [])
 
-    def test_noble_kernel_fails_only_the_unfixed_cve_at_the_released_abi(self) -> None:
+    def test_noble_kernel_with_only_unfixed_cves_passes(self) -> None:
+        # No update can fix a CVE that Ubuntu has not fixed yet.
         status, cves, _ = self.grade(minimum_table(), "24.04", "6.8.0-138-generic")
-        self.assertEqual(status, "fail")
-        self.assertEqual(json.loads(cves), ["CVE-2026-64378"])
+        self.assertEqual((status, json.loads(cves)), ("pass", []))
+        self.assertEqual(self.unfixed, ["CVE-2026-64378"])
 
     def test_noble_kernel_below_the_released_abi_fails_that_cve(self) -> None:
         status, cves, _ = self.grade(minimum_table(), "24.04", "6.8.0-137-generic-64k")
         self.assertEqual(status, "fail")
-        self.assertEqual(json.loads(cves), ["CVE-2026-64378", "CVE-2026-64531"])
+        self.assertEqual(json.loads(cves), ["CVE-2026-64531"])
+        self.assertEqual(self.unfixed, ["CVE-2026-64378"])
 
     def test_released_fixes_pass_at_the_generated_abi(self) -> None:
         table = minimum_table()
@@ -398,10 +401,15 @@ class UbuntuKernelCveTests(TempDirMixin):
         table["components"]["ubuntuJammy"]["packages"]["linuxSctpSendall"]["abi"] = 190
         status, cves, _ = self.grade(table, "22.04", "5.15.0-186-generic")
         self.assertEqual((status, json.loads(cves)), ("fail", ["CVE-2026-46227"]))
-        # A tracker that withdraws the fix makes every kernel on the train fail.
+        # A tracker that withdraws the fix leaves no update, so the kernel passes.
         table["components"]["ubuntuJammy"]["packages"]["linuxSctpSendall"].update(
             status="needed", abi=None, fixed=""
         )
+        status, cves, _ = self.grade(table, "22.04", "5.15.0-999-generic")
+        self.assertEqual((status, json.loads(cves)), ("pass", []))
+        self.assertEqual(self.unfixed, ["CVE-2026-46227"])
+        # An end-of-life (ignored) kernel still fails.
+        table["components"]["ubuntuJammy"]["packages"]["linuxSctpSendall"]["status"] = "ignored"
         status, cves, _ = self.grade(table, "22.04", "5.15.0-999-generic")
         self.assertEqual((status, json.loads(cves)), ("fail", ["CVE-2026-46227"]))
 
@@ -445,9 +453,9 @@ class UbuntuKernelCveTests(TempDirMixin):
                 _, cves, _ = self.grade(shipped, release, fixed)
                 self.assertNotIn("CVE-2026-46227", json.loads(cves))
 
-    def test_ipv4_inet_opt_without_a_fix_fails_every_ga_abi(self) -> None:
+    def test_ipv4_inet_opt_without_a_fix_passes_every_ga_abi(self) -> None:
         # CVE-2026-98432: the tracker lists the GA kernel as pending with no
-        # released fix, so no running ABI on the train can pass.
+        # released fix, so no update can fix any running ABI on the train.
         for release, component, kernel in (
             ("22.04", "ubuntuJammy", "5.15.0-999-generic"),
             ("24.04", "ubuntuNoble", "6.8.0-999-generic-64k"),
@@ -460,7 +468,8 @@ class UbuntuKernelCveTests(TempDirMixin):
                     status="pending", fixed="", trackerNote="6.8.0-149.149"
                 )
                 status, cves, _ = self.grade(table, release, kernel)
-                self.assertEqual((status, json.loads(cves)), ("fail", ["CVE-2026-98432"]))
+                self.assertEqual((status, json.loads(cves)), ("pass", []))
+                self.assertEqual(self.unfixed, ["CVE-2026-98432"])
 
     def test_missing_ipv4_inet_opt_ga_row_is_unknown(self) -> None:
         table = self.sctp_only_table()
@@ -478,7 +487,7 @@ class UbuntuKernelCveTests(TempDirMixin):
     def test_a_discovered_cve_group_is_graded_without_a_client_change(self) -> None:
         # The refresh adds groups for CVEs it discovers on the tracker. The
         # grader reads the groups from the table, so an unseen CVE fails the
-        # kernels the tracker lists without a fix.
+        # kernels below its released fix.
         table = self.sctp_only_table()
         packages = table["components"]["ubuntuNoble"]["packages"]
         packages["linuxCve2026_12345"] = {
@@ -501,7 +510,8 @@ class UbuntuKernelCveTests(TempDirMixin):
             "kernelGroup": "linuxIpv4InetOptUaf",
         }
         status, cves, _ = self.grade(table, "24.04", "6.8.0-140-generic")
-        self.assertEqual((status, json.loads(cves)), ("fail", ["CVE-2026-12345"]))
+        self.assertEqual((status, json.loads(cves)), ("pass", []))
+        self.assertEqual(self.unfixed, ["CVE-2026-12345"])
         status, cves, _ = self.grade(table, "24.04", "6.8.0-1058-nvidia")
         self.assertEqual(
             (status, json.loads(cves)), ("fail", ["CVE-2026-12345", "CVE-2026-46227"])
@@ -517,7 +527,7 @@ class UbuntuKernelCveTests(TempDirMixin):
         # The shipped table carries the live tracker state of CVE-2026-98432,
         # which moves as Ubuntu releases fixes. Derive each kernel's expected
         # verdict from its row: below a released fix ABI the CVE fails, at it
-        # the CVE clears, and with no released fix even a high ABI fails.
+        # the CVE clears, and with no released fix it is listed as unfixed.
         shipped = shipped_table()
         components = {"22.04": "ubuntuJammy", "24.04": "ubuntuNoble", "26.04": "ubuntuResolute"}
         cve = "CVE-2026-98432"
@@ -558,10 +568,10 @@ class UbuntuKernelCveTests(TempDirMixin):
                         shipped, release, f"{family}.0-{fixed_abi}-{flavor}")
                     self.assertNotIn(cve, json.loads(cves))
                 else:
-                    status, cves, _ = self.grade(
+                    _, cves, _ = self.grade(
                         shipped, release, f"{family}.0-{high_abi}-{flavor}")
-                    self.assertEqual(status, "fail")
-                    self.assertIn(cve, json.loads(cves))
+                    self.assertNotIn(cve, json.loads(cves))
+                    self.assertIn(cve, self.unfixed)
 
     def test_missing_tracker_rows_are_unknown(self) -> None:
         table = minimum_table()
@@ -633,10 +643,10 @@ class UbuntuKernelCveTests(TempDirMixin):
             ("24.04", "6.8.0-1059-nvidia", "pass"),
             ("24.04", "6.8.0-135-fips", "fail"),
             ("24.04", "6.8.0-136-fips", "pass"),
-            # End-of-life and unfixed kernels have no fix to reach.
+            # An end-of-life kernel fails. An unfixed kernel has no update, so it passes.
             ("24.04", "6.17.0-1031-nvidia", "fail"),
-            ("24.04", "6.17.0-35-generic", "fail"),
-            ("24.04", "6.8.0-1046-azure-nvidia", "fail"),
+            ("24.04", "6.17.0-35-generic", "pass"),
+            ("24.04", "6.8.0-1046-azure-nvidia", "pass"),
             ("24.04", "7.0.0-1009-aws", "pass"),
             ("26.04", "7.0.0-27-generic", "fail"),
             ("26.04", "7.0.0-28-generic-64k", "pass"),
@@ -686,7 +696,8 @@ class UbuntuKernelCveTests(TempDirMixin):
         }
         status, cves, _ = self.grade(table, "24.04", "6.17.0-1031-nvidia")
         self.assertEqual(status, "fail")
-        self.assertEqual(json.loads(cves), ["CVE-2026-46227", "CVE-2026-64378"])
+        self.assertEqual(json.loads(cves), ["CVE-2026-46227"])
+        self.assertEqual(self.unfixed, ["CVE-2026-64378"])
 
     def test_ga_only_groups_skip_other_kernels(self) -> None:
         # Groups with only the GA row check only the GA kernel. Without

@@ -767,6 +767,24 @@ class SecurityReportTests(unittest.TestCase):
             "CVE-2026-64531", {reference.label for reference in check.references}
         )
 
+    def test_unfixed_ubuntu_cves_pass_the_active_kernel_check(self) -> None:
+        values = security_values()
+        values["audit_data"]["security"]["guestKernel"].update(
+            running="7.0.0-44-generic",
+            newestInstalled="7.0.0-44-generic",
+            newerInstalled=False,
+            ubuntuCveStatus="pass",
+            ubuntuVulnerableCves=[],
+            ubuntuUnfixedCves=["CVE-2026-64378"],
+        )
+        check = next(
+            check
+            for check in security.evaluate_security(values)
+            if check.id == "guest-kernel"
+        )
+        self.assertEqual(check.status, security.PASS)
+        self.assertIn("no Ubuntu fix yet for CVE-2026-64378", check.observed)
+
     def test_sctp_sendall_vulnerability_fails_the_active_kernel_check(self) -> None:
         values = security_values()
         values["audit_data"]["security"]["guestKernel"].update(
