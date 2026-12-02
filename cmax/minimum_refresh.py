@@ -2886,33 +2886,45 @@ def ubuntu_cve_notices(cve: str, fetch: Fetcher | None = None) -> list[dict]:
     return sorted(found, key=lambda notice: (notice["published"], notice["id"]))
 
 
-def ubuntu_cve_doc(cve: str, fetch: Fetcher | None = None) -> dict:
+def ubuntu_cve_doc(
+    cve: str, fetch: Fetcher | None = None, tracker_first: bool = False
+) -> dict:
     """The Ubuntu tracker record of one CVE, read once per refresh.
 
     The Ubuntu security API is the primary source because it also lists the
     USNs of a CVE. It times out (HTTP 504) on CVEs with a long package list,
     sometimes for days, so the tracker file in the ubuntu-cve-tracker
     repository is the fallback. That record has no USN list, so a fix it
-    reports stays unconfirmed until the API answers again.
+    reports stays unconfirmed until the API answers again. `tracker_first`
+    reads the tracker file first, because the API can lag it by hours on a
+    new CVE and still show the untriaged defaults.
     """
     client = _fetcher(fetch)
+    logger = logging.getLogger(__name__)
+
+    def tracker() -> dict | None:
+        text = ubuntu_tracker_file(cve, fetch=client)
+        record = ubuntu_tracker_record(text) if text else None
+        if record is None or record["id"] != cve:
+            return None
+        # The notice list still dates each fix from its USN. Without it a
+        # fix stays unconfirmed, which is safe but loses the grace start.
+        try:
+            record["notices"] = ubuntu_cve_notices(cve, fetch=client)
+        except MinimumRefreshError as notice_exc:
+            logger.warning("ubuntu: %s", notice_exc)
+        return record
 
     def read() -> dict:
+        if tracker_first and (record := tracker()) is not None:
+            return record
         try:
             doc = client.get_json(f"{UBUNTU_CVE_URL}{cve}.json")
         except MinimumRefreshError as exc:
-            text = ubuntu_tracker_file(cve, fetch=client)
-            record = ubuntu_tracker_record(text) if text else None
-            if record is None or record["id"] != cve:
+            record = None if tracker_first else tracker()
+            if record is None:
                 raise
-            logger = logging.getLogger(__name__)
             logger.warning("ubuntu: %s; using the ubuntu-cve-tracker file of %s", exc, cve)
-            # The notice list still dates each fix from its USN. Without it a
-            # fix stays unconfirmed, which is safe but loses the grace start.
-            try:
-                record["notices"] = ubuntu_cve_notices(cve, fetch=client)
-            except MinimumRefreshError as notice_exc:
-                logger.warning("ubuntu: %s", notice_exc)
             return record
         return doc if isinstance(doc, dict) else {}
 
@@ -3055,6 +3067,10 @@ def ubuntu_minimums(
     def kernel_rows(spec: dict) -> dict[str, dict]:
         # A discovered CVE applies only where the tracker lists the GA
         # `linux` package. A named spec requires that row and fails closed.
+        # The tracker selected a discovered CVE, so its rows read the same
+        # tracker file. This first read sets the record every later row reuses.
+        if spec.get("discovered"):
+            ubuntu_cve_doc(spec["cve"], fetch=memo, tracker_first=True)
         if spec.get("discovered") and not ubuntu_kernel_cve_listed(
             spec["cve"], codename, fetch=memo
         ):
