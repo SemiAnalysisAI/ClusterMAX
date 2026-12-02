@@ -124,7 +124,7 @@ def _minimum_values(block: dict) -> object:
 
 def write_table(directory: Path, **overrides) -> Path:
     table = {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "generated": "2026-07-01T00:00:00Z",
         "gracePeriodDays": 3,
         "maxAgeDays": 10,
@@ -249,16 +249,62 @@ class MinimumTableContractTests(unittest.TestCase):
         self.assertEqual(verdict.status, "not_applicable")
 
     def test_table_declares_the_supported_schema_and_a_parsable_stamp(self) -> None:
-        self.assertEqual(minimums.load()["schemaVersion"], 1)
+        self.assertEqual(minimums.load()["schemaVersion"], 2)
         self.assertIsNotNone(minimums.generated_at())
         self.assertGreater(minimums.max_age_days(), 0)
         self.assertEqual(minimums.grace_period_days(), 3)
 
 
+class KernelCveSchemaTests(unittest.TestCase):
+    ROW = {
+        "allowUnfixed": True, "cve": "CVE-2026-1", "fixed": "6.8.0-1020.22",
+        "kernelFamily": "6.8", "kernelFlavors": ["aws", "aws-64k"],
+        "kernelGroup": "linuxFoo", "package": "linux-aws-6.8", "priority": "high",
+        "discovered": True, "released": "2026-11-01",
+        "source": {"feed": "ubuntu-security-notice", "id": "USN-1-1",
+                   "url": "https://ubuntu.com/security/notices/USN-1-1.json"},
+        "fixAvailability": {"feed": "ubuntu-security-notice", "id": "USN-1-1",
+                            "url": "https://ubuntu.com/security/notices/USN-1-1.json",
+                            "version": "6.8.0-1020.22", "bulletinReleased": "2026-11-01"},
+    }
+
+    def table(self, packages: dict) -> dict:
+        return {"schemaVersion": 2, "components": {
+            "ubuntuJammy": {"release": "jammy", "packages": packages}}}
+
+    def test_compact_stores_a_group_once_and_expands_back(self) -> None:
+        ga = {**self.ROW, "package": "linux", "fixed": "", "kernelFamily": "5.15",
+              "kernelFlavors": ["generic", "generic-64k"]}
+        for key in ("released", "source", "fixAvailability"):
+            ga.pop(key)
+        table = self.table({"linuxFoo": ga, "linuxFooAws6_8": self.ROW, "other": {"minimum": "1"}})
+        stored = minimums.compact(table)
+        block = stored["components"]["ubuntuJammy"]
+        self.assertEqual(block["packages"], {"other": {"minimum": "1"}})
+        group = block["kernelCves"]["linuxFoo"]
+        self.assertEqual(group["kernels"]["linux"], {})
+        self.assertEqual(group["kernels"]["linux-aws-6.8"], {
+            "fixed": "6.8.0-1020.22",
+            "fixAvailability": {"id": "USN-1-1", "bulletinReleased": "2026-11-01"}})
+        self.assertEqual(minimums.expand(stored), table)
+
+    def test_rows_that_do_not_round_trip_stay_in_packages(self) -> None:
+        row = {key: value for key, value in self.ROW.items() if key != "kernelFamily"}
+        stored = minimums.compact(self.table({"linuxFooAws6_8": row}))
+        self.assertNotIn("kernelCves", stored["components"]["ubuntuJammy"])
+        self.assertEqual(minimums.expand(stored), self.table({"linuxFooAws6_8": row}))
+
+    def test_shipped_table_round_trips_and_stays_small(self) -> None:
+        path = Path(minimums.__file__).with_name("minimum-versions.json")
+        stored = json.loads(path.read_text())
+        self.assertEqual(minimums.compact(minimums.expand(stored)), stored)
+        self.assertLess(path.stat().st_size, 3 * 1024 * 1024)
+
+
 class MinimumReaderTests(unittest.TestCase):
     def test_unsupported_schema_version_is_rejected(self) -> None:
         with TemporaryDirectory() as tmp:
-            path = write_table(Path(tmp), schemaVersion=2)
+            path = write_table(Path(tmp), schemaVersion=1)
             with self.assertRaises(minimums.MinimumDataError):
                 minimums.load(path)
 
@@ -322,7 +368,7 @@ class MinimumReaderTests(unittest.TestCase):
             path = write_table(Path(tmp), generated="2026-07-01T00:00:00Z", maxAgeDays=10)
             stamp = datetime(2026, 7, 1, tzinfo=timezone.utc)
             meta = minimums.metadata(path, now=stamp + timedelta(days=11))
-            self.assertEqual(meta["schemaVersion"], 1)
+            self.assertEqual(meta["schemaVersion"], 2)
             self.assertEqual(meta["generated"], "2026-07-01T00:00:00Z")
             self.assertEqual(meta["maxAgeDays"], 10)
             self.assertEqual(meta["gracePeriodDays"], 3)

@@ -21,7 +21,7 @@ SPEC.loader.exec_module(PAGES)
 
 def table(generated: str, docker: str = "29.7.0", advisory: str = "a") -> dict:
     return {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "generated": generated,
         "maxAgeDays": 10,
         "gracePeriodDays": 3,
@@ -109,7 +109,7 @@ def test_refreshed_is_never_older_than_generated() -> None:
 @pytest.mark.parametrize(
     "broken",
     [
-        {"schemaVersion": 2},
+        {"schemaVersion": 3},
         {"components": {}},
         {"generated": "not a time"},
         {"components": {"docker": {"kind": "minimum", "source": {}}}},

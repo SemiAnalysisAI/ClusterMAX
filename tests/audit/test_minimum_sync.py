@@ -21,7 +21,7 @@ NOW = datetime(2026, 8, 20, 7, 32, 9, tzinfo=timezone.utc)
 
 def table(generated: datetime = NOW) -> dict:
     return {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "generated": generated.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "maxAgeDays": 10,
         "gracePeriodDays": 3,
@@ -194,7 +194,7 @@ class ValidationTests(MinimumSyncTestCase):
     def test_invalid_tables_are_refused(self) -> None:
         for name, overrides, expected in (
             ("json", None, ("not valid JSON",)),
-            ("schema", {"schemaVersion": 2}, ("schema version 2", "Update clustermax")),
+            ("schema", {"schemaVersion": 3}, ("schema version 3", "Update clustermax")),
             ("components", {"components": {}}, ("no components",)),
             ("timestamp", {"generated": "not a date"}, ("generated timestamp",)),
         ):

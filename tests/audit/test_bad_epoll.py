@@ -22,7 +22,7 @@ import bashtest
 
 def table():
     # Frozen fixtures, deliberately independent of daily minimum refreshes.
-    doc = {"schemaVersion": 1, "components": {
+    doc = {"schemaVersion": 2, "components": {
         component: {"packages": {"linuxBadEpoll": {
             "cve": "CVE-2026-46242", "package": package,
             "fixed": fixed, "status": "released",
