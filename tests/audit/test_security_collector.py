@@ -1,28 +1,20 @@
 #!/usr/bin/env python3
-"""Executable tests for the fleet security stage that every collector runs."""
+"""Executable tests for the fleet security stage."""
 
 from __future__ import annotations
 
 import json
 import shlex
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-import bashtest  # noqa: E402
+import bashtest
 
 
-AUDIT_ROOT = (
-    Path(__file__).resolve().parents[2]
-    / "cmax"
-    / "scripts"
-    / "1-audit"
-)
+AUDIT_ROOT = Path(__file__).resolve().parents[2] / "cmax" / "scripts" / "1-audit"
 FLEET = AUDIT_ROOT / "security-fleet.sh"
 SAMPLED_JSON = {
     "securityVersions": {},
@@ -35,7 +27,6 @@ SAMPLED_JSON = {
 def merge_script(
     harness: str, sampled: str, container: str, output: Path, sampled_json: dict | None = None
 ) -> str:
-    """Source the shared stage and fold the fleet into a sampled JSON."""
     host_file = output.with_suffix(".host")
     container_file = output.with_suffix(".container")
     json_file = output.with_suffix(".sampled.json")
@@ -57,6 +48,11 @@ printf '%s\\n' "$JSON_OUTPUT" > {shlex.quote(str(output))}
 """
 
 
+ROCM_COUNTER_ACCESS_STATE = bashtest.extract_function(
+    AUDIT_ROOT / "audit-common.sh", "rocm_counter_access_state"
+)
+
+
 @pytest.mark.parametrize(
     ("kfd_access", "render_access", "expected"),
     (
@@ -72,16 +68,10 @@ def test_rocm_counter_access_state(
     kfd_access: str, render_access: str, expected: str
 ) -> None:
     run = bashtest.run_bash(
-        ROCM_COUNTER_ACCESS_STATE
-        + f"\nrocm_counter_access_state {kfd_access} {render_access}"
+        ROCM_COUNTER_ACCESS_STATE + f"\nrocm_counter_access_state {kfd_access} {render_access}"
     )
     assert run.returncode == 0, run.stderr
     assert run.stdout.strip() == expected
-
-
-ROCM_COUNTER_ACCESS_STATE = bashtest.extract_function(
-    AUDIT_ROOT / "audit-common.sh", "rocm_counter_access_state"
-)
 
 
 SLURM_HOST = """\
@@ -107,23 +97,41 @@ WORKER_CONTAINER_SECURITY_RUNC_VERSION=1.3.6
 
 
 class SlurmSecurityFleetTests(unittest.TestCase):
-    def test_fleet_json_larger_than_one_argument_is_merged(self) -> None:
-        # Linux limits one argument to 128 KiB. The published minimum table
-        # can make the sampled security JSON larger than that, and jq then
-        # failed and emptied the audit JSON.
+    def test_full_collector_stage_reads_every_host_and_handles_large_json(self) -> None:
+        # Exceed Linux's 128 KiB single-argument limit to guard against jq argv overflow.
         padding = "x" * 300_000
         sampled_json = {
             "securityVersions": {"docker": {"status": "pass", "note": padding}},
-            "security": {"pciePassthrough": {}, "note": padding},
+            "security": {
+                "pciePassthrough": {"guestIommuGroupCount": 3, "hostVerificationRequired": True},
+                "note": padding,
+            },
         }
-        payload, _ = self.run_slurm_merge(sampled_json)
+        payload, run = self.run_slurm_merge(sampled_json)
         self.assertEqual(payload["security"]["note"], padding)
-        self.assertEqual(payload["security"]["pwnescape"]["scope"], "fleet")
-        self.assertEqual(payload["securityVersions"]["docker"]["fleet"]["hostsChecked"], 2)
-
-    def test_full_collector_stage_reads_every_gpu_and_control_host(self) -> None:
-        payload, run = self.run_slurm_merge()
-        self.check_fleet(payload, run)
+        pwnescape = payload["security"]["pwnescape"]
+        self.assertEqual(pwnescape["scope"], "fleet")
+        roles = {(host["node"], host["role"]) for host in pwnescape["hosts"]}
+        self.assertIn(("gpu-a", "worker"), roles)
+        self.assertIn(("gpu-b", "worker"), roles)
+        self.assertIn(("ctl-0", "control-plane"), roles)
+        self.assertEqual(payload["security"]["kvmSvm"]["scope"], "fleet")
+        self.assertEqual(payload["security"]["januscape"]["scope"], "fleet")
+        docker = payload["securityVersions"]["docker"]
+        self.assertEqual(docker["fleet"]["hostsChecked"], 2)
+        self.assertEqual({host["node"] for host in docker["fleet"]["hosts"]}, {"gpu-a", "gpu-b"})
+        self.assertEqual(
+            payload["security"]["pciePassthrough"],
+            {
+                "guestIommuGroupCount": 3,
+                "hostVerificationRequired": True,
+                "inventoryComplete": True,
+                "vfioDevices": 0,
+                "unsafeGroups": 0,
+                "scope": "sampled-worker-host",
+            },
+        )
+        self.assertEqual(len(run.calls("srun")), 4)
 
     def run_slurm_merge(self, sampled_json: dict | None = None):
         srun_stub = (
@@ -172,35 +180,6 @@ class SlurmSecurityFleetTests(unittest.TestCase):
             payload = json.loads(output.read_text())
         return payload, run
 
-    def check_fleet(self, payload: dict, run) -> None:
-        pwnescape = payload["security"]["pwnescape"]
-        self.assertEqual(pwnescape["scope"], "fleet")
-        roles = {(host["node"], host["role"]) for host in pwnescape["hosts"]}
-        self.assertIn(("gpu-a", "worker"), roles)
-        self.assertIn(("gpu-b", "worker"), roles)
-        self.assertIn(("ctl-0", "control-plane"), roles)
-        self.assertEqual(payload["security"]["kvmSvm"]["scope"], "fleet")
-        self.assertEqual(payload["security"]["januscape"]["scope"], "fleet")
-        docker = payload["securityVersions"]["docker"]
-        self.assertEqual(docker["fleet"]["hostsChecked"], 2)
-        self.assertEqual(
-            {host["node"] for host in docker["fleet"]["hosts"]}, {"gpu-a", "gpu-b"}
-        )
-        self.assertEqual(
-            payload["security"]["pciePassthrough"],
-            {
-                "guestIommuGroupCount": 3,
-                "hostVerificationRequired": True,
-                "inventoryComplete": True,
-                "vfioDevices": 0,
-                "unsafeGroups": 0,
-                "scope": "sampled-worker-host",
-            },
-        )
-        # One host check and one container check on the second GPU node, and
-        # one PwnEscape read on each compute node.
-        self.assertEqual(len(run.calls("srun")), 4)
-
 
 class StandaloneSecurityFleetTests(unittest.TestCase):
     def test_standalone_adds_pcie_inventory_and_reads_no_other_host(self) -> None:
@@ -240,19 +219,11 @@ class KubernetesSecurityFleetTests(unittest.TestCase):
                     "status": {
                         "capacity": {"nvidia.com/gpu": "8"},
                         "allocatable": {"nvidia.com/gpu": "8"},
-                        "nodeInfo": {
-                            "containerRuntimeVersion": "containerd://1.7.27-k3s1"
-                        },
+                        "nodeInfo": {"containerRuntimeVersion": "containerd://1.7.27-k3s1"},
                     },
                 },
-                {
-                    "metadata": {"name": "worker-node-02", "labels": {}},
-                    "status": {"capacity": {}},
-                },
-                {
-                    "metadata": {"name": "worker-node-03", "labels": {}},
-                    "status": {"capacity": {}},
-                },
+                {"metadata": {"name": "worker-node-02", "labels": {}}, "status": {"capacity": {}}},
+                {"metadata": {"name": "worker-node-03", "labels": {}}, "status": {"capacity": {}}},
                 {
                     "metadata": {
                         "name": "control-plane-01",
@@ -354,30 +325,19 @@ WORKER_CONTAINER_SECURITY_RUNC_VERSION=1.3.6
             run = bashtest.run_bash(
                 merge_script("k8s", host_evidence, "", output),
                 stubs={"kubectl": kubectl_stub},
-                env={
-                    "CLUSTERMAX_AUDIT_K8S_BMC_NODE_LIMIT": "2",
-                },
+                env={"CLUSTERMAX_AUDIT_K8S_BMC_NODE_LIMIT": "2"},
                 timeout=30,
             )
-
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             payload = json.loads(output.read_text())
 
-        self.assertEqual(
-            payload["securityVersions"]["nvidiaDriver"]["fleet"]["hostsChecked"], 1
-        )
-        self.assertEqual(
-            payload["runtimeSoftware"]["cudaToolkit"]["node"], "gpu-node-01"
-        )
-        # The container check returned no containerd version, as on a K3s
-        # node, so the collector grades the release that the kubelet reports.
+        self.assertEqual(payload["securityVersions"]["nvidiaDriver"]["fleet"]["hostsChecked"], 1)
+        self.assertEqual(payload["runtimeSoftware"]["cudaToolkit"]["node"], "gpu-node-01")
         containerd = payload["securityVersions"]["containerd"]
         self.assertEqual(containerd["version"], "1.7.27-k3s1")
         self.assertEqual(containerd["status"], "fail")
         self.assertEqual(containerd["fleet"]["worstHost"], "gpu-node-01")
         exec_calls = [call for call in run.calls("kubectl") if call[0] == "exec"]
-        # Host check, container check, two BMC probes within the limit, and
-        # one PwnEscape read on each of the four nodes.
         self.assertEqual(len(exec_calls), 8)
         pwnescape = payload["security"]["pwnescape"]
         self.assertEqual(pwnescape["scope"], "fleet")
@@ -392,7 +352,6 @@ WORKER_CONTAINER_SECURITY_RUNC_VERSION=1.3.6
         )
         self.assertTrue(pwnescape["controlPlane"]["coverageComplete"])
         self.assertTrue(pwnescape["coverageComplete"])
-        # The host evidence reports a KVM guest, so the hidden host still needs evidence.
         self.assertEqual(pwnescape["status"], "host-version-required")
         for call in exec_calls:
             self.assertIn("CLUSTERMAX_CONTAINER_RUNTIME_SCOPE=host", call)
@@ -403,34 +362,18 @@ WORKER_CONTAINER_SECURITY_RUNC_VERSION=1.3.6
                     for argument in call
                 )
             )
-        self.assertTrue(payload["security"]["bmcIpmi"]["exposed"])
-        self.assertEqual(payload["security"]["bmcIpmi"]["nodesChecked"], 2)
-        self.assertEqual(
-            payload["security"]["bmcIpmi"]["exposedNodes"],
-            ["gpu-node-01", "worker-node-02"],
-        )
-        self.assertEqual(payload["security"]["bmcIpmi"]["nodesTotal"], 3)
-        self.assertFalse(payload["security"]["bmcIpmi"]["nodeCoverageComplete"])
-        self.assertEqual(
-            payload["security"]["bmcIpmi"]["unassessedNodes"],
-            ["worker-node-03"],
-        )
-        self.assertNotIn(
-            "control-plane-01",
-            [host["node"] for host in payload["security"]["bmcIpmi"]["hosts"]],
-        )
-        self.assertTrue(payload["security"]["bmcIpmi"]["hosts"][0]["devicePresent"])
-        self.assertEqual(
-            payload["security"]["bmcIpmi"]["hosts"][0]["chassisStatusAccess"],
-            "allowed",
-        )
-        self.assertEqual(
-            payload["security"]["bmcIpmi"]["accessMode"],
-            "administrative-privileged-host-root-pod",
-        )
-        self.assertFalse(
-            payload["security"]["bmcIpmi"]["ordinaryPodExposureTested"]
-        )
+        bmc = payload["security"]["bmcIpmi"]
+        self.assertTrue(bmc["exposed"])
+        self.assertEqual(bmc["nodesChecked"], 2)
+        self.assertEqual(bmc["exposedNodes"], ["gpu-node-01", "worker-node-02"])
+        self.assertEqual(bmc["nodesTotal"], 3)
+        self.assertFalse(bmc["nodeCoverageComplete"])
+        self.assertEqual(bmc["unassessedNodes"], ["worker-node-03"])
+        self.assertNotIn("control-plane-01", [host["node"] for host in bmc["hosts"]])
+        self.assertTrue(bmc["hosts"][0]["devicePresent"])
+        self.assertEqual(bmc["hosts"][0]["chassisStatusAccess"], "allowed")
+        self.assertEqual(bmc["accessMode"], "administrative-privileged-host-root-pod")
+        self.assertFalse(bmc["ordinaryPodExposureTested"])
         self.assertEqual(run.calls("srun"), [])
 
 
@@ -462,13 +405,13 @@ class SampledFailureSurvivesFleetMissTests(unittest.TestCase):
             )
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             payload = json.loads(output.read_text())
-        security = payload["security"]
-        self.assertEqual(security["pwnescape"]["status"], "fail")
-        self.assertEqual(security["pwnescape"]["reason"], "below minimum")
-        self.assertEqual(security["sctpSendall"]["status"], "coverage-incomplete")
-        self.assertIs(security["januscape"]["exposed"], True)
-        self.assertEqual(security["januscape"]["status"], "fail")
-        self.assertEqual(security["januscape"]["reason"], "nested virtualization is exposed")
+        sec = payload["security"]
+        self.assertEqual(sec["pwnescape"]["status"], "fail")
+        self.assertEqual(sec["pwnescape"]["reason"], "below minimum")
+        self.assertEqual(sec["sctpSendall"]["status"], "coverage-incomplete")
+        self.assertIs(sec["januscape"]["exposed"], True)
+        self.assertEqual(sec["januscape"]["status"], "fail")
+        self.assertEqual(sec["januscape"]["reason"], "nested virtualization is exposed")
 
     def test_passing_fleet_read_keeps_a_sampled_host_failure(self) -> None:
         sampled = {
@@ -478,7 +421,7 @@ class SampledFailureSurvivesFleetMissTests(unittest.TestCase):
             "fragnesia": {"status": "pass"},
             "januscape": {"status": "fail", "exposed": True, "reason": "nested virtualization is exposed"},
         }
-        fleet = {
+        fleet_out = {
             "pwnescape": {"status": "pass", "reason": "every host meets minimum", "scope": "fleet"},
             "sctpSendall": {"status": "pass", "reason": "every host meets minimum", "scope": "fleet"},
             "kvmSvm": {"status": "not_applicable", "scope": "fleet"},
@@ -488,7 +431,7 @@ class SampledFailureSurvivesFleetMissTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             workload = Path(tmp)
             (workload / "host_fleet.py").write_text(
-                "import sys\nsys.stdin.read()\nprint(" + repr(json.dumps(fleet)) + ")\n"
+                "import sys\nsys.stdin.read()\nprint(" + repr(json.dumps(fleet_out)) + ")\n"
             )
             script = f"""
 set -o pipefail
@@ -511,7 +454,3 @@ printf '%s\\n' "$SECURITY_ADVISORY_JSON"
         self.assertEqual(merged["sctpSendall"]["status"], "pass")
         self.assertEqual(merged["januscape"]["status"], "fail")
         self.assertIs(merged["januscape"]["exposed"], True)
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -1,5 +1,5 @@
 """Offline collector and report checks using synthetic host evidence."""
-import importlib.util
+
 import json
 import os
 from pathlib import Path
@@ -7,25 +7,17 @@ import subprocess
 import sys
 
 import pytest
+
+import bashtest
 from cmax import audit_report, security
 
 ROOT = Path(__file__).resolve().parents[2]
 WORK = ROOT / "cmax/scripts/1-audit"
 sys.path.insert(0, str(WORK))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import bashtest
 
-
-def load(name, path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-virtio = load("release_virtio", WORK / "checks/fabric/virtio-net-check.py")
-kernel = load("release_kernel", WORK / "bad_epoll.py")
+virtio = bashtest.load_python_script(WORK / "checks/fabric/virtio-net-check.py", "release_virtio")
+kernel = bashtest.load_python_script(WORK / "bad_epoll.py", "release_kernel")
+runtime = bashtest.load_python_script(WORK / "k8s_runtime_software.py", "release_runtime")
 
 
 @pytest.mark.parametrize("status", ["fail", "pass"])
@@ -196,9 +188,6 @@ def test_ufm_complete_control_results(complete, missing, disabled, expected):
     assert security._ufm({"security": {"ufmSecuredBareMetalCloud": record}})[0] == expected
 
 
-runtime = load("release_runtime", WORK / "k8s_runtime_software.py")
-
-
 def gpu_pod(node="gpu-test"):
     return {"metadata": {"name": "workload", "namespace": "test"},
             "status": {"phase": "Running"},
@@ -225,11 +214,13 @@ def test_workload_toolkit_is_separate_from_driver_compatibility(payload, rc, exp
                 "advisory": "fixture", "detail": "fixture"}
     monkeypatch.setattr(runtime, "verdict", fixture_verdict)
     calls = []
+
     def fake_run(argv):
         calls.append(argv)
         if argv[0] == "get":
             return 0, json.dumps({"items": [gpu_pod(), gpu_pod("different-node")]})
         return rc, payload
+
     before = {"securityVersions": {"cudaToolkit": fixture_verdict("not_installed")}}
     after = runtime.enrich(before, "gpu-test", runner=fake_run)
     assert after["securityVersions"]["cudaToolkit"]["status"] == expected
@@ -261,8 +252,10 @@ def test_network_probe_prefers_verified_host_root_over_driver_image():
                                               "readOnly": True}]}],
          }},
     ]}
+
     def fake_runner(argv, **kwargs):
         return subprocess.CompletedProcess(argv, 0, json.dumps(pods), "")
+
     chosen = virtio.k8s_driver_pod("operators", "worker", runner=fake_runner)
     assert chosen == {"name": "nvidia-device-plugin-sample", "container": "plugin", "hostRoot": True}
 

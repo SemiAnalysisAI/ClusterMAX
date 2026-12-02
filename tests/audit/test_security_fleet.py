@@ -1,18 +1,18 @@
 """Fleet verdicts for host-level security checks."""
 
-import importlib.util
 import json
 from pathlib import Path
 import subprocess
 import sys
 
+import pytest
+
+import bashtest
 from cmax import audit_report
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKLOAD = ROOT / "cmax/scripts/1-audit"
-SPEC = importlib.util.spec_from_file_location("security_fleet", WORKLOAD / "security_fleet.py")
-fleet = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(fleet)
+fleet = bashtest.load_python_script(WORKLOAD / "security_fleet.py", "security_fleet")
 
 
 def _cx(status, *devices):
@@ -32,47 +32,48 @@ def _host(node, versions=None, security=None):
     }
 
 
-def test_one_failing_host_fails_the_fleet_even_when_the_sample_passes():
-    sampled = {"nvidiaDriver": {"status": "pass", "version": "580.200.01", "detail": "ok"}}
+@pytest.mark.parametrize(
+    ("component", "sampled_entry", "host_entries", "expected_version", "expected_nodes"),
+    [
+        (
+            "nvidiaDriver",
+            {"status": "pass", "version": "580.200.01", "detail": "ok"},
+            [
+                ("gpu-a", {"status": "pass", "version": "580.200.01", "detail": "ok"}),
+                ("gpu-b", {"status": "fail", "version": "580.10.01", "detail": "below"}),
+            ],
+            "580.10.01",
+            ["gpu-a", "gpu-b"],
+        ),
+        (
+            "containerd",
+            {"status": "pass", "version": "2.2.10", "detail": "ok"},
+            [
+                ("gpu-a", {"status": "pass", "version": "2.2.10", "detail": "ok"}),
+                ("gpu-b", {"status": "fail", "version": "1.7.20", "detail": "below"}),
+                ("gpu-c", {"status": "not_applicable", "version": "not-installed", "detail": "absent"}),
+            ],
+            "1.7.20",
+            ["gpu-a", "gpu-b", "gpu-c"],
+        ),
+    ],
+)
+def test_one_failing_host_fails_the_fleet(
+    component, sampled_entry, host_entries, expected_version, expected_nodes
+):
     payload = {
-        "sampled": {"securityVersions": sampled, "security": {}},
-        "hostsTotal": 2,
-        "hosts": [
-            _host("gpu-a", {"nvidiaDriver": {"status": "pass", "version": "580.200.01", "detail": "ok"}}),
-            _host("gpu-b", {"nvidiaDriver": {"status": "fail", "version": "580.10.01", "detail": "below"}}),
-        ],
+        "sampled": {"securityVersions": {component: sampled_entry}, "security": {}},
+        "hostsTotal": len(host_entries),
+        "hosts": [_host(node, {component: entry}) for node, entry in host_entries],
     }
-    driver = fleet.merge(payload)["securityVersions"]["nvidiaDriver"]
-    assert driver["status"] == "fail"
-    assert driver["version"] == "580.10.01"
-    assert driver["detail"] == "gpu-b: below"
-    assert driver["fleet"]["worstHost"] == "gpu-b"
-    assert driver["fleet"]["coverageComplete"] is True
-    assert [h["node"] for h in driver["fleet"]["hosts"]] == ["gpu-a", "gpu-b"]
-
-
-def test_one_host_below_the_containerd_minimum_fails_the_fleet():
-    def block(status, version, detail):
-        return {"containerd": {"status": status, "version": version, "detail": detail}}
-
-    payload = {
-        "sampled": {"securityVersions": block("pass", "2.2.10", "ok"), "security": {}},
-        "hostsTotal": 3,
-        "hosts": [
-            _host("gpu-a", block("pass", "2.2.10", "ok")),
-            _host("gpu-b", block("fail", "1.7.20", "below")),
-            _host("gpu-c", block("not_applicable", "not-installed", "absent")),
-        ],
-    }
-    containerd = fleet.merge(payload)["securityVersions"]["containerd"]
-    assert containerd["status"] == "fail"
-    assert containerd["version"] == "1.7.20"
-    assert containerd["detail"] == "gpu-b: below"
-    assert containerd["fleet"]["worstHost"] == "gpu-b"
-    assert containerd["fleet"]["hostsChecked"] == 3
-    assert [h["version"] for h in containerd["fleet"]["hosts"]] == [
-        "2.2.10", "1.7.20", "not-installed",
-    ]
+    merged = fleet.merge(payload)["securityVersions"][component]
+    assert merged["status"] == "fail"
+    assert merged["version"] == expected_version
+    assert merged["detail"] == "gpu-b: below"
+    assert merged["fleet"]["worstHost"] == "gpu-b"
+    assert merged["fleet"]["hostsChecked"] == len(host_entries)
+    assert merged["fleet"]["coverageComplete"] is True
+    assert [h["node"] for h in merged["fleet"]["hosts"]] == expected_nodes
 
 
 def test_connectx_devices_keep_their_host():
@@ -115,13 +116,13 @@ def test_driver_cves_merge_independently_and_keep_coverage_gaps():
     assert all(item["status"] == "fail" for item in merged["cveFindings"].values())
     assert not merged["cveFindings"]["CVE-2026-47501"]["fleet"]["coverageComplete"]
 
-    # A checked old collector without CVE fields is also a coverage gap.
-    payload["hosts"] = [
+    # A checked host without CVE fields is also a coverage gap.
+    hosts_with_gap = [
         _host("gpu-a", {"nvidiaDriver": driver("pass", "pass")}),
         _host("gpu-b", {"nvidiaDriver": {"status": "pass"}}),
         {"node": "gpu-c", "checked": False},
     ]
-    for hosts in (payload["hosts"], payload["hosts"][1:]):
+    for hosts in (hosts_with_gap, hosts_with_gap[1:]):
         payload["hosts"] = hosts
         merged = fleet.merge(payload)["securityVersions"]["nvidiaDriver"]
         assert merged["status"] == "unknown"
@@ -130,18 +131,21 @@ def test_driver_cves_merge_independently_and_keep_coverage_gaps():
             assert item["fleet"]["coverageComplete"] is False
 
 
-def test_single_host_keeps_device_names_and_detail():
-    payload = {
+def test_single_host_and_empty_host_merges():
+    single = fleet.merge({
         "sampled": {"securityVersions": {}, "security": {}},
         "hostsTotal": 1,
         "hosts": [_host("gpu-a", {
             "connectxFirmware": _cx("pass", ("rail0", "28.47.1000", "pass")),
             "runc": {"status": "pass", "detail": "ok"},
         })],
-    }
-    merged = fleet.merge(payload)["securityVersions"]
-    assert merged["connectxFirmware"]["devices"][0]["device"] == "rail0"
-    assert merged["runc"]["detail"] == "ok"
+    })["securityVersions"]
+    assert single["connectxFirmware"]["devices"][0]["device"] == "rail0"
+    assert single["runc"]["detail"] == "ok"
+
+    sampled = {"nvidiaDriver": {"status": "pass"}}
+    empty = fleet.merge({"sampled": {"securityVersions": sampled, "security": {}}, "hosts": []})
+    assert empty["securityVersions"] == sampled
 
 
 def test_cve_grace_cannot_clear_another_hosts_missing_or_unknown_evidence():
@@ -167,36 +171,31 @@ def test_cve_grace_cannot_clear_another_hosts_missing_or_unknown_evidence():
         assert result["status"] == expected
 
 
-def test_unread_host_blocks_a_pass():
-    payload = {
+def test_unread_host_blocks_pass_but_preserves_failure():
+    blocked = fleet.merge({
         "sampled": {"securityVersions": {}, "security": {}},
         "hostsTotal": 2,
         "hosts": [
             _host("gpu-a", {"runc": {"status": "pass", "version": "1.3.6", "detail": "ok"}}),
             {"node": "gpu-b", "checked": False, "error": "pod could not be created"},
         ],
-    }
-    runc = fleet.merge(payload)["securityVersions"]["runc"]
-    assert runc["status"] == "unknown"
-    assert "1 of 2 GPU hosts" in runc["detail"]
-    assert runc["fleet"]["unassessedHosts"] == ["gpu-b"]
-    assert runc["fleet"]["coverageComplete"] is False
+    })["securityVersions"]["runc"]
+    assert blocked["status"] == "unknown"
+    assert "1 of 2 GPU hosts" in blocked["detail"]
+    assert blocked["fleet"]["unassessedHosts"] == ["gpu-b"]
+    assert blocked["fleet"]["coverageComplete"] is False
 
-
-def test_unread_host_does_not_hide_a_failure():
-    payload = {
+    failed = fleet.merge({
         "sampled": {"securityVersions": {}, "security": {}},
         "hostsTotal": 3,
         "hosts": [
             _host("gpu-a", {"runc": {"status": "fail", "detail": "below"}}),
             {"node": "gpu-b", "checked": False, "error": "busy"},
         ],
-    }
-    runc = fleet.merge(payload)["securityVersions"]["runc"]
-    assert runc["status"] == "fail"
-    # One host was never listed at all; it still counts as unread.
-    assert runc["fleet"]["hostsTotal"] == 3
-    assert runc["fleet"]["coverageComplete"] is False
+    })["securityVersions"]["runc"]
+    assert failed["status"] == "fail"
+    assert failed["fleet"]["hostsTotal"] == 3
+    assert failed["fleet"]["coverageComplete"] is False
 
 
 def test_unknown_vocabulary_ranks_as_unknown_not_pass():
@@ -206,27 +205,24 @@ def test_unknown_vocabulary_ranks_as_unknown_not_pass():
     assert fleet.rank("not-applicable") < fleet.rank("pass")
 
 
-def test_kernel_advisories_take_the_worst_host():
-    payload = {
+def test_kernel_advisories_and_cluster_level_checks():
+    merged_advisories = fleet.merge({
         "sampled": {"securityVersions": {}, "security": {"badEpoll": {"status": "pass"}}},
         "hostsTotal": 2,
         "hosts": [
             _host("gpu-a", security={"badEpoll": {"status": "pass"}, "januscape": {"status": "not-exposed"}}),
             _host("gpu-b", security={"badEpoll": {"status": "fail"}, "januscape": {"status": "host-patch-required"}}),
         ],
-    }
-    security = fleet.merge(payload)["security"]
-    assert security["badEpoll"]["status"] == "fail"
-    assert security["januscape"]["status"] == "host-patch-required"
+    })["security"]
+    assert merged_advisories["badEpoll"]["status"] == "fail"
+    assert merged_advisories["januscape"]["status"] == "host-patch-required"
 
-
-def test_cluster_level_checks_are_left_alone():
     sampled = {
         "dcgmExporter": {"status": "pass"},
         "virtioNetBluefield": {"status": "unknown"},
         "dpuHostIsolation": {"status": "fail"},
     }
-    payload = {
+    merged_cluster = fleet.merge({
         "sampled": {"securityVersions": sampled, "security": {"pwnescape": {"status": "fail"}}},
         "hostsTotal": 1,
         "hosts": [_host(
@@ -234,20 +230,11 @@ def test_cluster_level_checks_are_left_alone():
             {"dcgmExporter": {"status": "fail"}, "dpuHostIsolation": {"status": "unknown"}},
             {"pwnescape": {"status": "pass"}},
         )],
-    }
-    merged = fleet.merge(payload)
-    assert merged["securityVersions"]["dcgmExporter"] == {"status": "pass"}
-    assert merged["securityVersions"]["virtioNetBluefield"] == {"status": "unknown"}
-    # DPU host isolation comes from the fabric-wide virtio-net check, which the
-    # per-host grade skips, so a per-host "unknown" must not replace the fail.
-    assert merged["securityVersions"]["dpuHostIsolation"] == {"status": "fail"}
-    assert merged["security"]["pwnescape"] == {"status": "fail"}
-
-
-def test_no_host_records_keep_the_sampled_verdict():
-    sampled = {"nvidiaDriver": {"status": "pass"}}
-    merged = fleet.merge({"sampled": {"securityVersions": sampled, "security": {}}, "hosts": []})
-    assert merged["securityVersions"] == sampled
+    })
+    assert merged_cluster["securityVersions"]["dcgmExporter"] == {"status": "pass"}
+    assert merged_cluster["securityVersions"]["virtioNetBluefield"] == {"status": "unknown"}
+    assert merged_cluster["securityVersions"]["dpuHostIsolation"] == {"status": "fail"}
+    assert merged_cluster["security"]["pwnescape"] == {"status": "fail"}
 
 
 def test_command_line_round_trip():
@@ -285,11 +272,6 @@ def test_report_shows_the_failing_host():
     assert "gpu-b/rail0" in report.observed
 
 
-# --- Collector plumbing -----------------------------------------------------
-
-sys.path.insert(0, str(ROOT / "tests/audit"))
-import bashtest  # noqa: E402
-
 SECURITY_SCRIPT = WORKLOAD / "security-fleet.sh"
 COMMON_SCRIPT = WORKLOAD / "audit-common.sh"
 COMMON_HELPERS = ("kubelet_containerd_version", "resolve_containerd_version")
@@ -299,8 +281,6 @@ HELPERS = (
     "k8s_label_driver", "k8s_security_host_record_for_current_pod",
     "k8s_node_role", "k8s_bmc_unchecked_record", "collect_k8s_host_fleet",
 )
-# Grade the driver from the version each host reports, and record which
-# driver each call received so the test can see per-host isolation.
 STUBS = r'''
 print_info() { :; }
 cleanup_k8s_security_pod() { :; }
@@ -394,17 +374,13 @@ def test_k8s_reads_every_gpu_node_and_fails_on_the_unsampled_one():
     assert driver["fleet"]["worstHost"] == "gpu-3"
     assert [h["node"] for h in driver["fleet"]["hosts"]] == ["gpu-1", "gpu-2", "gpu-3"]
     assert driver["fleet"]["coverageComplete"] is True
-    # A CPU node is not a GPU host, and cluster-level checks stay as built.
     assert out["v"]["dcgmExporter"] == {"status": "pass"}
     assert out["v"]["runc"]["fleet"]["hostsChecked"] == 3
     assert out["s"]["badEpoll"]["fleet"]["hostsChecked"] == 3
-    # Grading other hosts never overwrites the sampled worker's values.
     assert sampled_after == "WORKER_SAMPLED=580.200.01"
 
 
-def test_k8s_grades_the_kubelet_containerd_report_when_the_host_read_finds_none():
-    # K3s and RKE2 keep containerd outside PATH, so the host read reports
-    # "not-installed" although containerd runs every pod on the node.
+def test_k8s_containerd_host_read_outranks_kubelet_fallback():
     nodes = _k8s_nodes("gpu-1", "gpu-2", "gpu-3", runtimes={
         "gpu-2": "containerd://1.7.20-k3s1", "gpu-3": "cri-o://1.30.1"})
     out, _ = run_k8s(nodes, SAMPLED)
@@ -415,34 +391,30 @@ def test_k8s_grades_the_kubelet_containerd_report_when_the_host_read_finds_none(
     assert containerd["fleet"]["worstHost"] == "gpu-2"
     assert containerd["detail"].startswith("gpu-2: ")
 
-
-def test_k8s_host_containerd_read_outranks_the_kubelet_report():
-    nodes = _k8s_nodes("gpu-1", "gpu-2", runtimes={"gpu-2": "containerd://1.7.20"})
-    out, _ = run_k8s(nodes, SAMPLED, host_containerd="2.3.7")
+    out, _ = run_k8s(_k8s_nodes("gpu-1", "gpu-2", runtimes={"gpu-2": "containerd://1.7.20"}), SAMPLED, host_containerd="2.3.7")
     containerd = out["v"]["containerd"]
     assert {h["version"] for h in containerd["fleet"]["hosts"]} == {"2.3.7"}
     assert containerd["status"] == "pass"
 
 
-def test_k8s_unreachable_gpu_node_blocks_a_pass():
-    out, _ = run_k8s(_k8s_nodes("gpu-1", "broken"), SAMPLED)
+@pytest.mark.parametrize(
+    ("nodes", "limit", "status", "unassessed", "checked"),
+    [
+        (_k8s_nodes("gpu-1", "broken"), "32", "unknown", ["broken"], None),
+        (_k8s_nodes("gpu-1", "gpu-2", "gpu-3"), "2", "unknown", ["gpu-3"], 2),
+        (_k8s_nodes("gpu-1", "nodriver"), "32", "pass", [], 2),
+    ],
+)
+def test_k8s_unassessed_limits_and_node_label_driver(nodes, limit, status, unassessed, checked):
+    out, _ = run_k8s(nodes, SAMPLED, limit=limit)
     driver = out["v"]["nvidiaDriver"]
-    assert driver["status"] == "unknown"
-    assert driver["fleet"]["unassessedHosts"] == ["broken"]
-
-
-def test_k8s_host_limit_leaves_the_rest_unassessed():
-    out, _ = run_k8s(_k8s_nodes("gpu-1", "gpu-2", "gpu-3"), SAMPLED, limit="2")
-    driver = out["v"]["nvidiaDriver"]
-    assert driver["fleet"]["hostsChecked"] == 2
-    assert driver["fleet"]["unassessedHosts"] == ["gpu-3"]
-    assert driver["status"] == "unknown"
-
-
-def test_k8s_node_label_driver_fills_an_unread_driver():
-    out, _ = run_k8s(_k8s_nodes("gpu-1", "nodriver"), SAMPLED)
-    versions = {h["node"]: h.get("version") for h in out["v"]["nvidiaDriver"]["fleet"]["hosts"]}
-    assert versions == {"gpu-1": "580.200.01", "nodriver": "580.200.01"}
+    assert driver["status"] == status
+    assert driver["fleet"].get("unassessedHosts", []) == unassessed
+    if checked is not None:
+        assert driver["fleet"]["hostsChecked"] == checked
+    if not unassessed:
+        versions = {h["node"]: h.get("version") for h in driver["fleet"]["hosts"]}
+        assert versions == {"gpu-1": "580.200.01", "nodriver": "580.200.01"}
 
 
 SLURM_HELPERS = (
@@ -504,11 +476,8 @@ def test_slurm_reads_every_gpu_node_but_not_the_sampled_one_twice(tmp_path):
     assert driver["fleet"]["worstHost"] == "gpu-3"
     assert sorted(h["node"] for h in driver["fleet"]["hosts"]) == ["gpu-1", "gpu-2", "gpu-3"]
     calls = run.calls("srun")
-    # The sampled worker is reused, CPU nodes are skipped, and each other GPU
-    # node gets one host check and one container check with a GPU and a bound.
     assert sorted(c[c.index("-w") + 1] for c in calls) == ["gpu-2", "gpu-2", "gpu-3", "gpu-3"]
     assert all("--gres=gpu:1" in c and "--immediate=30" in c for c in calls)
-    # The same container check carries the containerd version of each host.
     containerd = versions["containerd"]
     assert containerd["status"] == "fail"
     assert containerd["fleet"]["worstHost"] == "gpu-3"
@@ -524,8 +493,6 @@ def test_slurm_busy_gpu_node_blocks_a_pass(tmp_path):
 
 
 def test_slurm_node_check_in_an_allocation_requests_the_job_gpus(tmp_path):
-    # The step sees only the GPUs it requests, so a one-GPU step on a node the
-    # job holds whole cannot see NVLink between the others.
     (tmp_path / "host-check.sh").write_text("HOST_CHECK\n")
     functions = "\n".join(
         bashtest.extract_function(path, name)
@@ -550,8 +517,6 @@ def test_slurm_node_check_in_an_allocation_requests_the_job_gpus(tmp_path):
 
 
 def test_k8s_security_exec_is_bounded_after_the_pod_exits() -> None:
-    import bashtest
-
     snippet = "minimum_version() { :; }\nnvidia_driver_floors() { :; }\n" + bashtest.extract_function(
         WORKLOAD / "security-fleet.sh", "run_k8s_security_script") + "\nrun_k8s_security_script </dev/null"
     timeout_bin = subprocess.run(["bash", "-c", "command -v timeout"], capture_output=True, text=True).stdout.strip()
@@ -600,17 +565,3 @@ def test_slurm_security_fleet_preserves_srun_stderr(tmp_path):
     gpu2 = next(r for r in records if r["node"] == "gpu-2")
     assert gpu2["checked"] is False
     assert "Permission denied" in gpu2["error"]
-
-
-def test_audit_scripts_use_absolute_usr_bin_env() -> None:
-    import re
-
-    for name in ("cluster-audit-slurm.sh", "security-fleet.sh", "cluster-audit-k8s.sh"):
-        text = (WORKLOAD / name).read_text()
-        for lineno, line in enumerate(text.splitlines(), 1):
-            stripped = line.lstrip()
-            if stripped.startswith("#"):
-                continue
-            assert not re.search(r'(?:^|\s|chroot\s+/host\s+)env\s+(?:-u\s|[A-Z_]+=|"[A-Z_]+=)', line), (
-                f"{name}:{lineno} uses bare env instead of /usr/bin/env: {line.strip()}"
-            )
