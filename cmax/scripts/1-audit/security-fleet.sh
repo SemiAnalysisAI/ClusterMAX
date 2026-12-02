@@ -407,7 +407,7 @@ run_k8s_security_script() {
     # --request-timeout does not bound an exec stream; a stream can outlive the pod's sleep.
     timeout 300 kubectl exec -i -n "$K8S_SECURITY_CHECK_NS" \
         --request-timeout=300s "$K8S_SECURITY_CHECK_POD" -- \
-        chroot /host env CLUSTERMAX_AUDIT_SCOPE=security \
+        chroot /host /usr/bin/env CLUSTERMAX_AUDIT_SCOPE=security \
         CLUSTERMAX_AUDIT_HARNESS=k8s \
         CLUSTERMAX_CONTAINER_RUNTIME_SCOPE=host \
         CLUSTERMAX_FRAGNESIA_ABI_MINIMUM="$fragnesia_abi_minimum" \
@@ -637,12 +637,12 @@ slurm_pwnescape_facts_on_node() {
     if [[ -n "${SLURM_JOB_ID:-}" && "$SLURM_ALLOCATION_NODES" == *$'\n'"$node"$'\n'* ]]; then
         srun "${AUDIT_SRUN_FLAGS[@]}" -N1 --ntasks=1 -w "$node" --time=2:00 \
             /usr/bin/env CLUSTERMAX_FRAGNESIA_ABI_MINIMUM="$floor" \
-            bash -s < "$WORKLOAD_DIR/pwnescape-host-facts.sh" 2>/dev/null
+            bash -s < "$WORKLOAD_DIR/pwnescape-host-facts.sh"
     else
         /usr/bin/env -u SLURM_JOB_ID -u SLURM_JOBID srun -p "$partition" -N1 --ntasks=1 \
             -w "$node" --time=2:00 --immediate=30 \
             /usr/bin/env CLUSTERMAX_FRAGNESIA_ABI_MINIMUM="$floor" \
-            bash -s < "$WORKLOAD_DIR/pwnescape-host-facts.sh" 2>/dev/null
+            bash -s < "$WORKLOAD_DIR/pwnescape-host-facts.sh"
     fi
 }
 
@@ -651,7 +651,7 @@ slurm_pwnescape_facts_on_node() {
 # read over ssh in batch mode, so the audit never prompts for a credential.
 collect_slurm_pwnescape_fleet() {
     local rows node partition host local_host tmp batch="" batch_size=0 concurrency
-    local compute_nodes control_hosts facts floor
+    local compute_nodes control_hosts facts floor srun_err err_msg
     floor=$(minimum_version components.ubuntuNoble.packages.linuxFragnesia.abi)
     concurrency="${CLUSTERMAX_AUDIT_PWNESCAPE_CONCURRENCY:-16}"
     [[ "$concurrency" =~ ^[1-9][0-9]*$ ]] || concurrency=16
@@ -667,7 +667,7 @@ collect_slurm_pwnescape_fleet() {
     # avoids `wait -n`, which older bash releases on login nodes do not have.
     while IFS='|' read -r node partition; do
         [[ -n "$node" ]] || continue
-        slurm_pwnescape_facts_on_node "$node" "$partition" > "$tmp/$node.facts" &
+        slurm_pwnescape_facts_on_node "$node" "$partition" > "$tmp/$node.facts" 2> "$tmp/$node.err" &
         batch_size=$((batch_size + 1))
         if (( batch_size >= concurrency )); then
             wait
@@ -677,8 +677,16 @@ collect_slurm_pwnescape_fleet() {
     wait
     while IFS='|' read -r node partition; do
         [[ -n "$node" ]] || continue
-        add_pwnescape_host_record "$node" worker "$(cat "$tmp/$node.facts" 2>/dev/null)" \
-            "srun could not start on this node; it may be busy, down, or outside the tenant's partitions."
+        srun_err=""
+        if [[ -s "$tmp/$node.err" ]]; then
+            srun_err=$(tr '\r\n' '  ' < "$tmp/$node.err" | sed 's/[[:space:]][[:space:]]*/ /g; s/^ //; s/ $//' | cut -c1-500)
+        fi
+        if [[ -n "$srun_err" ]]; then
+            err_msg="srun could not start on this node: $srun_err"
+        else
+            err_msg="srun could not start on this node; it may be busy, down, or outside the tenant's partitions."
+        fi
+        add_pwnescape_host_record "$node" worker "$(cat "$tmp/$node.facts" 2>/dev/null)" "$err_msg"
     done <<< "$rows"
 
     local_host=$(hostname -s 2>/dev/null || hostname)
@@ -728,19 +736,19 @@ slurm_security_script_on_node() {
             --gres=gpu:"$(slurm_job_gpus_per_node "$node")" \
             --time="$limit" /usr/bin/env CLUSTERMAX_AUDIT_SCOPE=security CLUSTERMAX_AUDIT_HARNESS=slurm \
             CLUSTERMAX_NVIDIA_BRANCH_FLOORS="$nvidia_branch_floors" \
-            bash -s < "$WORKLOAD_DIR/$script" 2>/dev/null
+            bash -s < "$WORKLOAD_DIR/$script"
     else
         /usr/bin/env -u SLURM_JOB_ID -u SLURM_JOBID srun -p "$partition" -N1 --ntasks=1 \
             -w "$node" --gres=gpu:1 --time="$limit" --immediate=30 \
             /usr/bin/env CLUSTERMAX_AUDIT_SCOPE=security CLUSTERMAX_AUDIT_HARNESS=slurm \
             CLUSTERMAX_NVIDIA_BRANCH_FLOORS="$nvidia_branch_floors" \
-            bash -s < "$WORKLOAD_DIR/$script" 2>/dev/null
+            bash -s < "$WORKLOAD_DIR/$script"
     fi
 }
 
 # Read every GPU node with the sampled worker's host and container checks.
 collect_slurm_security_host_fleet() {
-    local rows node partition tmp batch_size=0 concurrency sampled n_read=0
+    local rows node partition tmp batch_size=0 concurrency sampled n_read=0 srun_err err_msg
     concurrency="${CLUSTERMAX_AUDIT_SECURITY_CONCURRENCY:-8}"
     [[ "$concurrency" =~ ^[1-9][0-9]*$ ]] || concurrency=8
     SLURM_ALLOCATION_NODES=$'\n'
@@ -758,10 +766,11 @@ collect_slurm_security_host_fleet() {
         n_read=$((n_read + 1))
         (( n_read < SECURITY_HOST_LIMIT )) || continue
         {
-            slurm_security_script_on_node "$node" "$partition" host-check.sh 5:00 > "$tmp/$node.host" || true
+            slurm_security_script_on_node "$node" "$partition" host-check.sh 5:00 \
+                > "$tmp/$node.host" 2> "$tmp/$node.host.err" || true
             if [[ -s "$tmp/$node.host" && -f "$WORKLOAD_DIR/container-check.sh" ]]; then
                 slurm_security_script_on_node "$node" "$partition" container-check.sh 2:00 \
-                    > "$tmp/$node.container" || true
+                    > "$tmp/$node.container" 2> "$tmp/$node.container.err" || true
             fi
         } &
         batch_size=$((batch_size + 1))
@@ -785,9 +794,17 @@ collect_slurm_security_host_fleet() {
                 "Skipped because the GPU host limit is ${SECURITY_HOST_LIMIT} (CLUSTERMAX_AUDIT_SECURITY_HOST_LIMIT)."
             continue
         fi
+        srun_err=""
+        if [[ -s "$tmp/$node.host.err" ]]; then
+            srun_err=$(tr '\r\n' '  ' < "$tmp/$node.host.err" | sed 's/[[:space:]][[:space:]]*/ /g; s/^ //; s/ $//' | cut -c1-500)
+        fi
+        if [[ -n "$srun_err" ]]; then
+            err_msg="srun could not start on this node: $srun_err"
+        else
+            err_msg="srun could not start on this node; it may be busy, down, or outside the tenant's partitions."
+        fi
         add_security_host_record "$node" "$(cat "$tmp/$node.host" 2>/dev/null)" \
-            "$(cat "$tmp/$node.container" 2>/dev/null)" \
-            "srun could not start on this node; it may be busy, down, or outside the tenant's partitions."
+            "$(cat "$tmp/$node.container" 2>/dev/null)" "$err_msg"
     done <<< "$rows"
     rm -rf "$tmp"
 }

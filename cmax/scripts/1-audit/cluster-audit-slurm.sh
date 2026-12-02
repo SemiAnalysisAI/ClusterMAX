@@ -528,19 +528,26 @@ if [[ -n "$GPU_PARTITION" ]]; then
     # Requesting GPU GRES is mandatory: without it, mixed partitions can place
     # this hardware check on a CPU-only node. Inside an allocation it requests
     # the job's GPUs, so NVLink between them is visible.
+    WORKER_CHECK_ERR=$(mktemp)
     WORKER_CHECK_OUTPUT=$(srun "${AUDIT_SRUN_FLAGS[@]}" \
         "${GPU_SRUN_SCOPE_ARGS[@]}" \
         -N1 --ntasks=1 \
         --gres=gpu:"$(slurm_job_gpus_per_node)" \
         --time=5:00 \
         /usr/bin/env CLUSTERMAX_NVIDIA_BRANCH_FLOORS="$(nvidia_driver_floors)" \
-        bash -s < "$WORKLOAD_DIR/host-check.sh" 2>/dev/null || echo "SRUN_FAILED")
+        bash -s < "$WORKLOAD_DIR/host-check.sh" 2>"$WORKER_CHECK_ERR" || echo "SRUN_FAILED")
+    WORKER_CHECK_ERR_TEXT=""
+    if [[ -s "$WORKER_CHECK_ERR" ]]; then
+        WORKER_CHECK_ERR_TEXT=$(tr '\r\n' '  ' < "$WORKER_CHECK_ERR" | sed 's/[[:space:]][[:space:]]*/ /g; s/^ //; s/ $//' | cut -c1-500)
+    fi
+    rm -f "$WORKER_CHECK_ERR"
     if [[ -z "$WORKER_CHECK_OUTPUT" || ! "$WORKER_CHECK_OUTPUT" =~ WORKER_HOSTNAME ]]; then
         WORKER_CHECK_OUTPUT="SRUN_FAILED"
     fi
 
     if [[ "$WORKER_CHECK_OUTPUT" == "SRUN_FAILED" || -z "$WORKER_CHECK_OUTPUT" ]]; then
         print_warn "srun check failed (no idle nodes, partition inaccessible, or timeout)"
+        [[ -n "$WORKER_CHECK_ERR_TEXT" ]] && print_detail "srun stderr: ${WORKER_CHECK_ERR_TEXT}"
         print_detail "GPU, IB, and DCGM checks will fall back to head-node values (may be inaccurate)"
     else
         WORKER_CHECK_OK="true"
@@ -1932,10 +1939,16 @@ if [[ -n "$GPU_PARTITION" && -f "$WORKLOAD_DIR/container-check.sh" ]]; then
     print_section "Container Runtime on Compute Node"
     # Delivered over srun stdin (no shared $HOME required); see the host-check
     # note above and the matching K8s audit pattern.
+    CONTAINER_CHECK_ERR=$(mktemp)
     CONTAINER_CHECK_OUTPUT=$(srun "${AUDIT_SRUN_FLAGS[@]}" "${GPU_SRUN_SCOPE_ARGS[@]}" \
         "${AUDIT_STEP_TMPDIR_EXPORT_ARGS[@]}" \
         -N1 --ntasks=1 --gres=gpu:1 --time=2:00 \
-        bash -s < "$WORKLOAD_DIR/container-check.sh" 2>/dev/null || echo "SRUN_FAILED")
+        bash -s < "$WORKLOAD_DIR/container-check.sh" 2>"$CONTAINER_CHECK_ERR" || echo "SRUN_FAILED")
+    CONTAINER_CHECK_ERR_TEXT=""
+    if [[ -s "$CONTAINER_CHECK_ERR" ]]; then
+        CONTAINER_CHECK_ERR_TEXT=$(tr '\r\n' '  ' < "$CONTAINER_CHECK_ERR" | sed 's/[[:space:]][[:space:]]*/ /g; s/^ //; s/ $//' | cut -c1-500)
+    fi
+    rm -f "$CONTAINER_CHECK_ERR"
 
     if [[ "$CONTAINER_CHECK_OUTPUT" != "SRUN_FAILED" ]] && \
             grep -q '^WORKER_CONTAINER_HOSTNAME=' <<< "$CONTAINER_CHECK_OUTPUT"; then
@@ -1985,6 +1998,7 @@ if [[ -n "$GPU_PARTITION" && -f "$WORKLOAD_DIR/container-check.sh" ]]; then
         [[ "$SINGULARITY_INSTALLED" == "true" ]] && print_info "Singularity/Apptainer: ${SINGULARITY_VERSION}" || print_warn "Singularity/Apptainer: not found on worker"
     else
         print_warn "Worker container check could not run (no idle GPU node, inaccessible partition, or timeout) - Docker / NVIDIA runtime unverified from this vantage; not evidence of absence, provider attestation required"
+        [[ -n "${CONTAINER_CHECK_ERR_TEXT:-}" ]] && print_detail "srun stderr: ${CONTAINER_CHECK_ERR_TEXT}"
     fi
 else
     print_warn "Worker container check skipped (no GPU partition or check script unavailable) - Docker / NVIDIA runtime unverified from this vantage; not evidence of absence"
@@ -3038,9 +3052,10 @@ if [[ -n "$GPU_PARTITION" && "$WORKER_CHECK_OK" == "true" ]]; then
             PROLOG_T0="$start"
         fi
     }
+    PROLOG_CHECK_ERR=$(mktemp)
     PROLOG_T0=$(date +%s)
     if PROLOG_START=$(srun "${AUDIT_SRUN_FLAGS[@]}" "${GPU_SRUN_SCOPE_ARGS[@]}" \
-        -N1 --gres="gpu:${PROLOG_GRES_COUNT}" --time=1:00 "${PROLOG_CMD[@]}" 2>/dev/null); then
+        -N1 --gres="gpu:${PROLOG_GRES_COUNT}" --time=1:00 "${PROLOG_CMD[@]}" 2>"$PROLOG_CHECK_ERR"); then
         PROLOG_T1=$(date +%s)
         prolog_exclude_queue_wait
         PROLOG_RUNTIME_SEC=$((PROLOG_T1 - PROLOG_T0))
@@ -3056,7 +3071,7 @@ if [[ -n "$GPU_PARTITION" && "$WORKER_CHECK_OK" == "true" ]]; then
         # the timing check on a CPU-only node.
         PROLOG_T0=$(date +%s)
         if PROLOG_START=$(srun "${AUDIT_SRUN_FLAGS[@]}" "${GPU_SRUN_SCOPE_ARGS[@]}" \
-            -N1 --gres=gpu:1 --time=1:00 "${PROLOG_CMD[@]}" 2>/dev/null); then
+            -N1 --gres=gpu:1 --time=1:00 "${PROLOG_CMD[@]}" 2>"$PROLOG_CHECK_ERR"); then
             PROLOG_T1=$(date +%s)
             prolog_exclude_queue_wait
             PROLOG_RUNTIME_SEC=$((PROLOG_T1 - PROLOG_T0))
@@ -3068,9 +3083,15 @@ if [[ -n "$GPU_PARTITION" && "$WORKER_CHECK_OK" == "true" ]]; then
                 print_warn "Prolog runtime (1-GPU fallback): ${PROLOG_RUNTIME_SEC}s (over 30s)"
             fi
         else
+            PROLOG_CHECK_ERR_TEXT=""
+            if [[ -s "$PROLOG_CHECK_ERR" ]]; then
+                PROLOG_CHECK_ERR_TEXT=$(tr '\r\n' '  ' < "$PROLOG_CHECK_ERR" | sed 's/[[:space:]][[:space:]]*/ /g; s/^ //; s/ $//' | cut -c1-500)
+            fi
             print_warn "Prolog timing: srun check failed"
+            [[ -n "$PROLOG_CHECK_ERR_TEXT" ]] && print_detail "srun stderr: ${PROLOG_CHECK_ERR_TEXT}"
         fi
     fi
+    rm -f "$PROLOG_CHECK_ERR"
 fi
 
 # NHC (Node Health Check) — supplemental health checks beyond DCGM.
@@ -3290,9 +3311,10 @@ if [[ "${#SSH_NODES[@]}" -ge 2 ]]; then
         SSH_GRES_ARGS=(--gres=gpu:1)
     fi
     print_detail "Testing SSH from ${SSH_SOURCE_NODE} to ${SSH_TARGET_NODE}"
+    SSH_CHECK_ERR=$(mktemp)
     SSH_RESULT=$(srun "${AUDIT_SRUN_FLAGS[@]}" "${GPU_SRUN_SCOPE_ARGS[@]}" \
         --input=all --immediate=10 -w "$SSH_SOURCE_NODE" -N1 --ntasks=1 "${SSH_GRES_ARGS[@]}" --time=1:00 \
-        bash -s -- "$SSH_TARGET_NODE" 2>/dev/null <<'WORKER_SSH'
+        bash -s -- "$SSH_TARGET_NODE" 2>"$SSH_CHECK_ERR" <<'WORKER_SSH'
 target="$1"
 if ssh -o ConnectTimeout=5 -o StrictHostKeyChecking=no -o BatchMode=yes \
     "$target" hostname >/dev/null 2>&1; then
@@ -3302,6 +3324,11 @@ else
 fi
 WORKER_SSH
     ) || SSH_RESULT=""
+    SSH_CHECK_ERR_TEXT=""
+    if [[ -s "$SSH_CHECK_ERR" ]]; then
+        SSH_CHECK_ERR_TEXT=$(tr '\r\n' '  ' < "$SSH_CHECK_ERR" | sed 's/[[:space:]][[:space:]]*/ /g; s/^ //; s/ $//' | cut -c1-500)
+    fi
+    rm -f "$SSH_CHECK_ERR"
     if [[ "$SSH_RESULT" == *"CMAX_SSH_STATUS=true"* ]]; then
         SSH_CHECK_SCOPE="worker-to-worker"
         SSH_TO_COMPUTE="true"
@@ -3315,6 +3342,7 @@ WORKER_SSH
         print_detail "Passwordless SSH between nodes is required for MPI and NCCL jobs"
     else
         print_warn "SSH test did not run on the source worker; connectivity remains unknown"
+        [[ -n "$SSH_CHECK_ERR_TEXT" ]] && print_detail "srun stderr: ${SSH_CHECK_ERR_TEXT}"
     fi
 else
     print_warn "SSH test: Two usable compute nodes were not available"

@@ -473,7 +473,7 @@ check_deadline() { shift; "$@"; }
 run_gpu_smi_check worker-0
 """,
         stubs={
-            "kubectl": bashtest.exec_from("env"),
+            "kubectl": bashtest.exec_from("/usr/bin/env"),
             "nvidia-smi": """
 case "$*" in
   *--query-gpu=driver_version*) echo 590.48.01 ;;
@@ -514,7 +514,7 @@ check_deadline() {{ shift; "$@"; }}
 run_gpu_smi_check worker-0
 """,
         stubs={
-            "kubectl": bashtest.exec_from("env"),
+            "kubectl": bashtest.exec_from("/usr/bin/env"),
             "nvidia-smi": f"""
 case "$*" in
   *--query-gpu=driver_version*) echo {driver} ;;
@@ -605,7 +605,7 @@ def test_k8s_gpu_check_sends_the_policy_to_the_pod() -> None:
     _, calls = gpu_smi_patched("580.178.04", "580=580.178.04 615=615.71.09")
     assert calls, "kubectl was never invoked"
     argv = calls[0]
-    assert "env" in argv
+    assert "/usr/bin/env" in argv
     assert "CLUSTERMAX_NVIDIA_BRANCH_FLOORS=580=580.178.04 615=615.71.09" in argv
 
 
