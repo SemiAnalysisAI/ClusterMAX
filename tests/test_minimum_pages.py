@@ -79,31 +79,22 @@ def test_changed_falls_back_to_generated_without_history(tmp_path: Path) -> None
     assert PAGES.last_changed(data, path, repo=tmp_path) == "2026-10-20T07:00:00Z"
 
 
-def test_refreshed_moves_without_a_content_change() -> None:
+@pytest.mark.parametrize(
+    ("refreshed", "previous", "expected"),
+    [
+        ("2026-10-20T07:28:00Z", None, "2026-10-20T07:28:00Z"),
+        (None, "2026-10-19T07:28:00Z", "2026-10-19T07:28:00Z"),
+        (None, None, "2026-10-13T07:00:00Z"),
+        ("2026-10-01T00:00:00Z", None, "2026-10-13T07:00:00Z"),
+    ],
+)
+def test_build_refreshed_timestamp(refreshed: str | None, previous: str | None, expected: str) -> None:
     data = table("2026-10-13T07:00:00Z")
-    first = PAGES.build(data, refreshed="2026-10-20T07:28:00Z", changed="2026-10-05T07:00:00Z")
-    second = PAGES.build(data, refreshed="2026-10-21T07:28:00Z", changed="2026-10-05T07:00:00Z")
-    assert first["components"] == second["components"] == data["components"]
-    assert first["changed"] == second["changed"] == "2026-10-05T07:00:00Z"
-    assert (first["refreshed"], second["refreshed"]) == (
-        "2026-10-20T07:28:00Z",
-        "2026-10-21T07:28:00Z",
-    )
-
-
-def test_refreshed_falls_back_to_the_published_stamp_then_generated() -> None:
-    data = table("2026-10-13T07:00:00Z")
-    kept = PAGES.build(data, refreshed=None, changed="2026-10-13T07:00:00Z",
-                       previous="2026-10-19T07:28:00Z")
-    assert kept["refreshed"] == "2026-10-19T07:28:00Z"
-    bare = PAGES.build(data, refreshed=None, changed="2026-10-13T07:00:00Z")
-    assert bare["refreshed"] == "2026-10-13T07:00:00Z"
-
-
-def test_refreshed_is_never_older_than_generated() -> None:
-    data = table("2026-10-13T07:00:00Z")
-    published = PAGES.build(data, refreshed="2026-10-01T00:00:00Z", changed="2026-10-13T07:00:00Z")
-    assert published["refreshed"] == "2026-10-13T07:00:00Z"
+    kwargs = {"previous": previous} if previous is not None else {}
+    published = PAGES.build(data, refreshed=refreshed, changed="2026-10-05T07:00:00Z", **kwargs)
+    assert published["components"] == data["components"]
+    assert published["changed"] == "2026-10-05T07:00:00Z"
+    assert published["refreshed"] == expected
 
 
 @pytest.mark.parametrize(
