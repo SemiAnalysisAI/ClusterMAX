@@ -1,123 +1,8 @@
 #!/usr/bin/env python3
-"""BlueField VIRTIO-Net controller check (NVIDIA bulletin a_id 5815).
+"""BlueField-3 VIRTIO-Net controller, SNAP-4, and RShim host-isolation check (CVE-2026-65094).
 
-CVE-2026-65094 (CVSS 9.0, AV:A/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H) lets a VM user
-reach a Write-What-Where condition in Virtio-Net scope on a BlueField-3 DPU, so
-it is a tenant-escape class defect. This check collects the evidence the
-``virtioNetBluefield`` minimum version is graded against, and the DPU-boundary
-posture that decides whether the bulletin applies at all.
-
-Emits one check object to stdout::
-
-    {"virtio_net_bluefield": {"hosts": {"worker-0": {...}}, "summary": {...}}}
-
-Self-dispatches by harness (``CLUSTERMAX_AUDIT_HARNESS`` / ``CLUSTERMAX_HARNESS``)
-the same way ``nic-topology-check.py`` does, because a DPU is per node and a
-head-node-only answer is a false negative:
-
-* ``slurm``  - srun one ``--collect-host`` worker per node.
-* ``k8s``    - exec a POSIX-sh collector in each GPU node's privileged NVIDIA
-  or AMD GPU Operator system pod, then parse it here.
-* otherwise  - run the worker on the local host (standalone).
-
-Where the version actually lives
---------------------------------
-The controller runs on the DPU ARM side as ``virtio-net-controller.service``
-(``/usr/sbin/virtio_net_controller``). Its version comes from the ``virtnet``
-CLI, which NVIDIA installs on the BlueField, not on the x86 host.
-
-``virtnet version`` prints the running and staged controller versions::
-
-    [{"Original Controller": "v24.10.17"}, {"Destination Controller": "v24.10.19"}]
-
-``virtnet -v`` prints the CLI's own version, not the controller's ("Nvidia
-virtio-net-controller command line interface v1.0.9"). It is recorded as
-``cliVersion`` and is never used as the controller firmware version, because a
-staged DOCA upgrade puts the CLI on the new release while the old controller is
-still the one running. That is the same split ``virtnet version`` reports as
-Original versus Destination Controller, and grading the CLI reading would pass
-an unpatched running controller.
-
-An administrator can also reach the DPU from the host over the RShim
-point-to-point link (``/dev/rshim0``, ``tmfifo_net0``, host 192.168.100.1/30 and
-DPU 192.168.100.2/30) and run ``virtnet`` there. That attempt is opportunistic,
-non-interactive, and short: batch-mode SSH that cannot prompt, one try, then
-fall through. Nothing is ever written to the RShim console.
-
-Scope, settled from the host with no DPU credentials
-----------------------------------------------------
-``mlxconfig -d <device> q`` reports the mode controls:
-
-* ``INTERNAL_CPU_MODEL``          0 separated host, 1 embedded (DPU) CPU
-* ``INTERNAL_CPU_OFFLOAD_ENGINE`` 0 ENABLED = DPU mode, 1 DISABLED = NIC mode
-* ``INTERNAL_CPU_RSHIM``          0 RShim enabled, 1 RShim restricted
-
-In NIC mode the BlueField behaves as an ordinary adapter and no virtio-net
-controller runs, so the bulletin does not apply. In DPU mode it does.
-
-That read opens the device through /dev/mst or the raw PCI configuration space,
-so an unprivileged caller gets ``-E- Failed to open the device`` while the answer
-sits on the card. The unprivileged read runs first and the same read is then
-retried under ``sudo -n``, exactly as ``checks/gpu/vboost.py`` escalates. Where
-the operator account holds passwordless sudo, that turns two ``unknown`` grades
-into real ones: the platform mode the controller criterion needs, and
-``INTERNAL_CPU_RSHIM``, which is the only DPU host isolation evidence that does
-not come from the filesystem. ``sudo -n`` never prompts, so a host
-without passwordless sudo fails immediately and the state stays ``incomplete``.
-``modeSource`` records which of the two reads answered, and ``modeEscalation``
-records which privilege path the host was on.
-
-If the read fails, the result stays unknown. The audit never runs ``mst start``,
-loads a kernel module, writes device configuration, or writes to the RShim console.
-
-The zero-trust observation
---------------------------
-Zero-trust mode is the specialization of DPU mode that stops the host
-administrator from reaching the BlueField, applied with ``mlxprivhost -d
-<device> r --disable_rshim --disable_tracer --disable_counter_rd
---disable_port_owner``. A tenant-visible host that can reach the DPU over RShim
-is therefore not in zero-trust mode, and the tenant side can reach the DPU
-control plane. This check records that evidence (``rshimHostAccess``) and
-deliberately does not grade it. Inventing a graded criterion inside a check
-would put a security verdict somewhere no reviewer looks for one.
-
-The verdict is computed from one host record, so which host the check hands
-over is the whole verdict. ``_isolation_rung`` is that choice. It obeys the
-same rule as the controller rollup, through the same shared helpers: a host
-that reached the DPU control plane is a proven finding and outranks every
-evidence gap, while a hardened host is outranked by any gap, because an
-unassessed node must not be represented by a clean one.
-
-Five reported states (``state`` per host, rolled up in ``summary``):
-
-* ``version``        - a controller version was read.
-* ``unknown``        - BlueField-3 present, DPU mode confirmed, no ``virtnet``.
-  An informed unknown: the reason names the RShim posture and asks the provider
-  to attest.
-* ``not_running``    - BlueField-3 present in NIC mode. A latent exposure, never
-  ``not_applicable``: the firmware stays installed and the mode is a setting.
-* ``not_applicable`` - no BlueField-3 in a completed scan.
-* ``incomplete``     - the scan itself could not run (no ``lspci``, an empty or
-  failed listing, or the mode could not be read because ``mlxconfig`` is
-  missing or not root), or the per-node fan-out did not reach every host.
-  Never ``not_applicable``: absence of evidence is not evidence of absence.
-
-The rollup ``state`` is a claim about the whole cluster, so an unresolved node
-correctly blocks it. Beside it the summary carries ``observedControllers`` and
-``worstObserved``, which are per-host facts and are never weakened by a
-coverage gap: a host proven to run below-minimum firmware is a proven finding,
-and an unreadable peer cannot soften it. Coverage gaps weaken a pass or a
-not-applicable, never a fail.
-
-Environment overrides:
-
-* ``CLUSTERMAX_AUDIT_ROOT``          - filesystem root for the /dev and /sys
-  reads (tests point this at a fixture tree).
-* ``CLUSTERMAX_DPU_SSH_TARGET``      - RShim SSH target (default
-  ``ubuntu@192.168.100.2``).
-* ``CLUSTERMAX_DPU_SSH_DISABLE``     - set to skip the RShim SSH attempt.
-* ``CLUSTERMAX_GPU_OPERATOR_NAMESPACE``, ``CLUSTERMAX_AUDIT_K8S_MAX_HOST_CHECKS``
-  - as in nic-topology-check.py.
+Emits {"virtio_net_bluefield": {"hosts": {...}, "summary": {...}}} to stdout and
+self-dispatches across slurm, k8s, or standalone harnesses.
 """
 
 from __future__ import annotations
@@ -146,56 +31,19 @@ GPU_OPERATOR_NAMESPACES = (
 )
 KUBECTL_TIMEOUT_S = 60
 CHECK_CACHE_ENV = "CLUSTERMAX_VIRTIO_NET_CHECK_CACHE"
-# Per-command timeout for every local tool. SLURM_TIMEOUT_S below is derived
-# from it, so the two move together.
 TOOL_TIMEOUT_S = 15
-# The full mlxconfig dump, read only when firmware rejects a named parameter.
-# It took 22 s idle and about 60 s under contention on a GB300 BlueField-3.
-MLXCONFIG_FULL_TIMEOUT_S = 60
-# ssh gets ConnectTimeout=SSH_TIMEOUT_S and a wall-clock budget of twice that,
-# so a connection that opens and then stalls is still bounded.
-SSH_TIMEOUT_S = 8
+MLXCONFIG_FULL_TIMEOUT_S = 60  # Fallback full dump when firmware rejects a named parameter
+SSH_TIMEOUT_S = 8  # ConnectTimeout; wall-clock cap is 2x
 
-# srun budget for the whole per-node fan-out. `srun -N <nodes>
-# --ntasks-per-node=1` runs the hosts in parallel, so this has to cover the
-# worst-case SINGLE host, not the sum over hosts.
-#
-# Worst case for one host, every command hanging until its own timeout:
-#
-#   lspci                                        1 x 15 =  15 s
-#   named mlxconfig q, sudo -n named q           2 x 15 =  30 s
-#   full mlxconfig q, only after a named read
-#     answered "Unknown Parameter"               1 x 60 =  60 s
-#   local `virtnet version` + `virtnet -v`        2 x 15 =  30 s
-#   RShim SSH: version, -v, list, mlnx-release    4 x 16 =  64 s
-#   SNAP-4 listing, one RShim SSH command         1 x 16 =  16 s
-#                                                         ------
-#                                                          215 s
-#
-# The full dump runs only after one of the named reads answered, so the mode
-# read is at most 15 + 15 + 60 = 90 s. The local-virtnet-succeeded path and the
-# RShim SSH path are mutually exclusive (collect_version only reaches SSH when
-# the local read produced no version), and the succeeded path is cheaper. So
-# 215 s is a true ceiling, not a sum of alternatives. Allow 60 s for srun
-# dispatch and worker startup, giving 275 s against a 300 s budget.
-#
-# Redo this arithmetic when changing TOOL_TIMEOUT_S or SSH_TIMEOUT_S, or when
-# adding a command to gather(). An overrun is no longer a false clean, because
-# apply_coverage_gap() catches it, but it costs the fleet answer and falls back
-# to the local host. test_the_srun_budget_covers_the_worst_case_host pins it.
+# Parallel srun budget: worst-case single host is 215s (lspci 15 + mlxconfig 90 + local virtnet 30
+# or RShim SSH 64 + SNAP-4 16) + 60s dispatch headroom = 275s <= 300s.
 SLURM_TIMEOUT_S = 300
 
 NVIDIA_PCI_VENDOR = "15b3"
-# BlueField-3 integrated network controllers, from the repo's PCI registry
-# (.claude/reference/network-hardware-identifiers.json). Lx is the same DPU
-# generation and runs the same DOCA virtio-net stack, so both are in scope.
 BLUEFIELD3_DEVICE_IDS = {
     "a2dc": "BlueField-3 integrated ConnectX-7",
     "a2d9": "BlueField-3 Lx integrated ConnectX-7",
 }
-# Standard virtio PCI vendor. A 1af4 device on its own proves nothing, because
-# every QEMU guest has one; the BlueField-3 above is the discriminator. It is
-# recorded only as supporting evidence that virtio-net devices are exposed here.
 VIRTIO_PCI_VENDOR = "1af4"
 
 STATE_VERSION = "version"
@@ -203,32 +51,9 @@ STATE_UNKNOWN = "unknown"
 STATE_NOT_RUNNING = "not_running"
 STATE_NOT_APPLICABLE = "not_applicable"
 STATE_INCOMPLETE = "incomplete"
-# ---------------------------------------------------------------------------
-# Severity ladders: the one place the coverage rule is expressed
-# ---------------------------------------------------------------------------
-#
-# THE RULE, stated once:
-#
-#     A coverage gap may weaken a clean answer. It may never erase a proven
-#     failure. A criterion supplies only which rung a host sits on. It never
-#     supplies the direction.
-#
-# This replaced four separate expressions of that rule: the controller state
-# priority, the isolation rank function, and the two guards inside
-# apply_coverage_gap. Two of the four had the direction backwards, and both
-# turned a real finding into a reassuring answer. One patched host beside one
-# unread NIC-mode host graded pass, so adding a healthy host turned the cluster
-# green. A host proven to expose its DPU control plane, beside one host nobody
-# could read, graded unknown. Both bugs happened for the same reason: the
-# author re-derived the ordering instead of applying the shared one. This
-# indirection exists so there is nothing left to re-derive. A new criterion
-# writes a classifier and gets the direction for free.
-#
-# A ladder is an ordered tuple of rung names, MOST SEVERE FIRST. Each ladder
-# names one gap rung: the rung a coverage gap clamps to. Rungs above it are
-# findings that stand on their own evidence and are therefore unreachable by
-# the clamp, structurally, rather than by a guard someone must remember to
-# write. Rungs below it are answers an unexamined host could contradict.
+
+# Severity ladders (most severe first): coverage gaps weaken rungs strictly below gap_rung,
+# never rungs above it.
 
 
 def rung_position(rung: str | None, ladder: tuple[str, ...]) -> int:
@@ -243,12 +68,7 @@ def most_severe(
     rung_of: Callable[[dict[str, Any]], str],
     tiebreak: Callable[[dict[str, Any]], str] | None = None,
 ) -> dict[str, Any]:
-    """Select the record that decides a criterion.
-
-    The lowest rung wins, so a proven finding outranks an evidence gap and an
-    evidence gap outranks a clean host. This is the selection half of the rule.
-    ``weaken_for_gap`` is the other half.
-    """
+    """Select the record at the most severe (lowest index) rung on `ladder`."""
 
     def key(record: dict[str, Any]) -> tuple[int, str]:
         return (
@@ -260,37 +80,18 @@ def most_severe(
 
 
 def gap_can_weaken(rung: str | None, *, ladder: tuple[str, ...], gap_rung: str) -> bool:
-    """Whether a coverage gap has anything to add to this rung.
-
-    False for any rung at least as severe as the gap rung. That is what makes a
-    proven finding unerasable: it sits above the gap rung, so the clamp cannot
-    reach it.
-    """
+    """True when `rung` sits strictly below `gap_rung` on `ladder`."""
     return rung_position(rung, ladder) > rung_position(gap_rung, ladder)
 
 
 def weaken_for_gap(rung: str | None, *, ladder: tuple[str, ...], gap_rung: str) -> str:
-    """Clamp one rung down to the gap rung, leaving anything more severe alone."""
+    """Clamp `rung` to `gap_rung` unless `rung` is already at least as severe."""
     if gap_can_weaken(rung, ladder=ladder, gap_rung=gap_rung):
         return gap_rung
     return str(rung)
 
 
-# The controller criterion. STATE_PRIORITY is this ladder, derived rather than
-# hand-ordered.
-#
-# STATE_NOT_RUNNING outranks STATE_VERSION deliberately. A NIC-mode host carries
-# installed controller firmware that nobody read, so it is an unresolved host
-# that happens to know why it is unresolved. Ranking it below STATE_VERSION let
-# one host with a version speak for it: a fleet of {version, not_running} rolled
-# up to `version`, the consumer read that as complete coverage, graded the one
-# reading, and reported pass with exposure none.
-#
-# Ranking it here cannot weaken a proven fail. The rollup state feeds only the
-# consumer's coverage-complete flag; the graded reading comes from
-# `worstObserved` / `observedControllers`, which summarize() builds
-# independently of the state, and the consumer's partial-coverage rule keeps a
-# fail a fail and only weakens a pass.
+# STATE_NOT_RUNNING outranks STATE_VERSION so one read host cannot clear an unread NIC-mode peer.
 CONTROLLER_LADDER = (
     STATE_UNKNOWN,
     STATE_INCOMPLETE,
@@ -303,23 +104,11 @@ STATE_PRIORITY = CONTROLLER_LADDER
 
 
 def _controller_rung(record: dict[str, Any]) -> str:
-    """Which rung of the controller ladder one host sits on."""
     return str(record.get("state") or STATE_INCOMPLETE)
 
 
-# The cluster-wide platform mode, most severe first. summarize() computes it as
-# the worst mode across the hosts that ANSWERED, so every value here is a claim
-# about every node.
-#
-# Only "dpu" survives a coverage gap. It is the exposed mode, so claiming it
-# fleet-wide from partial data over-states and is safe. "nic" and "absent" are
-# the permissive claims and both understate: "absent" says there is no DPU
-# anywhere, and "nic" says the controller is installed but idle everywhere,
-# which the consumer grades as a latent exposure rather than a live one. An
-# unread host may be in DPU mode and actively exposed, so neither may be
-# claimed for a fleet that was only partly read.
+# Most severe first; only "dpu" survives a coverage gap.
 MODE_LADDER = ("dpu", "nic", "absent")
-# The top of the ladder, so a gap weakens every rung strictly below it.
 MODE_GAP_RUNG = MODE_LADDER[0]
 
 _FANOUT = None
@@ -376,16 +165,7 @@ _LSPCI_SLOT_RE = re.compile(r"^[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-
 
 
 def parse_lspci(text: str) -> tuple[list[dict[str, str]], int, int]:
-    """Return (BlueField-3 devices, count of virtio PCI devices, PCI lines seen).
-
-    Accepts `lspci -Dnn` and `lspci -Dn` output. The vendor:device pair is
-    matched anywhere on the line so both the bare `-n` form
-    (``0000:03:00.0 0207: 15b3:a2dc``) and the bracketed `-nn` form parse.
-
-    The third value is the number of lines that looked like a PCI device at all.
-    It is what separates "this host has no BlueField" from "this listing is
-    empty", and only the first of those is a finding about the hardware.
-    """
+    """Return (BlueField-3 devices, virtio PCI count, total PCI lines) from `lspci -Dn`/`-Dnn`."""
     devices: list[dict[str, str]] = []
     virtio_count = 0
     total = 0
@@ -412,15 +192,7 @@ def parse_lspci(text: str) -> tuple[list[dict[str, str]], int, int]:
 
 
 def sysfs_pci_bus_empty(env: dict[str, str] = os.environ) -> bool:
-    """True only when the kernel's own PCI tree is readable and holds nothing.
-
-    An empty lspci listing on its own is indistinguishable from a broken read,
-    but some virtual machines genuinely expose no PCI device at all, and on
-    those hosts a readable, empty ``/sys/bus/pci/devices`` is the kernel
-    stating the bus was enumerated and is empty. Anything unreadable answers
-    False, so a permissions problem can never upgrade an unread bus into a
-    claim of absence.
-    """
+    """True only when `/sys/bus/pci/devices` is readable and empty."""
     path = Path(env.get("CLUSTERMAX_AUDIT_ROOT", "") + "/sys/bus/pci/devices")
     try:
         return path.is_dir() and not any(path.iterdir())
@@ -431,19 +203,7 @@ def sysfs_pci_bus_empty(env: dict[str, str] = os.environ) -> bool:
 def pci_scan_result(
     text: str, error: str | None, *, empty_bus_confirmed: bool = False
 ) -> dict[str, Any]:
-    """Grade one lspci reading into scan evidence.
-
-    Positive and negative evidence are not symmetric here. A BlueField-3 that
-    appears in the listing is present whatever else went wrong, so a partial
-    listing that names one is still a complete answer to "is there a DPU".
-    Nothing in the listing means nothing only when the listing itself is
-    trustworthy: a non-zero exit, or a listing with no PCI device on it at all,
-    is an unread bus, and calling that "no BlueField-3 is present" would turn a
-    tool failure into a clean pass. The one exception is a clean lspci exit
-    corroborated by sysfs (``empty_bus_confirmed``): two independent readers
-    agreeing the bus holds zero devices is a read bus with no device on it,
-    which is a real hardware fact and not a tool failure.
-    """
+    """Build PCI scan evidence; positive BlueField hits always complete, while absence requires a clean non-empty or sysfs-confirmed empty bus."""
     devices, virtio_count, total = parse_lspci(text)
     if devices:
         return {
@@ -482,15 +242,7 @@ def pci_scan_result(
 
 
 def sysfs_pci_listing(env: dict[str, str] = os.environ) -> tuple[str, str | None]:
-    """Synthesize an `lspci -Dn` style listing from ``/sys/bus/pci/devices``.
-
-    Container images used as compute nodes (Slurm-on-Kubernetes slurmd pods,
-    for example) often ship without pciutils while the host's sysfs is still
-    mounted. The kernel's own vendor/device/class files answer the same
-    question lspci would, so they are read when lspci cannot run. Any entry
-    whose IDs cannot be read makes the listing partial: the devices that were
-    read still count as positive evidence, but absence is not claimed.
-    """
+    """Synthesize an `lspci -Dn` listing from `/sys/bus/pci/devices` when pciutils is absent."""
     root = Path(env.get("CLUSTERMAX_AUDIT_ROOT", "") + "/sys/bus/pci/devices")
     try:
         entries = sorted(root.iterdir())
@@ -605,20 +357,7 @@ def privileged_prefix(
     which: Which = shutil.which,
     euid: Callable[[], int] = os.geteuid,
 ) -> tuple[list[str], str]:
-    """Return (command prefix, which privilege path this host is on).
-
-    The label is carried into the host record as ``modeEscalation``, because the
-    three paths fail for different reasons and an operator reading a failed mode
-    read has to know which one applied. A root caller already has the rights, a
-    host with sudo gets one non-interactive attempt, and a host with no sudo has
-    nothing left to try. Reporting "the sudo retry did not answer" on a host that
-    never ran one is a false statement in an artifact that gets pasted into
-    provider feedback.
-
-    ``-n`` is what keeps the attempt non-interactive: sudo exits immediately
-    instead of prompting, so a host without passwordless sudo costs one failed
-    exec and nothing hangs.
-    """
+    """Return (command_prefix, modeEscalation label) using non-interactive `sudo -n` if needed."""
     if euid() == 0:
         return [], ESCALATION_ROOT
     sudo = which("sudo")
@@ -634,24 +373,7 @@ def collect_mode(
     which: Which = shutil.which,
     euid: Callable[[], int] = os.geteuid,
 ) -> dict[str, Any]:
-    """Query the first BlueField-3 device for its mode controls.
-
-    The PCI slot is passed to mlxconfig directly, which avoids needing
-    `mst start` first. `mst start` is attempted only as a fallback, and its
-    failure is not fatal: `burnin-monitor.py` uses the same best-effort pattern.
-
-    mlxconfig opens the device itself, so a tenant read fails with `-E- Failed to
-    open the device` on a host that has the answer. The unprivileged read is
-    tried first, so a host that needs no escalation is unaffected, then the same
-    read runs under `sudo -n`. Without this the audit reported the platform mode
-    and the RShim posture as unreadable on any cluster whose operator account
-    holds passwordless sudo, and both criteria graded `unknown` while the
-    evidence was one exec away.
-
-    The unprivileged error is kept in preference to the sudo error, because
-    `mlxconfig failed: -E- Failed to open the device` names the tool an operator
-    has to run, and `sudo failed: a password is required` names the wrapper.
-    """
+    """Query the first BlueField-3 device with mlxconfig (unprivileged first, then `sudo -n`)."""
     result: dict[str, Any] = {
         "mode": "unknown",
         "modeSource": None,
@@ -766,17 +488,7 @@ def parse_virtnet_cli_version(text: str) -> str | None:
     return None
 
 
-# Release-train labels the minimum table keys its lines by. Matched only when the
-# evidence literally names one. The line is NOT inferred from the version
-# number: GA and the newest LTS share a year.month prefix and are fixed at
-# different patches, so a guess produces a confident wrong verdict in both
-# directions, which is exactly what the evaluator refuses to do.
-#
-# LTS<yy> is distinctive enough to match case-insensitively. Bare "GA" is not:
-# two letters that a case-insensitive match would find inside a build string, a
-# device name, or a hostname fragment, and a wrong line grades the firmware
-# against the wrong minimum with full confidence. NVIDIA writes it uppercase in
-# the bundle identity, so only uppercase counts.
+# Match explicit release-train labels only; "GA" stays case-sensitive to avoid false hits in build/host names.
 _LINE_TOKEN_RES = (
     re.compile(r"(?<![A-Za-z0-9])(LTS\d{2})(?![A-Za-z0-9])", re.IGNORECASE),
     re.compile(r"(?<![A-Za-z0-9])(GA)(?![A-Za-z0-9])"),
@@ -784,19 +496,7 @@ _LINE_TOKEN_RES = (
 
 
 def detect_line(texts: list[str]) -> str | None:
-    """Return the one release-train label that appears verbatim in the evidence.
-
-    Two different labels in the same evidence is ambiguity, not a majority vote,
-    so nothing is returned and the evaluator grades against every line the
-    version could belong to instead.
-
-    Every pattern is read before deciding. Returning as soon as one pattern
-    matched meant evidence naming both an LTS train and GA yielded the LTS
-    label with full confidence, because the GA pattern was never consulted.
-    Inside the interleaved 25.10 window the two lines are fixed at different
-    patches, so that picks a minimum the firmware may not belong to and can grade
-    a vulnerable controller as a pass.
-    """
+    """Return the unique release-train label across all `texts`, or None if absent or ambiguous."""
     found = {
         match.group(1).upper()
         for pattern in _LINE_TOKEN_RES
@@ -809,23 +509,7 @@ def detect_line(texts: list[str]) -> str | None:
 def read_virtnet(
     command_prefix: list[str], *, runner: Runner, timeout: int
 ) -> dict[str, Any] | None:
-    """Read one virtnet command prefix. None when it produced nothing at all.
-
-    Returns ``version`` (the RUNNING controller firmware, or None),
-    ``source``, ``cliVersion``, and the raw ``evidence`` texts, which are kept
-    so the release train can be read off any label they carry without a second
-    round of calls.
-
-    ``virtnet -v`` prints the version of the CLI itself, which is a different
-    thing from the controller firmware. After a staged DOCA upgrade the CLI is
-    already on the new release while the old controller is the one still
-    running: that is the exact split ``virtnet version`` reports as Original
-    versus Destination Controller, and it is why only "Original Controller" is
-    read there. Putting the CLI version in ``version`` would let the evaluator
-    grade the new CLI against the minimum and pass an unpatched running
-    controller, so it is recorded as its own labelled field and never fills
-    ``version``.
-    """
+    """Run `virtnet version` (falling back to `virtnet -v` for cliVersion only, never firmware version)."""
     evidence: list[str] = []
     version: str | None = None
     source: str | None = None
@@ -858,26 +542,7 @@ def collect_line(
     runner: Runner,
     timeout: int,
 ) -> tuple[str | None, list[str]]:
-    """Bounded search for the release train, then stop.
-
-    Two extra reads at most, both on a DPU we have already reached: `virtnet
-    list`, which may carry a channel label, and the BlueField bundle identity in
-    /etc/mlnx-release, which names the BSP / DOCA release and normally
-    distinguishes an LTS train from GA.
-
-    Every step scans the ACCUMULATED evidence, never the newest text alone.
-    Scoping a fallback to its own text discarded a contradiction the earlier
-    evidence had already established: when `virtnet version` named both an LTS
-    train and GA, `detect_line` correctly withdrew the line, and then a bare
-    channel label from `virtnet list` claimed one with full confidence. That is
-    the same false-pass mechanism `detect_line` guards against, reached one call
-    up. A staged DOCA upgrade is exactly when one host carries both labels, and
-    `read_virtnet` documents that shape.
-
-    A later single-label source therefore cannot resolve an earlier
-    contradiction, which is the point: it is one more opinion, not an
-    adjudication.
-    """
+    """Probe `virtnet list` and `/etc/mlnx-release`, always scanning accumulated evidence so contradictions hold."""
     line = detect_line(evidence)
     if line:
         return line, evidence
@@ -978,27 +643,10 @@ def collect_version(
     }
 
 
-# ---------------------------------------------------------------------------
-# SNAP-4 container (NVIDIA bulletin a_id 5744)
-# ---------------------------------------------------------------------------
-#
-# DOCA SNAP-4 runs as a container on the BlueField-3 Arm cores, started by the
-# DPU's kubelet from a static pod manifest in /etc/kubelet.d. Its version is the
-# image tag (nvcr.io/nvidia/doca/doca_snap:4.9.1-doca3.2.0). Nothing on the host
-# side carries it, so it is read on the same DPU access path as the virtio-net
-# controller: locally when this check already runs on the DPU, otherwise over
-# the RShim SSH link. One remote command does the whole read, so an unreachable
-# DPU costs one SSH timeout.
-#
-# The read only lists: it never pulls an image, starts or stops a container, or
-# execs into one. `crictl` needs root on a stock DPU image, so it is retried
-# under `sudo -n`, which never prompts.
-
+# SNAP-4 container version (NVIDIA bulletin a_id 5744), read-only via local DPU or RShim SSH.
 SNAP4_STATE_NOT_INSTALLED = "not_installed"
 
-# Running containers first, then the kubelet manifests. kubelet keeps a static
-# pod running for as long as its manifest exists, so a manifest is the version
-# that runs whenever the container is restarted.
+# Check static kubelet manifests and running crictl containers (retrying crictl under sudo -n).
 SNAP4_DPU_SCRIPT = r"""
 echo @@SNAP4-MANIFESTS@@
 for f in /etc/kubelet.d/*; do
@@ -1417,19 +1065,7 @@ def _version_scheme(value: str) -> str:
 
 
 def observed_controllers(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Every distinct controller version an individual host actually read.
-
-    Deliberately independent of the rollup state. The rollup answers "can this
-    cluster be cleared", and an unreadable node correctly blocks that. It must
-    not also erase a version another node reported: a host proven to run
-    below-minimum firmware is a proven finding, and incomplete coverage somewhere
-    else cannot soften it. Coverage gaps weaken a pass or a not-applicable,
-    never a fail. That is the exact inverse of apply_coverage_gap(), which is
-    right for the opposite direction.
-
-    Sorted lowest version first. Deduplicated on the three fields the evaluator
-    grades, so an eight-node cluster on one bundle produces one entry.
-    """
+    """Return deduplicated per-host controller readings sorted lowest version first, independent of rollup coverage gaps."""
     seen: dict[tuple, dict[str, Any]] = {}
     for record in records:
         version = record.get("version")
@@ -1459,41 +1095,7 @@ def _known_line(line: Any) -> bool:
 
 
 def worst_observed(observed: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """The single worst reading, when every reading is comparable.
-
-    Comparable means one versioning scheme and one release line. Across schemes
-    or across lines a bare numeric minimum picks the WEAKER verdict, which
-    would re-open the defect this field exists to close: 1.8.0 sits above the
-    retired scheme's affected range and grades unknown, while 24.10.17 is below
-    the LTS24 minimum and grades fail, so the lower number is the milder finding.
-    When the readings are not comparable this is None and the caller must grade
-    every entry in ``observedControllers`` and take the worst verdict.
-
-    The mode has to match too, and for the same reason as the line. This field
-    used to carry the worst mode across the readings rather than the mode of the
-    host that reported the lowest version, on the argument that the combination
-    can never under-report. Never under-reporting is only half the requirement:
-    a verdict may assert only what the audit proved, in both directions. Pairing
-    the lowest version with another host's mode invented a host that does not
-    exist. A NIC-mode host below its minimum beside a patched DPU-mode host became
-    (below-minimum, DPU mode) and graded a live critical failure, when the
-    below-minimum firmware is idle and the running controller is patched.
-
-    So when the modes differ this is None, exactly as for mixed schemes and
-    mixed lines, and the caller grades every entry in ``observedControllers``
-    and takes the worst verdict. That still reports the below-minimum host; it
-    reports it as the latent exposure it is.
-
-    An unknown line is not a shared line. Comparing the fields as sets read a
-    fleet where every host reported ``line: None`` as one comparable release
-    line, because ``{None}`` has one member, and that is the ordinary case: the
-    line is usually not discoverable. The lines then interleave, so the bare
-    numeric minimum picked the milder grade. A fleet of 23.10.30 (clears the
-    LTS23 minimum) and 24.10.17 (below the LTS24 minimum) reported the lower NUMBER,
-    23.10.30, and graded pass with exposure none while a below-minimum controller
-    was running on the other host. Two readings with no line are comparable only
-    by number, and by number the milder one can win, so they are not comparable.
-    """
+    """Return the lowest observed reading only when scheme, known line, and mode all match."""
     if not observed:
         return None
     for field in ("scheme", "line", "mode"):
@@ -1589,23 +1191,7 @@ def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def apply_coverage_gap(summary: dict[str, Any], errors: list[str]) -> dict[str, Any]:
-    """Withdraw every cluster-wide clean claim when the fan-out missed a host.
-
-    ``not_applicable``, a permissive cluster mode (``absent`` or ``nic``), and a
-    version the evaluator can pass are all claims about every node. The fan-out
-    degrades to the local
-    host when there is no allocation, when ``srun`` fails or times out, and per
-    node when a driver pod cannot be reached, and a DPU is per node, so none of
-    those readings speaks for the cluster. The evidence stays in the summary and
-    in the per-host records; only the graded state drops to ``incomplete``, so
-    the answer is "not assessed" rather than "clean". A host that was reached
-    and is already ``unknown`` stays there, because that is the stronger finding.
-
-    ``observedControllers`` and ``worstObserved`` are deliberately untouched.
-    This function weakens a pass and a not-applicable. It must never weaken a
-    fail: a host proven to run below-minimum firmware stays proven no matter how
-    many other hosts went unread.
-    """
+    """Clamp clean cluster-wide claims when fan-out missed hosts, preserving per-host observedControllers/worstObserved."""
     if not errors:
         return summary
     gap = "; ".join(error for error in errors if error)
@@ -1615,12 +1201,7 @@ def apply_coverage_gap(summary: dict[str, Any], errors: list[str]) -> dict[str, 
         gap_rung=CONTROLLER_GAP_RUNG,
     )
     if gap_can_weaken(summary.get("mode"), ladder=MODE_LADDER, gap_rung=MODE_GAP_RUNG):
-        # None, not an explicit "unknown" string: it is the value summarize()
-        # already produces when no cluster-wide mode can be claimed, and it
-        # round-trips through the collector as "unknown", which the consumer
-        # normalizes away and then grades with the plain running verdict. That
-        # is the more severe path, because it drops the NIC-mode softening that
-        # would otherwise report a latent exposure the fleet was never read for.
+        # None drops NIC-mode softening when the fleet was only partly read.
         summary["mode"] = None
     prior = str(summary.get("reason") or "").strip().rstrip(";")
     note = (
@@ -1657,13 +1238,7 @@ def apply_coverage_gap(summary: dict[str, Any], errors: list[str]) -> dict[str, 
     return summary
 
 
-# The DPU host-isolation criterion, most severe first.
-#
-# ISO_SCAN_GAP and ISO_POSTURE_GAP both grade unknown, so their relative order
-# does not move a verdict; the scan gap is first because it is the more
-# fundamental one. ISO_POSTURE_GAP is separate from ISO_HARDENED so a host
-# whose posture could not be read is not represented by a hardened peer, which
-# is the same asymmetry as a gap against a clean host one rung up.
+# DPU host-isolation ladder (most severe first); posture-gap stays above hardened so gaps outrank clean peers.
 ISO_REACHABLE = "reachable"
 ISO_SCAN_GAP = "scan-gap"
 ISO_POSTURE_GAP = "posture-gap"
@@ -1681,11 +1256,7 @@ ISOLATION_GAP_RUNG = ISO_SCAN_GAP
 
 
 def _isolation_reachable(record: dict[str, Any]) -> bool:
-    """Host-side evidence that the DPU control plane is reachable.
-
-    Read from the host filesystem and from mlxconfig, so it does not depend on
-    the PCI scan completing and nothing another host does can contradict it.
-    """
+    """True when host filesystem or mlxconfig shows DPU RShim reachability."""
     rshim = record.get("rshimHostAccess") or {}
     return bool(
         rshim.get("rshimDeviceNode")
@@ -1695,32 +1266,13 @@ def _isolation_reachable(record: dict[str, Any]) -> bool:
 
 
 def _isolation_path_reachable(record: dict[str, Any]) -> bool:
-    """Reachability the PCI scan cannot affect: the two host filesystem paths.
-
-    ``collect_rshim`` stats /dev/rshim0 and /sys/class/net/tmfifo_net0 and never
-    runs lspci, so these two stay true on a host with no lspci. INTERNAL_CPU_RSHIM
-    is deliberately excluded: it comes from mlxconfig reading the device the scan
-    finds, so it cannot be trusted ahead of the scan. This is exactly the split
-    ``dpu_host_isolation_verdict`` makes.
-    """
+    """True when host `/dev/rshim0` or `tmfifo_net0` is present (independent of PCI scan)."""
     rshim = record.get("rshimHostAccess") or {}
     return bool(rshim.get("rshimDeviceNode") or rshim.get("tmfifoNet0"))
 
 
 def _isolation_rung(record: dict[str, Any]) -> str:
-    """Which rung of the isolation ladder one host sits on, for selection.
-
-    Selection has to agree with the consumer about what produces a fail,
-    otherwise this fan-out re-introduces one layer up the erasure the consumer
-    just fixed. ``dpu_host_isolation_verdict`` grades a record `fail` on the two
-    filesystem paths alone, before its scan gate, so such a record is
-    ISO_REACHABLE here even with no completed scan. Filing it on ISO_SCAN_GAP
-    put it on the same rung as a host that proved nothing, and another host
-    could then be selected in its place.
-
-    A reachability that rests on INTERNAL_CPU_RSHIM still needs the scan, for
-    the same reason the consumer keeps it behind the gate.
-    """
+    """Map one host record to its isolation ladder rung (filesystem reachability bypasses scan gate)."""
     assessed = bool(record.get("scanComplete")) and record.get("bluefield3Present") is not None
     if _isolation_path_reachable(record):
         return ISO_REACHABLE
@@ -1735,16 +1287,7 @@ def _isolation_rung(record: dict[str, Any]) -> str:
 
 
 def _isolation_proof_rung(record: dict[str, Any]) -> str:
-    """Which rung a record's own RShim evidence establishes, ignoring the scan.
-
-    The coverage clamp asks a narrower question than selection does. Selection
-    asks which host produces the strongest verdict, which needs a completed
-    scan. The clamp asks whether this record already carries proof that a gap
-    elsewhere cannot add to, and reachability is exactly that proof: it does
-    not stop being proof because a different part of the same scan failed. A
-    record whose RShim evidence shows no reachability is, for this question, an
-    unread posture.
-    """
+    """Return ISO_REACHABLE if RShim reachability is already proven, else ISO_POSTURE_GAP."""
     return ISO_REACHABLE if _isolation_reachable(record) else ISO_POSTURE_GAP
 
 
@@ -1762,14 +1305,7 @@ def _isolation_platform_mode(records: list[dict[str, Any]]) -> str:
 
 
 def isolation_evidence(records: list[dict[str, Any]]) -> dict[str, Any]:
-    """The one host record the DPU host-isolation verdict is graded from.
-
-    A host that still carries the RShim path proves the cluster is not in
-    zero-trust mode, and that proof is not weakened by a host nobody could
-    read. See ``_isolation_severity`` for the ladder. ``unassessedHosts`` names
-    the hosts that could not be assessed, so a fail selected here still records
-    that the fleet was only partly covered.
-    """
+    """Select the deciding host record and unassessed hosts for DPU host-isolation grading."""
     chosen = most_severe(
         records,
         ladder=ISOLATION_LADDER,
@@ -1783,11 +1319,7 @@ def isolation_evidence(records: list[dict[str, Any]]) -> dict[str, Any]:
         "bluefield3Present": chosen.get("bluefield3Present"),
         "modeError": chosen.get("modeError"),
         "rshimHostAccess": chosen.get("rshimHostAccess") or {},
-        # NIC mode is host-trusted by design and NVIDIA does not support the
-        # zero-trust (mlxprivhost restricted) profile there, so the verdict
-        # grades an unrestricted RShim differently in NIC mode. It is "nic" only
-        # when every host whose RShim is unrestricted read NIC mode; one host in
-        # DPU mode, or one whose mode is unread, keeps the DPU-mode grade.
+        # Only "nic" when every unrestricted host is in NIC mode (which does not support zero-trust).
         "platformMode": _isolation_platform_mode(records),
         "unassessedHosts": sorted(
             str(record.get("host") or "")
@@ -2198,32 +1730,7 @@ COLLECTOR_VALUES = {
 
 
 def collector_summary(payload: dict[str, Any]) -> dict[str, Any]:
-    """Flatten the rollup into the arguments security_version_audit.py takes.
-
-    Two independent readings come out of here and they answer different
-    questions.
-
-    ``virtioNet`` / ``virtioNetLine`` / ``virtioNetMode`` are the CLUSTER
-    answer. A version fills ``virtioNet`` only when the rollup cleared, so one
-    unresolved node correctly stops the cluster being graded as a pass.
-
-    ``virtioNetWorstObserved*`` / ``virtioNetObservedJson`` are the HOST
-    answer: what a machine was actually seen running, whatever happened
-    elsewhere. They are populated whenever any host read a version, including
-    when the rollup state is ``unknown`` or ``incomplete``.
-
-    The consumer must treat the worst-observed reading as escalate-only. A
-    below-minimum reading has to produce a fail even under partial coverage, with
-    the coverage gap named in the detail. A reading that passes must never
-    clear an ``unknown`` or ``incomplete`` rollup, because the hosts that did
-    not answer are exactly the ones it says nothing about.
-
-    ``virtioNetWorstObserved`` is empty when the observed readings are not
-    mutually comparable (mixed release lines, or the retired 1.x scheme mixed
-    with the calendar scheme). ``virtioNetObservedJson`` always carries every
-    distinct reading, so the consumer grades each and takes the worst verdict
-    rather than having an ordering invented for it here.
-    """
+    """Flatten the rollup into cluster-level and escalate-only per-host arguments for security_version_audit.py."""
     summary = (payload.get("virtio_net_bluefield") or {}).get("summary") or {}
     state = str(summary.get("state") or STATE_INCOMPLETE)
     version = summary.get("version") if state == STATE_VERSION else None

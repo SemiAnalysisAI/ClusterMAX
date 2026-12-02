@@ -1,22 +1,5 @@
 #!/usr/bin/env python3
-"""Run ``df -hT`` on every Slurm worker node and compare the results.
-
-The host check reads the storage of one representative worker. This check
-fans out over the whole allocation, so a shared mount that is missing on one
-node, or a node with a full disk, is reported with its hostname.
-
-Worker arm (``--worker``): prints one JSON line with the ``df -hT`` rows of
-this host. Controller arm: on Slurm, runs the worker on every node with
-``srun``; on Kubernetes, runs ``df -hT`` in the host mount namespace of every
-GPU node through a short-lived privileged pod (``nsenter -t 1 -m``). It then
-compares mount target and filesystem type across nodes and emits the
-``storage_config`` payload.
-
-Kubernetes environment: ``CLUSTERMAX_AUDIT_K8S_NAMESPACE`` (default
-``default``), ``CLUSTERMAX_AUDIT_K8S_HOST_CHECK_IMAGE`` (default: digest-pinned
-``python:3.12-alpine``; use a digest-pinned mirror for air-gapped clusters),
-``CLUSTERMAX_AUDIT_K8S_MAX_HOST_CHECKS`` (default all GPU nodes).
-"""
+"""Run `df -hT` across worker nodes (Slurm srun or K8s privileged host-mount pods) and compare mount consistency."""
 
 from __future__ import annotations
 

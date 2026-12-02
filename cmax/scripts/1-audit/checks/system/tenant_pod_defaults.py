@@ -1,53 +1,5 @@
 #!/usr/bin/env python3
-"""Tenant pod defaults check (Kubernetes).
-
-Multi-node GPU workloads that use RDMA transports (UCX, NCCL, NVSHMEM,
-CUDA-aware MPI over InfiniBand) need pinned-memory registration, a large
-/dev/shm, and the RDMA device nodes inside the pod. The stock container
-runtime defaults (8 MiB RLIMIT_MEMLOCK, 64 MiB /dev/shm, no CAP_IPC_LOCK, no
-/dev/infiniband) silently break all of them for an unprivileged tenant:
-UCX aborts with "Please set max locked memory (ulimit -l) to unlimited",
-NVSHMEM cannot initialize its IB transports, and NCCL falls back to TCP.
-A privileged pod hides every one of these gaps, so this check measures what a
-standard unprivileged tenant actually receives.
-
-The check launches two pods on a GPU node through the normal scheduler:
-
-  1. A "default" pod: an unprivileged GPU pod with no securityContext and no
-     extra volumes. It reads RLIMIT_MEMLOCK, /dev/shm size, effective
-     capabilities, and the /dev/infiniband and /dev/gdrdrv device nodes.
-  2. A "tuned" pod: the same pod plus the documented pod-spec remedies
-     (CAP_IPC_LOCK, a memory-backed emptyDir on /dev/shm, and one rdma
-     extended resource when the cluster advertises one). It shows whether
-     admission policy accepts the remedy and whether the remedy takes effect.
-
-The two readings separate "the defaults are hostile and the tenant can fix
-them in the pod spec" from "admission policy blocks the fix", which is the
-distinction the provider conversation needs.
-
-The check runs in CLUSTERMAX_AUDIT_TENANT_NAMESPACE (default: "default").
-This is deliberately not CLUSTERMAX_AUDIT_K8S_NAMESPACE: that variable
-relocates the audit-owned check namespace, which carries privileged
-pod-security labels, and a measurement there would hide the admission
-behavior a tenant namespace applies. As a defense in depth the check reads
-the pod-security enforce label on the target namespace and grades the
-admission check `unknown` when the namespace enforces the privileged
-profile.
-
-Every result grades at most `warning`. These are tenant-experience defaults
-with documented remedies on both the tenant side and the provider side, so
-the audit reports them for follow-up and never fails a cluster on them.
-
-Environment overrides:
-
-  CLUSTERMAX_AUDIT_TENANT_POD_CHECK=0     skip the check (grades unknown)
-  CLUSTERMAX_AUDIT_TENANT_NAMESPACE       namespace for the tenant check pods
-  CLUSTERMAX_AUDIT_K8S_GPU_IMAGE          check image (default: CUDA base)
-  CLUSTERMAX_AUDIT_TENANT_POD_WAIT_S      per-pod Ready timeout (default 180)
-  CLUSTERMAX_AUDIT_TENANT_MEMLOCK_MIN_MB  memlock warn minimum (default 65536)
-  CLUSTERMAX_AUDIT_TENANT_SHM_MIN_MB      /dev/shm warn minimum (default 1024)
-  CLUSTERMAX_AUDIT_TENANT_TUNED_SHM       tuned pod shm size (default 8Gi)
-"""
+"""Kubernetes tenant pod defaults check: compares an unprivileged GPU pod against a tuned pod (memlock, /dev/shm, RDMA devices, admission policy)."""
 
 from __future__ import annotations
 

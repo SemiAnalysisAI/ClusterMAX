@@ -1,58 +1,7 @@
-"""Shared implementation for platform configuration checks.
+"""Platform configuration checks: vm_iommu, arm_smmu_virtualization, nccl_topo_file, and nccl_ib_qps.
 
-https://developer.nvidia.com/blog/nvidia-exemplar-cloud-lessons-for-unlocking-full-performance-on-ai-infrastructure/
-
-The check emits four ``audit_data`` keys:
-
-* ``vm_iommu`` - IOMMU mode (passthrough vs full DMA translation) and the
-  IOMMU group of every GPU and RDMA NIC, plus whether the host is a virtual
-  machine guest.
-* ``arm_smmu_virtualization`` - Arm SMMUv3 Command Queue Virtualization
-  (CMDQV / VCMDQ) exposure on Arm/Grace guests.
-* ``nccl_topo_file`` - whether a host NCCL topology file also resolves inside
-  the benchmark container. This is an active check: it globs ``/etc/nccl/*.xml``
-  on the host, then starts a real Pyxis container through ``srun`` with no mount
-  flag of its own and reads the file from inside it, comparing size and digest
-  against the host copy. What it grades is the automatic mount; a per-job bind
-  mount is a workaround and is never scored as a pass.
-* ``nccl_ib_qps`` - the effective ``NCCL_IB_QPS_PER_CONNECTION`` against the
-  shape of the fabric. Extra queue pairs only buy ECMP entropy once there is a
-  spine tier to spread flows across, so the advisory is gated on a multi-tier
-  Clos: the tier count read from the Slurm topology when there is one, and the
-  GPU node count against ``CLUSTERMAX_AUDIT_CLOS_NODE_THRESHOLD`` when there is
-  not. A single-tier fabric reports ``not_applicable``.
-
-All four read the same host state, so they share one fan-out: an ``srun``
-worker per node on slurm, a privileged pod with host mounts per GPU node on
-k8s, and a local read on standalone. Only ``nccl_topo_file`` needs a second
-vantage - a container started by the same launcher - because the failure it
-looks for is a mount that the launcher does not make.
-
-No check in this check hard-fails on missing evidence. A platform the check
-does not apply to reports ``not_applicable``, and an unreadable platform
-reports ``unknown``, so an inconclusive check is never read as a provider
-fault. A pass or a ``not_applicable`` result also becomes ``unknown`` when
-the fan-out leaves hosts unread. The signals are
-``CLUSTERMAX_AUDIT_K8S_MAX_HOST_CHECKS``, a host check that returns no
-report, and a non-zero ``srun`` exit. A warning or a failure stays, because
-it names a host the check did read.
-
-Environment variables:
-
-* ``CLUSTERMAX_AUDIT_K8S_NAMESPACE`` (default ``default``)
-* ``CLUSTERMAX_AUDIT_K8S_HOST_CHECK_IMAGE`` (default: digest-pinned
-  ``python:3.12-alpine``; use a digest-pinned mirror for air-gapped clusters)
-* ``CLUSTERMAX_AUDIT_K8S_HOST_CHECK_PULL_POLICY`` (default ``IfNotPresent``)
-* ``CLUSTERMAX_AUDIT_K8S_MAX_HOST_CHECKS`` (default: all GPU nodes)
-* ``CLUSTERMAX_PYXIS_CHECK_IMAGE`` - container the mount check launches.
-  Falls back to the campaign-wide ``CLUSTERMAX_CONTAINER_IMAGE``, then to
-  ``nvcr.io#nvidia/pytorch:26.04-py3``.
-* ``CLUSTERMAX_PYXIS_CHECK_TIMEOUT_S`` (default ``600``)
-* ``CLUSTERMAX_AUDIT_NCCL_CONTAINER_CHECK`` - set ``0`` to skip the in-container
-  arm of ``nccl_topo_file``.
-* ``CLUSTERMAX_AUDIT_CLOS_NODE_THRESHOLD`` (default ``64``) - GPU node count
-  above which a fabric with no readable topology is treated as a multi-tier
-  Clos, which is what makes the queue-pair advisory apply.
+Shares one node fan-out across slurm, k8s, and standalone; nccl_topo_file also launches a
+container through the active launcher to verify automatic host topology file mounts.
 """
 
 from __future__ import annotations
@@ -140,14 +89,7 @@ CMDQV_MODULE_DIRS = (
 )
 CMDQV_COMPATIBLE = "nvidia,tegra241-cmdqv"
 
-# Strings that name the Grace SoC or a product built on it. CMDQV / VCMDQ is a
-# Grace extension to SMMUv3, so a plain Arm guest cannot expose it and must
-# never be graded as if it should. Grace servers boot ACPI rather than
-# devicetree and a hypervisor usually passes through the product name, not the
-# SoC name, so the product strings carry the identification on exactly the
-# virtualized GB200 the blog post measured. These markers only ever confirm
-# Grace; not matching one is read as "this vantage did not identify the
-# platform", never as "this is not Grace".
+# Positive-only Grace SoC/product markers for SMMUv3 CMDQV applicability (non-match = unknown).
 GRACE_DEVICETREE_MARKERS = (
     "nvidia,tegra241",
     "nvidia,grace",
@@ -475,19 +417,7 @@ def pci_device_kind(vendor: str, pci_class: str) -> str:
 
 
 def collect_pci_devices(root: Path, *, include_rdma: bool = True) -> tuple[list[dict[str, Any]], bool]:
-    """Selected GPU and RDMA NIC PCI functions with their IOMMU group.
-
-    ``iommu_group`` is a symlink into ``/sys/kernel/iommu_groups/<n>``; an empty
-    string means the device is in no group, which is what a disabled or
-    unbound IOMMU looks like from sysfs.
-
-    The second element is False when the sysfs directory could not be read, so
-    a caller can tell "no GPU on this host" from "this vantage cannot see the
-    PCI bus" instead of reporting the second as the first.
-
-    A standalone audit sets ``include_rdma`` to False because RDMA NICs belong
-    to the scale-out fabric. The local GPU IOMMU check remains applicable.
-    """
+    """Return (GPU/RDMA PCI devices with iommu_group, sysfs_readable)."""
     devices_dir = under_root(root, "/sys/bus/pci/devices")
     try:
         entries = sorted(devices_dir.iterdir())
@@ -1085,21 +1015,7 @@ OPTION_REJECTED_MARKERS = ("unrecognized option", "invalid option", "unknown opt
 
 
 def stderr_says_no_pyxis(stderr: str) -> bool:
-    """Whether the launcher rejected ``--container-image`` as an unknown option.
-
-    That rejection is the only thing in stderr that establishes the plugin is
-    not loaded, and the distinction has teeth: ``no_pyxis`` is the one failure
-    code excluded from the attestation-required finding, so reading a failed
-    check as an absent plugin silences the note the operator needs while cluster
-    access is live.
-
-    Two things it must not read as an absent plugin. Pyxis and enroot name
-    themselves in their own error output, so a message that mentions either
-    proves the plugin ran and something after it failed, whether or not the
-    message also echoes the flag back. And an older Slurm that rejects
-    ``--overlap`` reports an unrecognized option that says nothing about pyxis,
-    so the rejection has to name ``container-image`` on the same line.
-    """
+    """True when srun rejected `--container-image` as an unknown option (and neither pyxis nor enroot ran)."""
     lowered = stderr.lower()
     if "pyxis" in lowered or "enroot" in lowered:
         return False
@@ -1206,16 +1122,7 @@ def run_container_check(*, harness: str, env: dict[str, str], candidates: list[s
 
 
 def vantage_is_local_only(reports: list[dict[str, Any]]) -> bool:
-    """Whether every report came from a stand-in host rather than from the fabric.
-
-    When the Slurm fan-out cannot run, or Kubernetes lists no GPU node, the check
-    falls back to reading wherever it happens to be and stamps that report
-    ``check_scope: local``. That vantage is usually a login or control node, which
-    holds no topology file and no RDMA adapter, so letting it answer for the
-    cluster would clear the checks from a machine that is not on the fabric. Only
-    the fan-out harnesses stamp the flag, so a standalone host, which really is
-    the whole cluster, is never local-only.
-    """
+    """True when every report fell back to the local host (`check_scope: local`) instead of fabric nodes."""
     return bool(reports) and all(report.get("check_scope") == "local" for report in reports)
 
 
@@ -1357,15 +1264,8 @@ def summarize_nccl_topo_file(
             failures.append(f"container resolves {container_declared} but the file is empty")
         if seen.get("xml") == "bad":
             failures.append(f"container resolves {container_declared} but its contents do not parse as XML")
-        # A topology file describes the node it was generated for, so two nodes
-        # legitimately publish different content at the same path. The container
-        # runs on one node of the allocation and these reports cover the
-        # allocation, so a digest matching any checked node is the file some node
-        # really published, and comparing against a single last-writer-wins host
-        # would hard-fail that healthy cluster as a shadowed mount. Only content
-        # no checked node published is shadowing, and only when every node
-        # published a digest at this path: otherwise the container may have run
-        # on the node whose file this vantage never read.
+        # Match container digest against all checked hosts (per-node topology files legitimately differ);
+        # flag shadowing only if every checked host produced a digest and none match.
         host_digests: set[str] = set()
         host_missing_digest = False
         for host in hosts:
@@ -1614,18 +1514,7 @@ def collect_host(
 
 
 def aggregate_check(key: str, reports: list[dict[str, Any]], errors: list[str]) -> dict[str, Any]:
-    """Fold one per-host summary across hosts.
-
-    ``warning`` beats ``pass``, and a host that reports ``not_applicable`` never
-    drags an applicable host down. When no host could judge the check the result
-    is ``unknown``, never ``fail``.
-
-    ``unknown`` outranks ``not_applicable`` because ``not_applicable`` asserts
-    that no host has a subject for this check, and a host nobody could read
-    cannot support that. ``pass`` still outranks ``unknown``: it reports what
-    the hosts that were read actually have, and every per-host status stays
-    visible under ``hosts``.
-    """
+    """Fold one per-host summary across hosts (precedence: fail > warning > pass > unknown > not_applicable)."""
     statuses = [str(report.get("summaries", {}).get(key, {}).get("status") or "unknown") for report in reports]
     if "fail" in statuses:
         status = "fail"
@@ -1814,24 +1703,7 @@ def slurm_cluster_node_count() -> tuple[int, list[str]]:
 
 
 def count_fabric_tiers(text: str) -> int:
-    """Tier count of a Slurm fabric topology dump. ``0`` when there is no data.
-
-    ``scontrol show topology`` labels every switch with ``Level=N``, so the tier
-    count is ``max(Level) + 1`` and is exact. A raw ``topology.conf`` /
-    ``topology.yaml`` carries no levels, so the fallback is deliberately coarse:
-    a switch that lists child switches proves at least two tiers, and so do
-    several sibling leaves with no parent line, because something has to
-    interconnect them. The ``topology/block`` plugin emits exactly that shape -
-    repeated ``BlockName=... Nodes=...`` with no ``Level=`` and no
-    ``Switches=`` - and it is common on GB200 / GB300 fabrics, so reading it as
-    a single tier would quietly exempt the largest Clos fabrics from the check.
-    Only a lone switch that lists nodes is a genuine single leaf tier.
-
-    Bracket ranges in child names (``Switches=leaf[0-15]``) make a real graph
-    walk unreliable, so two is reported as a minimum rather than a guess at three.
-    In ``topology.yaml`` the hierarchy key is ``children:``; ``switches:`` only
-    opens the list of switch objects and says nothing about depth.
-    """
+    """Count fabric switch tiers from `scontrol show topology`, `topology.conf`, or `topology.yaml` (0 if unreadable)."""
     max_level = -1
     switch_count = 0
     has_child_switch = False
