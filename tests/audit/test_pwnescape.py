@@ -1,6 +1,5 @@
 """Offline fixtures for the passive PwnEscape collector and report path."""
 
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -11,17 +10,13 @@ import pytest
 
 from cmax import audit_report, security
 
-
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests/audit"))
 import bashtest
 
-
 WORKLOAD = ROOT / "cmax/scripts/1-audit"
 sys.path.insert(0, str(WORKLOAD))
-SPEC = importlib.util.spec_from_file_location("pwnescape", WORKLOAD / "pwnescape.py")
-pwnescape = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(pwnescape)
+pwnescape = bashtest.load_python_script(WORKLOAD / "pwnescape.py", "pwnescape")
 
 
 def facts(version="6.12.113", guest="false", technology="none", **extra):
@@ -51,10 +46,20 @@ def ubuntu_facts(release="24.04", abi=139, upload=None, signed=False):
     )
 
 
+def _advisory_check(host_facts):
+    raw = "\n".join(f"{k}={v}" for k, v in host_facts.items())
+    fragment = subprocess.check_output(
+        ["bash", "-c", 'source "$1/audit-common.sh"; build_security_advisory_json --host-facts "$2"',
+         "bash", str(WORKLOAD), raw],
+        text=True,
+    )
+    audit = {"security": json.loads("{" + fragment + '"sentinel": null}')}
+    return next(c for c in security.evaluate_security(audit) if c.id == "pwnescape")
+
+
 @pytest.fixture(autouse=True)
 def ubuntu_minimums(tmp_path, monkeypatch):
-    # Frozen vendor states, independent of daily refreshes. Released fixes in
-    # boundary tests below are synthetic, not a claim of fix availability.
+    # Frozen synthetic vendor states, independent of daily refreshes.
     data = {"schemaVersion": 2, "components": {
         component: {"packages": {"linuxPwnescape": {
             "cve": pwnescape.CVE, "package": package, "status": state, "fixed": fixed,
@@ -73,7 +78,9 @@ def ubuntu_minimums(tmp_path, monkeypatch):
     pwnescape.minimum_versions._CACHE = None
 
 
-@pytest.mark.parametrize("release,abi", [("24.04", 139), ("26.04", 14), ("22.04", 138)])
+@pytest.mark.parametrize("release,abi", [
+    ("24.04", 139), ("24.04", 149), ("26.04", 14), ("26.04", 43), ("22.04", 138),
+])
 @pytest.mark.parametrize("signed", [False, True])
 def test_verified_ubuntu_running_image_uses_vendor_affected_status(release, abi, signed):
     result = pwnescape.grade(ubuntu_facts(release, abi, signed=signed))
@@ -82,13 +89,6 @@ def test_verified_ubuntu_running_image_uses_vendor_affected_status(release, abi,
     assert result["minimum"] == "unknown"
     assert "no fixed package has been released" in result["reason"]
     assert result["exploitTested"] is False
-
-
-@pytest.mark.parametrize("release,abi", [("24.04", 149), ("26.04", 43)])
-def test_pending_build_is_not_a_released_minimum(release, abi):
-    value = pwnescape.grade(ubuntu_facts(release, abi))
-    assert value["status"] == "fail"
-    assert value["minimum"] == "unknown"
 
 
 @pytest.mark.parametrize("release,component,fixed,abi", [
@@ -147,7 +147,7 @@ def test_unknown_or_invalid_vendor_records_cannot_grade(ubuntu_minimums, change)
     assert pwnescape.grade(ubuntu_facts())["status"] == "unknown"
 
 
-def test_an_end_of_life_row_reports_out_of_support(ubuntu_minimums):
+def test_eol_and_unreadable_vendor_rows(ubuntu_minimums):
     path, data = ubuntu_minimums
     data["components"]["ubuntuNoble"]["packages"]["linuxPwnescape"].update(
         {"status": "ignored", "trackerNote": "end of life, was needs-triage"}
@@ -156,12 +156,11 @@ def test_an_end_of_life_row_reports_out_of_support(ubuntu_minimums):
     result = pwnescape.grade(ubuntu_facts())
     assert (result["status"], result["vendorStatus"]) == ("out-of-support", "ignored")
 
-
-def test_missing_and_unreadable_vendor_data_remain_unknown(ubuntu_minimums):
-    path, data = ubuntu_minimums
     del data["components"]["ubuntuNoble"]["packages"]["linuxPwnescape"]
     path.write_text(json.dumps(data))
+    pwnescape.minimum_versions._CACHE = None
     assert pwnescape.grade(ubuntu_facts())["status"] == "unknown"
+
     pwnescape.minimum_versions._CACHE = None
     path.write_text("not JSON")
     assert pwnescape.grade(ubuntu_facts())["status"] == "unknown"
@@ -241,10 +240,8 @@ def test_vendor_failure_and_evidence_survive_fleet_aggregation():
 def test_each_upstream_branch_boundary(minimum):
     major, minor, patch = map(int, minimum.split("."))
     assert pwnescape.grade(facts(minimum))["status"] == "pass"
-    older = f"{major}.{minor}.{patch - 1}"
-    assert pwnescape.grade(facts(older))["status"] == "fail"
-    newer = f"{major}.{minor}.{patch + 1}"
-    assert pwnescape.grade(facts(newer))["status"] == "pass"
+    assert pwnescape.grade(facts(f"{major}.{minor}.{patch - 1}"))["status"] == "fail"
+    assert pwnescape.grade(facts(f"{major}.{minor}.{patch + 1}"))["status"] == "pass"
 
 
 VENDOR_KERNEL = {
@@ -258,24 +255,18 @@ VENDOR_KERNEL = {
 }
 
 
-@pytest.mark.parametrize(
-    "kernel",
-    [
-        VENDOR_KERNEL,
-        # The same vendor kernel without the version-signature fact.
-        facts(
-            version="6.17.0-1021-nvidia-64k",
-            WORKER_KERNEL_DISTRIBUTION="ubuntu 24.04",
-            WORKER_KERNEL_SOURCE_PACKAGE="linux-signed-nvidia-6.17 6.17.0-1021.21",
-        ),
-    ],
-)
-def test_vendor_kernel_asks_for_evidence_instead_of_guessing_a_verdict(kernel):
+@pytest.mark.parametrize("kernel", [
+    VENDOR_KERNEL,
+    facts(
+        version="6.17.0-1021-nvidia-64k",
+        WORKER_KERNEL_DISTRIBUTION="ubuntu 24.04",
+        WORKER_KERNEL_SOURCE_PACKAGE="linux-signed-nvidia-6.17 6.17.0-1021.21",
+    ),
+])
+def test_vendor_kernel_requests_provider_evidence(kernel):
     value = pwnescape.grade(kernel)
     assert value["status"] == "unknown"
     assert value["exploitTested"] is False
-    # The report must name the exact facts a provider has to send: it must not
-    # imply a pass, and it must not imply that the kernel lacks the fix.
     assert "neither a pass nor a fail" in value["reason"]
     assert "unverified" in value["reason"]
     assert "not unpatched" in value["reason"]
@@ -292,21 +283,16 @@ def test_vendor_kernel_asks_for_evidence_instead_of_guessing_a_verdict(kernel):
     for evidence in ("distribution", "kernel flavor", "kernel ABI", "source package version", "fix commit", "livepatch"):
         assert any(evidence in item for item in value["providerEvidence"])
 
-
-def test_generic_kernel_does_not_request_vendor_evidence():
-    value = pwnescape.grade(facts("6.8.0-147-generic"))
-    assert "kernelFlavor" not in value
-    assert "providerEvidence" not in value
+    generic = pwnescape.grade(facts("6.8.0-147-generic"))
+    assert "kernelFlavor" not in generic
+    assert "providerEvidence" not in generic
 
 
-@pytest.mark.parametrize(
-    "version",
-    [
-        "6.12.113-custom", "6.12.114+", "6.8.0-106-generic",
-        "6.12.113-aws", "5.14.0-503.el9.x86_64", "7.3-rc7",
-        "6.12", "unknown", "", "6.12.113; touch /tmp/do-not-create",
-    ],
-)
+@pytest.mark.parametrize("version", [
+    "6.12.113-custom", "6.12.114+", "6.8.0-106-generic",
+    "6.12.113-aws", "5.14.0-503.el9.x86_64", "7.3-rc7",
+    "6.12", "unknown", "", "6.12.113; touch /tmp/do-not-create",
+])
 def test_distribution_custom_rc_unlisted_and_malformed_need_evidence(version):
     assert pwnescape.grade(facts(version))["status"] == "unknown"
 
@@ -329,8 +315,7 @@ def test_missing_and_conflicting_virtualization_never_pass():
 @pytest.mark.parametrize("livepatch", ["unknown", "active-or-unreadable", "active"])
 @pytest.mark.parametrize("version", ["6.12.112", "6.12.113"])
 def test_livepatch_needs_cve_specific_evidence(version, livepatch):
-    value = pwnescape.grade(facts(version, WORKER_PWNESCAPE_LIVEPATCH=livepatch))
-    assert value["status"] == "unknown"
+    assert pwnescape.grade(facts(version, WORKER_PWNESCAPE_LIVEPATCH=livepatch))["status"] == "unknown"
 
 
 def test_installed_kernel_and_missing_guest_devices_do_not_clear_host():
@@ -347,33 +332,31 @@ def test_installed_kernel_and_missing_guest_devices_do_not_clear_host():
 
 
 def test_fact_parser_preserves_conflicts():
-    raw = "\n".join(f"{k}={v}" for k, v in facts().items())
-    raw += "\nWORKER_GUEST_KERNEL_RUNNING=6.12.112\n"
-    output = subprocess.check_output(
-        [sys.executable, str(WORKLOAD / "pwnescape.py")], input=raw, text=True
-    )
+    raw = "\n".join(f"{k}={v}" for k, v in facts().items()) + "\nWORKER_GUEST_KERNEL_RUNNING=6.12.112\n"
+    output = subprocess.check_output([sys.executable, str(WORKLOAD / "pwnescape.py")], input=raw, text=True)
     assert json.loads(output)["status"] == "unknown"
 
 
 @pytest.mark.parametrize("version,expected", [("6.12.112", security.CRITICAL), ("6.12.113", security.PASS)])
 def test_common_json_to_cli_report(version, expected):
-    raw = "\n".join(f"{k}={v}" for k, v in facts(version).items())
-    fragment = subprocess.check_output(
-        ["bash", "-c",
-         'source "$1/audit-common.sh"; build_security_advisory_json --host-facts "$2"',
-         "bash", str(WORKLOAD), raw],
-        text=True,
-    )
-    audit = {"security": json.loads("{" + fragment + '"sentinel": null}')}
-    check = next(c for c in security.evaluate_security(audit) if c.id == "pwnescape")
+    check = _advisory_check(facts(version))
     assert check.status == expected
     assert version in check.observed
     assert "CVE-2026-99999" in check.remediation
 
 
-def test_old_audit_missing_facts_warns():
-    check = next(c for c in security.evaluate_security({}) if c.id == "pwnescape")
+def test_vendor_kernel_and_missing_facts_report_warning():
+    check = _advisory_check(facts(
+        version="6.17.0-1021-nvidia-64k",
+        WORKER_KERNEL_DISTRIBUTION="ubuntu 24.04",
+        WORKER_KERNEL_SOURCE_PACKAGE="linux-signed-nvidia-6.17 6.17.0-1021.21",
+    ))
     assert check.status == security.WARNING
+    for expected in ("flavor=nvidia-64k", "abi=1021", "linux-signed-nvidia-6.17"):
+        assert expected in check.observed
+
+    missing = next(c for c in security.evaluate_security({}) if c.id == "pwnescape")
+    assert missing.status == security.WARNING
 
 
 def test_read_only_collector_re_roots_facts(tmp_path):
@@ -400,26 +383,26 @@ def test_read_only_collector_re_roots_facts(tmp_path):
 @pytest.mark.parametrize("version,expected", [("6.12.112", "fail"), ("6.12.113", "pass")])
 def test_collectors_feed_their_actual_host_facts(collector, version, expected):
     if collector == "security":
-        # The per-host grade in the fleet stage that every collector runs.
-        target = "advisories"
-        raw_variable = "host_out"
+        target, raw_variable = "advisories", "host_out"
         call = "janus='\"unknown\"'\n" + bashtest.extract_block(
             WORKLOAD / "security-fleet.sh",
             "advisories=$(printf",
             "| jq -c 'del(._end)' 2>/dev/null) || advisories='{}'",
         )
     elif collector == "k8s":
-        script = WORKLOAD / "cluster-audit-k8s.sh"
-        target = "SECURITY_ADVISORY_JSON"
-        raw_variable = "HOST_CHECK_OUT"
-        end = '--vmscape-status "${HP_VMSCAPE_STATUS:-unknown}")'
+        target, raw_variable = "SECURITY_ADVISORY_JSON", "HOST_CHECK_OUT"
+        call = bashtest.extract_block(
+            WORKLOAD / "cluster-audit-k8s.sh",
+            target + "=$(build_security_advisory_json \\",
+            '--vmscape-status "${HP_VMSCAPE_STATUS:-unknown}")',
+        )
     else:
-        script = WORKLOAD / "audit-common.sh"
-        target = "security_advisory_json"
-        raw_variable = "WORKER_CHECK_OUTPUT"
-        end = '--vmscape-status "${WORKER_VMSCAPE_STATUS:-unknown}")'
-    if collector != "security":
-        call = bashtest.extract_block(script, target + "=$(build_security_advisory_json \\", end)
+        target, raw_variable = "security_advisory_json", "WORKER_CHECK_OUTPUT"
+        call = bashtest.extract_block(
+            WORKLOAD / "audit-common.sh",
+            target + "=$(build_security_advisory_json \\",
+            '--vmscape-status "${WORKER_VMSCAPE_STATUS:-unknown}")',
+        )
     raw = "\n".join(f"{key}={value}" for key, value in facts(version).items())
     run = bashtest.run_bash(
         f'source "{WORKLOAD}/audit-common.sh"\n' + call + f'\nprintf "%s\\n" "${target}"',
@@ -466,10 +449,7 @@ def test_missing_sysfs_and_dangling_livepatch_link_remain_unknown(tmp_path):
 
 
 def test_immediate_findings_keep_unknown_distinct_from_version_failure():
-    spec = importlib.util.spec_from_file_location("pwnescape_findings", WORKLOAD / "audit_findings.py")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
+    module = bashtest.load_python_script(WORKLOAD / "audit_findings.py", "pwnescape_findings")
     for status, severity in [("pass", None), ("fail", "VERSION"), ("unknown", "CONFIG"), ("host-version-required", "CONFIG")]:
         findings = module.detect_findings({"audit_data": {"security": {"pwnescape": {"status": status}}}})
         found = [f for f in findings if f.key == "security.pwnescape.status"]
@@ -488,24 +468,17 @@ def test_full_report_preserves_pwnescape_scope(guest, expected):
     assert "6.12.113" in check.observed
 
 
-# --- Fleet coverage: every worker and control-plane host -------------------
-
 SECURITY_SCRIPT = WORKLOAD / "security-fleet.sh"
 FLEET_HELPERS = ("add_pwnescape_host_record", "apply_pwnescape_fleet")
 
 
 def fact_text(version="6.12.113", host="node"):
-    return "\n".join(
-        f"{key}={value}"
-        for key, value in {"WORKER_HOSTNAME": host, **facts(version)}.items()
-    )
+    return "\n".join(f"{k}={v}" for k, v in {"WORKER_HOSTNAME": host, **facts(version)}.items())
 
 
 def host(node, role="worker", version="6.12.113", checked=True):
     return {
-        "node": node,
-        "role": role,
-        "checked": checked,
+        "node": node, "role": role, "checked": checked,
         "facts": fact_text(version, node) if checked else "",
         "error": None if checked else "unreachable",
     }
@@ -525,12 +498,8 @@ def test_kernel_identity_collector_reads_the_vendor_build_record(tmp_path):
     (tmp_path / "etc").mkdir()
     (tmp_path / "etc/os-release").write_text('ID="ubuntu"\nVERSION_ID="24.04"\n')
     (tmp_path / "proc").mkdir()
-    (tmp_path / "proc/version_signature").write_text(
-        "Ubuntu 6.17.0-1021.21-nvidia-64k 6.17.13\n"
-    )
-    function = bashtest.extract_function(
-        WORKLOAD / "pwnescape-host-facts.sh", "collect_kernel_identity_facts"
-    )
+    (tmp_path / "proc/version_signature").write_text("Ubuntu 6.17.0-1021.21-nvidia-64k 6.17.13\n")
+    function = bashtest.extract_function(WORKLOAD / "pwnescape-host-facts.sh", "collect_kernel_identity_facts")
     run = bashtest.run_bash(
         function + "\ncollect_kernel_identity_facts",
         stubs={
@@ -542,22 +511,15 @@ def test_kernel_identity_collector_reads_the_vendor_build_record(tmp_path):
     assert run.returncode == 0, run.stderr
     collected = dict(line.split("=", 1) for line in run.stdout.splitlines())
     assert collected["WORKER_KERNEL_DISTRIBUTION"] == "ubuntu 24.04"
-    assert collected["WORKER_KERNEL_VERSION_SIGNATURE"] == (
-        "Ubuntu 6.17.0-1021.21-nvidia-64k 6.17.13"
-    )
+    assert collected["WORKER_KERNEL_VERSION_SIGNATURE"] == "Ubuntu 6.17.0-1021.21-nvidia-64k 6.17.13"
     assert collected["WORKER_KERNEL_FLAVOR"] == "nvidia-64k"
     assert collected["WORKER_KERNEL_ABI"] == "1021"
-    assert collected["WORKER_KERNEL_SOURCE_PACKAGE"] == (
-        "linux-signed-nvidia-6.17 6.17.0-1021.21"
-    )
+    assert collected["WORKER_KERNEL_SOURCE_PACKAGE"] == "linux-signed-nvidia-6.17 6.17.0-1021.21"
 
 
 def test_guest_kernel_unknown_inventory_names_the_missing_evidence():
-    grade, observed, assessment = security._guest_kernel(
-        {"security": {"guestKernel": {
-            "running": "6.17.0-1021-nvidia-64k",
-            "newestInstalled": "unknown",
-        }}}
+    grade, _, assessment = security._guest_kernel(
+        {"security": {"guestKernel": {"running": "6.17.0-1021-nvidia-64k", "newestInstalled": "unknown"}}}
     )
     assert grade == security.WARNING
     assert "nvidia-64k" in assessment and "ABI 1021" in assessment
@@ -565,16 +527,12 @@ def test_guest_kernel_unknown_inventory_names_the_missing_evidence():
     assert "/proc/version_signature" in assessment
 
 
-@pytest.mark.parametrize(
-    "stub,cpuinfo,virt_type,guest",
-    [
-        ("echo kvm; exit 0", "", "kvm", "true"),
-        ("echo none; exit 1", "", "none", "false"),
-        # A failed reading is not bare metal; only the hypervisor flag can decide.
-        ("exit 2", "flags : fpu hypervisor\n", "unknown", "true"),
-        ("exit 2", "flags : fpu\n", "unknown", "unknown"),
-    ],
-)
+@pytest.mark.parametrize("stub,cpuinfo,virt_type,guest", [
+    ("echo kvm; exit 0", "", "kvm", "true"),
+    ("echo none; exit 1", "", "none", "false"),
+    ("exit 2", "flags : fpu hypervisor\n", "unknown", "true"),
+    ("exit 2", "flags : fpu\n", "unknown", "unknown"),
+])
 def test_host_fact_script_classifies_virtualization(tmp_path, stub, cpuinfo, virt_type, guest):
     (tmp_path / "proc").mkdir()
     (tmp_path / "proc/cpuinfo").write_text(cpuinfo)
@@ -620,28 +578,21 @@ def test_failure_outranks_an_incomplete_fleet():
     assert value["unassessedNodes"] == ["gpu-2"]
 
 
-@pytest.mark.parametrize(
-    "hosts,control",
-    [
-        ([host("gpu-1"), host("gpu-2", checked=False), host("cp-1", "control-plane")], CONTROL_FOUND),
-        ([host("gpu-1"), host("cp-1", "control-plane", checked=False)], CONTROL_FOUND),
-        ([host("gpu-1")], {"discovered": False, "detail": "Managed control plane."}),
-        ([host("gpu-1")], CONTROL_FOUND),
-        ([], CONTROL_FOUND),
-    ],
-)
-def test_unread_hosts_and_hidden_control_planes_block_a_pass(hosts, control):
+@pytest.mark.parametrize("hosts,control,unassessed", [
+    ([host("gpu-1"), host("gpu-2", checked=False), host("cp-1", "control-plane")], CONTROL_FOUND, ["gpu-2"]),
+    ([host("gpu-1"), host("cp-1", "control-plane", checked=False)], CONTROL_FOUND, ["cp-1"]),
+    ([host("gpu-1")], {"discovered": False, "detail": "Managed control plane."}, None),
+    ([host("gpu-1")], CONTROL_FOUND, None),
+    ([], CONTROL_FOUND, None),
+    ([{**host("gpu-1"), "facts": "WORKER_HOSTNAME=gpu-1\n"}, host("cp-1", "control-plane")], CONTROL_FOUND, ["gpu-1"]),
+])
+def test_unread_hosts_and_hidden_control_planes_block_a_pass(hosts, control, unassessed):
     value = pwnescape.grade_fleet(hosts, control)
     assert value["status"] == "coverage-incomplete"
     assert value["coverageComplete"] is False
     assert "evidence" in value["reason"]
-
-
-def test_partial_fact_block_is_unassessed_not_graded():
-    partial = {**host("gpu-1"), "facts": "WORKER_HOSTNAME=gpu-1\n"}
-    value = pwnescape.grade_fleet([partial, host("cp-1", "control-plane")], CONTROL_FOUND)
-    assert value["status"] == "coverage-incomplete"
-    assert value["unassessedNodes"] == ["gpu-1"]
+    if unassessed is not None:
+        assert value["unassessedNodes"] == unassessed
 
 
 def test_distribution_kernels_across_a_complete_fleet_need_vendor_evidence():
@@ -651,28 +602,6 @@ def test_distribution_kernels_across_a_complete_fleet_need_vendor_evidence():
     assert value["status"] == "unknown"
     assert value["runningKernels"] == ["6.12.113", "6.8.0-106-generic"]
     assert "gpu-1" in value["reason"]
-
-
-def test_vendor_kernel_reaches_the_common_report_observation():
-    raw = "\n".join(
-        f"{key}={item}"
-        for key, item in facts(
-            version="6.17.0-1021-nvidia-64k",
-            WORKER_KERNEL_DISTRIBUTION="ubuntu 24.04",
-            WORKER_KERNEL_SOURCE_PACKAGE="linux-signed-nvidia-6.17 6.17.0-1021.21",
-        ).items()
-    )
-    fragment = subprocess.check_output(
-        ["bash", "-c",
-         'source "$1/audit-common.sh"; build_security_advisory_json --host-facts "$2"',
-         "bash", str(WORKLOAD), raw],
-        text=True,
-    )
-    audit = {"security": json.loads("{" + fragment + '"sentinel": null}')}
-    check = next(c for c in security.evaluate_security(audit) if c.id == "pwnescape")
-    assert check.status == security.WARNING
-    for expected in ("flavor=nvidia-64k", "abi=1021", "linux-signed-nvidia-6.17"):
-        assert expected in check.observed
 
 
 def test_fleet_cli_reads_the_collector_document():
@@ -741,7 +670,6 @@ def test_k8s_reads_every_node_including_the_control_plane():
     assert value["scope"] == "fleet"
     assert value["status"] == "coverage-incomplete"
     assert value["unassessedNodes"] == ["broken"]
-    # The BMC probe keeps its worker-only scope.
     assert [entry["node"] for entry in bmc["hosts"]] == ["gpu-1", "gpu-2", "broken"]
 
 
@@ -797,7 +725,6 @@ def run_slurm_fleet(tmp_path, ssh_body="exit 255", bad_node=""):
             "srun": 'while [[ $# -gt 0 && "$1" != -w ]]; do shift; done\nNODE="$2"\n' + remote,
             "ssh": 'NODE=ctl-1\n' + ssh_body,
         },
-        # One worker at a time keeps the stub call logs from interleaving.
         env={
             "WORKLOAD_DIR": str(workload), "BAD_NODE": bad_node, "SLURM_JOB_ID": "",
             "CLUSTERMAX_AUDIT_PWNESCAPE_CONCURRENCY": "1",
@@ -823,7 +750,6 @@ def test_slurm_reads_compute_login_and_controller_hosts(tmp_path):
     assert sorted(call[call.index("-w") + 1] for call in srun_calls) == ["gpu-1", "gpu-2"]
     assert all("--immediate=30" in call for call in srun_calls)
     for call in srun_calls:
-        # The first listed partition wins, with the default marker removed.
         assert call[call.index("-p") + 1] == "gpu"
     assert "BatchMode=yes" in run.calls("ssh")[0]
 

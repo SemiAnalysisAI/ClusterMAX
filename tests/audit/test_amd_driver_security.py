@@ -1,9 +1,10 @@
-"""Offline AMD host-driver cases. All host readings below are synthetic."""
+"""Offline AMD host-driver cases with synthetic host readings."""
 from __future__ import annotations
 
 import json
 import shlex
 import sys
+from contextlib import contextmanager
 from copy import deepcopy
 from datetime import date
 from pathlib import Path
@@ -33,6 +34,16 @@ def evidence(release="31.40"):
     }
 
 
+@contextmanager
+def _freeze_today(today: date):
+    real_grace = security.minimum_versions.active_grace_period
+    with mock.patch.object(
+        security.minimum_versions, "active_grace_period",
+        side_effect=lambda *a, **kw: real_grace(*a, **kw, today=today),
+    ):
+        yield
+
+
 @pytest.fixture(scope="module")
 def driver_baseline():
     return fr.amd_driver_minimums(fetch=StubFetcher())
@@ -45,7 +56,6 @@ def driver_block(driver_baseline):
 
 @pytest.fixture
 def fixture_policy(driver_block):
-    # Pin grading tests to the frozen bulletin, not a future daily table.
     with mock.patch.object(security.minimum_versions, "component", return_value=driver_block):
         yield
 
@@ -57,8 +67,7 @@ def test_driver_parser_and_rocm_remain_independent(driver_block):
     assert driver_block["cves"] == ["CVE-2026-43603"]
     assert driver_block["source"]["released"] == "2026-09-08T00:00:00Z"
     assert driver_block["floorAvailability"]["MI355X"]["available"] == "2026-07-15T00:00:00Z"
-    stub = StubFetcher()
-    rocm = fr.amd_rocm_minimums(fetch=stub)
+    rocm = fr.amd_rocm_minimums(fetch=StubFetcher())
     assert all(source["aId"] != "AMD-SB-6034" for source in rocm["sources"])
 
 
@@ -118,18 +127,9 @@ def test_nvidia_unaffected_and_missing_amd_evidence_unknown(fixture_policy):
     assert security.amd_driver_verdict("MI300X MI999X", evidence("31.30")).status == "fail"
 
 
-def test_missing_table_cannot_pass():
-    with unreadable_minimum_table():
-        assert security.amd_driver_verdict("MI300X", evidence()).status == "unknown"
-
-
 @pytest.mark.parametrize("model", ["MI300X", "MI300X MI999X", "MI300X MI355X"])
 def test_serialized_below_minimum_stays_failed_after_grace(fixture_policy, model):
-    real_grace = security.minimum_versions.active_grace_period
-    with mock.patch.object(
-        security.minimum_versions, "active_grace_period",
-        side_effect=lambda *a, **kw: real_grace(*a, **kw, today=date(2026, 9, 25)),
-    ):
+    with _freeze_today(date(2026, 9, 25)):
         result = security.evaluate(
             driver="unknown", nct="unknown", runc="unknown", connectx_firmware=[],
             gpu_vendor="amd", amd_model=model, amd_driver_evidence=evidence("31.30"),
@@ -140,11 +140,7 @@ def test_serialized_below_minimum_stays_failed_after_grace(fixture_policy, model
 
 @pytest.mark.parametrize("day,status", [(8, "pass"), (11, "pass"), (12, "fail")])
 def test_program_grace_uses_bulletin_date_and_expires(fixture_policy, day, status):
-    real_grace = security.minimum_versions.active_grace_period
-    with mock.patch.object(
-        security.minimum_versions, "active_grace_period",
-        side_effect=lambda *a, **kw: real_grace(*a, **kw, today=date(2026, 9, day)),
-    ):
+    with _freeze_today(date(2026, 9, day)):
         result = security.amd_driver_record("MI300X", evidence("31.30"), gpu_vendor="amd")
     assert result["status"] == status
     if status == "pass":
@@ -153,14 +149,9 @@ def test_program_grace_uses_bulletin_date_and_expires(fixture_policy, day, statu
 
 def test_new_fix_for_one_product_cannot_hide_an_enforced_failure(driver_block):
     driver_block["floorAvailability"]["MI355X"]["available"] = "2026-09-25T00:00:00Z"
-    real_grace = security.minimum_versions.active_grace_period
-    with mock.patch.object(security.minimum_versions, "component", return_value=driver_block):
-        with mock.patch.object(
-            security.minimum_versions, "active_grace_period",
-            side_effect=lambda *a, **kw: real_grace(*a, **kw, today=date(2026, 9, 25)),
-        ):
-            result = security.amd_driver_record(
-                "MI300X MI355X", evidence("31.30"), gpu_vendor="amd")
+    with mock.patch.object(security.minimum_versions, "component", return_value=driver_block), \
+            _freeze_today(date(2026, 9, 25)):
+        result = security.amd_driver_record("MI300X MI355X", evidence("31.30"), gpu_vendor="amd")
     assert result["status"] == "fail"
 
 
@@ -170,36 +161,29 @@ def test_committed_component_contract():
         assert security.amd_driver_verdict(program, evidence(floor)).status == "pass"
         parts = list(security.numeric_version(floor, parts=2))
         parts[-1] -= 1
-        below = ".".join(map(str, parts))
-        assert security.amd_driver_verdict(program, evidence(below)).status == "fail"
+        assert security.amd_driver_verdict(program, evidence(".".join(map(str, parts)))).status == "fail"
+    with unreadable_minimum_table():
+        assert security.amd_driver_verdict("MI300X", evidence()).status == "unknown"
 
 
 def test_collector_builder_preserves_json_and_no_container_driver_fallback():
+    def build(kv: str) -> dict:
+        run = bashtest.run_bash(
+            f'WORKLOAD_DIR={shlex.quote(str(WORKLOAD))}\n'
+            f'source "{WORKLOAD}/audit-common.sh"\n'
+            f'build_security_version_audit {shlex.quote(kv)} 99.99 unknown unknown unknown amd unknown standalone\n'
+        )
+        assert run.returncode == 0, run.stderr
+        return json.loads(run.stdout)["amdDriver"]
+
     sample = evidence()
     kv = "WORKER_AMD_GPU_MODEL=AMD-Instinct-MI300X\nWORKER_AMD_DRIVER_EVIDENCE=" + json.dumps(sample)
-    run = bashtest.run_bash(
-        f'WORKLOAD_DIR={shlex.quote(str(WORKLOAD))}\n'
-        f'source "{WORKLOAD}/audit-common.sh"\n'
-        f'build_security_version_audit {shlex.quote(kv)} 99.99 unknown unknown unknown amd unknown standalone\n'
-    )
-    assert run.returncode == 0, run.stderr
-    result = json.loads(run.stdout)["amdDriver"]
+    result = build(kv)
     assert result["status"] == "pass"
     assert result["evidence"] == sample
     assert "not fleet-wide" in result["scope"]
-    run = bashtest.run_bash(
-        f'WORKLOAD_DIR={shlex.quote(str(WORKLOAD))}\n'
-        f'source "{WORKLOAD}/audit-common.sh"\n'
-        'build_security_version_audit WORKER_AMD_GPU_MODEL=MI300X 99.99 unknown unknown unknown amd unknown standalone\n'
-    )
-    assert json.loads(run.stdout)["amdDriver"]["status"] == "unknown"
-    mixed = kv + "\nWORKER_HOSTNAME=one\nWORKER_HOSTNAME=two"
-    run = bashtest.run_bash(
-        f'WORKLOAD_DIR={shlex.quote(str(WORKLOAD))}\n'
-        f'source "{WORKLOAD}/audit-common.sh"\n'
-        f'build_security_version_audit {shlex.quote(mixed)} 99.99 unknown unknown unknown amd unknown standalone\n'
-    )
-    assert json.loads(run.stdout)["amdDriver"]["status"] == "unknown"
+    assert build("WORKER_AMD_GPU_MODEL=MI300X")["status"] == "unknown"
+    assert build(kv + "\nWORKER_HOSTNAME=one\nWORKER_HOSTNAME=two")["status"] == "unknown"
 
 
 def collect(tmp_path, *, policy=None, installed_src="SYNTHETIC123", dkms=False,
@@ -245,7 +229,7 @@ def collect(tmp_path, *, policy=None, installed_src="SYNTHETIC123", dkms=False,
         "uname": "echo test-kernel",
         "dkms": f"printf '%s\\n' {shlex.quote(dkms_status)}",
     }
-    # The generic shell-function helper stops at a Python dict's closing brace.
+    # extract_function stops at a Python dict closing brace inside the heredoc.
     source = (WORKLOAD / "host-check.sh").read_text()
     collector = "collect_amd_driver_evidence() {" + source.split(
         "collect_amd_driver_evidence() {", 1
@@ -305,8 +289,7 @@ def test_dkms_installed_annotations_keep_fingerprint_binding(tmp_path, suffix):
      "owner": False},
 ])
 def test_dkms_annotations_do_not_bypass_binding_checks(tmp_path, kwargs):
-    sample = collect(tmp_path, dkms=True, **kwargs)
-    assert sample["packageBoundToModule"] is False
+    assert collect(tmp_path, dkms=True, **kwargs)["packageBoundToModule"] is False
 
 
 def detect_model(tmp_path, devices, *, pci_output="", pci_exit=0, cli=None):
@@ -318,17 +301,14 @@ def detect_model(tmp_path, devices, *, pci_output="", pci_exit=0, cli=None):
         if product is not None:
             (device / "product_name").write_text(product)
     source = (WORKLOAD / "host-check.sh").read_text()
-    # Execute the real model emission path with both CLIs genuinely absent.
-    block = source.split("detect_amd_gpu_model_without_cli() {", 1)[1]
-    block = "detect_amd_gpu_model_without_cli() {" + block.split(
-        "# Tool-free fallback:", 1)[0]
+    block = "detect_amd_gpu_model_without_cli() {" + source.split(
+        "detect_amd_gpu_model_without_cli() {", 1
+    )[1].split("# Tool-free fallback:", 1)[0]
     command = (
         'command() { if [[ "$1" == -v && ( "$2" == rocm-smi || "$2" == amd-smi ) ]]; '
         'then return 1; else builtin command "$@"; fi; }\n'
     )
-    stubs = {
-        "lspci": f"printf '%s\\n' {shlex.quote(pci_output)}; exit {pci_exit}",
-    }
+    stubs = {"lspci": f"printf '%s\\n' {shlex.quote(pci_output)}; exit {pci_exit}"}
     if cli:
         command = ""
         stubs.update({"rocm-smi": cli, "amd-smi": "exit 1"})
@@ -390,8 +370,8 @@ def test_model_fallback_preserves_mixed_and_unidentified_devices(tmp_path, fixtu
 
 
 @pytest.mark.parametrize("series, model", [
-    ("AMD Instinct MI355X", "AMD-Instinct-MI355X"),  # a usable CLI model wins
-    ("unknown", "MI300X"),  # an unusable one falls back to the host
+    ("AMD Instinct MI355X", "AMD-Instinct-MI355X"),
+    ("unknown", "MI300X"),
 ])
 def test_cli_model_precedence(tmp_path, series, model):
     cli = f"echo 'GPU[0] : Card Series: {series}'"

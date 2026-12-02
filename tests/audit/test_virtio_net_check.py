@@ -1,5 +1,4 @@
-
-"""The BlueField VIRTIO-Net check reports five states and never a false pass."""
+"""Behavior tests for the BlueField VIRTIO-Net check."""
 
 from __future__ import annotations
 
@@ -56,6 +55,7 @@ VIRTNET_VERSION_JSON = (
     '  { "Destination Controller": "v24.10.19" }\n]\n'
 )
 
+
 def load_check_module():
     # Return a fresh module so cache mutations do not leak between tests.
     spec = importlib.util.spec_from_file_location("virtio_net_check", CHECK)
@@ -63,8 +63,8 @@ def load_check_module():
     spec.loader.exec_module(module)
     return module
 
-class CheckHarness(unittest.TestCase):
 
+class CheckHarness(unittest.TestCase):
     def setUp(self) -> None:
         holder = tempfile.TemporaryDirectory(prefix="virtio-net-check-")
         self.addCleanup(holder.cleanup)
@@ -86,7 +86,6 @@ class CheckHarness(unittest.TestCase):
         path.chmod(0o755)
 
     def stub_output(self, name: str, stdout: str, *, returncode: int = 0) -> None:
-
         data = self.tmp / f"{name}.stdout"
         data.write_text(stdout)
         self.stub(name, f'/bin/cat "{data}"\nexit {returncode}')
@@ -125,12 +124,10 @@ class CheckHarness(unittest.TestCase):
     def run_check(self, *args: str, **env_overrides: str) -> dict:
         env = {
             **os.environ,
-
             "PATH": str(self.bin),
             "CLUSTERMAX_AUDIT_ROOT": str(self.root),
             "CLUSTERMAX_HARNESS": "standalone",
             "CLUSTERMAX_AUDIT_HARNESS": "standalone",
-
             "CLUSTERMAX_DPU_SSH_DISABLE": "1",
             **env_overrides,
         }
@@ -147,216 +144,106 @@ class CheckHarness(unittest.TestCase):
     def host_record(self, **env_overrides: str) -> dict:
         return self.run_check("--collect-host", **env_overrides)
 
+
 class VersionCollectionTests(CheckHarness):
-    def test_virtnet_version_json_yields_the_original_controller(self) -> None:
+    def test_virtnet_version_json_yields_original_controller(self) -> None:
         self.stub_output("lspci", BLUEFIELD3_LSPCI)
         self.stub_output("mlxconfig", DPU_MODE_MLXCONFIG)
         payload = self.tmp / "virtnet-version.json"
         payload.write_text(VIRTNET_VERSION_JSON)
-        self.stub("virtnet", f"""
-case "$1" in
-  version) /bin/cat "{payload}" ;;
-  *) exit 1 ;;
-esac
-""")
+        self.stub("virtnet", f'case "$1" in version) /bin/cat "{payload}" ;; *) exit 1 ;; esac')
 
         record = self.host_record()
-
         self.assertEqual(record["version"], "24.10.17")
         self.assertEqual(record["versionSource"], "virtnet-version")
         self.assertEqual(record["state"], "version")
 
-    def test_virtnet_dash_v_is_never_the_controller_version(self) -> None:
+        summary = self.run_check("--summary")
+        self.assertEqual(summary["virtioNet"], "24.10.17")
 
+    def test_virtnet_dash_v_is_never_graded(self) -> None:
         self.stub_output("lspci", BLUEFIELD3_LSPCI)
         self.stub_output("mlxconfig", DPU_MODE_MLXCONFIG)
-        self.stub("virtnet", """
-case "$1" in
-  version) exit 1 ;;
-  -v) echo "Nvidia virtio-net-controller command line interface v24.10.50" ;;
-  *) exit 1 ;;
-esac
-""")
+        self.stub(
+            "virtnet",
+            'case "$1" in\n'
+            '  -v) echo "Nvidia virtio-net-controller command line interface v24.10.50" ;;\n'
+            "  *) exit 1 ;;\n"
+            "esac",
+        )
 
         record = self.host_record()
-
         self.assertIsNone(record["version"])
         self.assertIsNone(record["versionSource"])
         self.assertEqual(record["state"], "unknown")
-
         self.assertEqual(record["cliVersion"], "24.10.50")
         self.assertIn("24.10.50", record["reason"])
         self.assertIn("not graded", record["reason"])
 
-    def test_a_cli_version_reaches_the_evaluator_as_unknown(self) -> None:
-
-        self.stub_output("lspci", BLUEFIELD3_LSPCI)
-        self.stub_output("mlxconfig", DPU_MODE_MLXCONFIG)
-        self.stub("virtnet", """
-case "$1" in
-  version) exit 1 ;;
-  -v) echo "Nvidia virtio-net-controller command line interface v24.10.50" ;;
-  *) exit 1 ;;
-esac
-""")
-
         summary = self.run_check("--summary")
-
         self.assertEqual(summary["virtioNet"], "unknown")
-        self.assertNotEqual(summary["virtioNet"], "24.10.50")
         self.assertEqual(summary["state"], "unknown")
 
-    def test_a_staged_destination_controller_does_not_shadow_the_running_one(self) -> None:
-        self.stub_output("lspci", BLUEFIELD3_LSPCI)
-        self.stub_output("mlxconfig", DPU_MODE_MLXCONFIG)
-        payload = self.tmp / "virtnet-version.json"
-        payload.write_text(VIRTNET_VERSION_JSON)
-        self.stub("virtnet", f"""
-case "$1" in
-  version) /bin/cat "{payload}" ;;
-  *) exit 1 ;;
-esac
-""")
-
-        summary = self.run_check("--summary")
-
-        self.assertEqual(summary["virtioNet"], "24.10.17")
-        self.assertNotEqual(summary["virtioNet"], "24.10.19")
 
 class ReleaseLineTests(CheckHarness):
-
-    def bluefield_dpu(self) -> None:
+    def bluefield_dpu(self, version_json: str, *, list_json: str | None = "[]") -> None:
         self.stub_output("lspci", BLUEFIELD3_LSPCI)
         self.stub_output("mlxconfig", DPU_MODE_MLXCONFIG)
+        list_case = f"  list) echo '{list_json}' ;;\n" if list_json is not None else ""
+        self.stub(
+            "virtnet",
+            f'case "$1" in\n  version) echo \'{version_json}\' ;;\n{list_case}  *) exit 1 ;;\nesac',
+        )
 
-    def test_line_is_null_when_nothing_names_a_train(self) -> None:
+    def test_bundle_identity_line_parsing(self) -> None:
+        cases = [
+            ("missing", '[{"Original Controller": "v25.10.4"}]', "exit 1", "25.10.4", None, False),
+            (
+                "lts24",
+                '[{"Original Controller": "v24.10.17"}]',
+                'echo "DOCA_2.9.3_BSP_4.9.3_LTS24_Ubuntu_22.04-1.24-10.prod"',
+                "24.10.17",
+                "LTS24",
+                True,
+            ),
+            (
+                "lowercase_ga",
+                '[{"Original Controller": "v25.10.4"}]',
+                'echo "DOCA_2.9.3_BSP_4.9.3_Ubuntu_22.04-ga-1.x86_64.prod"',
+                "25.10.4",
+                None,
+                False,
+            ),
+            (
+                "conflicting",
+                '[{"Original Controller": "v25.10.4"}]',
+                'echo "DOCA_2.9.3_LTS24_upgraded_from_LTS23_Ubuntu_22.04"',
+                "25.10.4",
+                None,
+                False,
+            ),
+        ]
+        for label, version_json, cat_body, expected_version, expected_line, check_release in cases:
+            with self.subTest(case=label):
+                (self.calls / "cat.calls").unlink(missing_ok=True)
+                self.bluefield_dpu(version_json)
+                self.stub("cat", cat_body)
+                record = self.host_record()
+                self.assertEqual(record["version"], expected_version)
+                self.assertEqual(record["line"], expected_line)
+                if check_release:
+                    self.assertIn("/etc/mlnx-release", " ".join(self.calls_for("cat")))
 
-        self.bluefield_dpu()
-        self.stub("virtnet", """
-case "$1" in
-  version) echo '[{"Original Controller": "v25.10.4"}]' ;;
-  list) echo '[]' ;;
-  *) exit 1 ;;
-esac
-""")
-        self.stub("cat", 'exit 1')
-
-        record = self.host_record()
-
-        self.assertEqual(record["version"], "25.10.4")
-        self.assertIsNone(record["line"])
-
-    def test_line_is_read_from_the_bluefield_bundle_identity(self) -> None:
-        self.bluefield_dpu()
-        self.stub("virtnet", """
-case "$1" in
-  version) echo '[{"Original Controller": "v24.10.17"}]' ;;
-  list) echo '[]' ;;
-  *) exit 1 ;;
-esac
-""")
-        self.stub("cat", 'echo "DOCA_2.9.3_BSP_4.9.3_LTS24_Ubuntu_22.04-1.24-10.prod"')
-
-        record = self.host_record()
-
-        self.assertEqual(record["line"], "LTS24")
-        self.assertIn("/etc/mlnx-release", " ".join(self.calls_for("cat")))
-
-    def test_line_from_a_virtnet_label_short_circuits_the_bundle_read(self) -> None:
-        self.bluefield_dpu()
-        self.stub("virtnet", """
-case "$1" in
-  version) echo '[{"Original Controller": "v25.10.6", "Channel": "GA"}]' ;;
-  *) exit 1 ;;
-esac
-""")
+    def test_line_from_virtnet_label_short_circuits_bundle_read(self) -> None:
+        self.bluefield_dpu('[{"Original Controller": "v25.10.6", "Channel": "GA"}]', list_json=None)
         self.stub("cat", 'echo "should not be needed"')
 
         record = self.host_record()
-
         self.assertEqual(record["line"], "GA")
         self.assertEqual(self.calls_for("cat"), [])
 
-    def test_a_lowercase_ga_fragment_is_not_a_release_line(self) -> None:
-
-        self.bluefield_dpu()
-        self.stub("virtnet", """
-case "$1" in
-  version) echo '[{"Original Controller": "v25.10.4"}]' ;;
-  list) echo '[]' ;;
-  *) exit 1 ;;
-esac
-""")
-        self.stub("cat", 'echo "DOCA_2.9.3_BSP_4.9.3_Ubuntu_22.04-ga-1.x86_64.prod"')
-
-        record = self.host_record()
-
-        self.assertEqual(record["version"], "25.10.4")
-        self.assertIsNone(record["line"])
-
-    def test_two_different_labels_in_the_evidence_decline_a_line(self) -> None:
-        self.bluefield_dpu()
-        self.stub("virtnet", """
-case "$1" in
-  version) echo '[{"Original Controller": "v25.10.4"}]' ;;
-  list) echo '[{"name": "vf0"}]' ;;
-  *) exit 1 ;;
-esac
-""")
-        self.stub("cat", 'echo "DOCA_2.9.3_LTS24_upgraded_from_LTS23_Ubuntu_22.04"')
-
-        record = self.host_record()
-
-        self.assertIsNone(record["line"])
 
 class ScopeStateTests(CheckHarness):
-    def test_bluefield3_without_virtnet_is_an_informed_unknown(self) -> None:
-        self.stub_output("lspci", BLUEFIELD3_LSPCI)
-        self.stub_output("mlxconfig", DPU_MODE_MLXCONFIG)
-
-        record = self.host_record()
-
-        self.assertEqual(record["state"], "unknown")
-        self.assertTrue(record["bluefield3Present"])
-        self.assertEqual(record["mode"], "dpu")
-        self.assertIsNone(record["version"])
-        self.assertIn("DPU ARM side", record["reason"])
-        self.assertIn("attest", record["reason"])
-
-    def test_nic_mode_is_latent_not_not_applicable(self) -> None:
-
-        self.stub_output("lspci", BLUEFIELD3_LSPCI)
-        self.stub_output("mlxconfig", NIC_MODE_MLXCONFIG)
-
-        record = self.host_record()
-
-        self.assertEqual(record["state"], "not_running")
-        self.assertNotEqual(record["state"], "not_applicable")
-        self.assertEqual(record["mode"], "nic")
-        self.assertTrue(record["bluefield3Present"])
-        self.assertIn("firmware stays installed", record["reason"])
-
-    def test_no_bluefield_with_a_completed_scan_is_not_applicable(self) -> None:
-
-        self.stub_output("lspci", NO_BLUEFIELD_LSPCI)
-
-        record = self.host_record()
-
-        self.assertEqual(record["state"], "not_applicable")
-        self.assertFalse(record["bluefield3Present"])
-        self.assertEqual(record["bluefieldDevices"], [])
-
-        self.assertEqual(record["virtioPciDevices"], 1)
-
-    def test_missing_lspci_is_incomplete_not_not_applicable(self) -> None:
-        self.stub_missing("lspci")
-
-        record = self.host_record()
-
-        self.assertEqual(record["state"], "incomplete")
-        self.assertFalse(record["scanComplete"])
-        self.assertIsNone(record["bluefield3Present"])
-
     def sysfs_device(self, slot: str, vendor: str, device: str, pci_class: str) -> Path:
         path = self.root / "sys" / "bus" / "pci" / "devices" / slot
         path.mkdir(parents=True)
@@ -365,365 +252,288 @@ class ScopeStateTests(CheckHarness):
         (path / "class").write_text(f"0x{pci_class}\n")
         return path
 
-    def test_missing_lspci_falls_back_to_sysfs_and_finds_a_bluefield(self) -> None:
-        # Slurm-on-Kubernetes slurmd images ship without pciutils but still
-        # mount the host's sysfs, which names the same devices.
+    def test_bluefield3_without_virtnet_is_informed_unknown(self) -> None:
+        self.stub_output("lspci", BLUEFIELD3_LSPCI)
+        self.stub_output("mlxconfig", DPU_MODE_MLXCONFIG)
+        record = self.host_record()
+        self.assertEqual(record["state"], "unknown")
+        self.assertTrue(record["bluefield3Present"])
+        self.assertEqual(record["mode"], "dpu")
+        self.assertIsNone(record["version"])
+        self.assertIn("DPU ARM side", record["reason"])
+        self.assertIn("attest", record["reason"])
+
+    def test_nic_mode_is_not_running(self) -> None:
+        self.stub_output("lspci", BLUEFIELD3_LSPCI)
+        self.stub_output("mlxconfig", NIC_MODE_MLXCONFIG)
+        record = self.host_record()
+        self.assertEqual(record["state"], "not_running")
+        self.assertEqual(record["mode"], "nic")
+        self.assertTrue(record["bluefield3Present"])
+        self.assertIn("firmware stays installed", record["reason"])
+
+    def test_no_bluefield_with_completed_scan_is_not_applicable(self) -> None:
+        self.stub_output("lspci", NO_BLUEFIELD_LSPCI)
+        record = self.host_record()
+        self.assertEqual(record["state"], "not_applicable")
+        self.assertFalse(record["bluefield3Present"])
+        self.assertEqual(record["bluefieldDevices"], [])
+        self.assertEqual(record["virtioPciDevices"], 1)
+
+    def test_sysfs_fallback_when_lspci_missing(self) -> None:
+        # Containerized slurmd images often lack pciutils but mount host sysfs.
         self.stub_missing("lspci")
         self.stub_missing("mlxconfig")
-        self.sysfs_device("0000:9a:00.0", "15b3", "a2dc", "020000")
-        self.sysfs_device("0000:17:00.0", "15b3", "1021", "020700")
-
-        record = self.host_record()
-
-        self.assertTrue(record["scanComplete"])
-        self.assertEqual(record["pciSource"], "sysfs")
-        self.assertTrue(record["bluefield3Present"])
-        self.assertEqual(record["bluefieldDevices"][0]["slot"], "0000:9a:00.0")
-        self.assertEqual(record["state"], "incomplete")
-
-    def test_missing_lspci_with_a_bluefield_free_sysfs_is_not_applicable(self) -> None:
-        self.stub_missing("lspci")
         self.sysfs_device("0000:17:00.0", "15b3", "1021", "020700")
         self.sysfs_device("0000:00:04.0", "1af4", "1001", "010000")
 
-        record = self.host_record()
+        absent = self.host_record()
+        self.assertTrue(absent["scanComplete"])
+        self.assertEqual(absent["pciSource"], "sysfs")
+        self.assertFalse(absent["bluefield3Present"])
+        self.assertEqual(absent["virtioPciDevices"], 1)
+        self.assertEqual(absent["state"], "not_applicable")
 
-        self.assertTrue(record["scanComplete"])
-        self.assertEqual(record["pciSource"], "sysfs")
-        self.assertFalse(record["bluefield3Present"])
-        self.assertEqual(record["virtioPciDevices"], 1)
-        self.assertEqual(record["state"], "not_applicable")
+        # Unreadable sysfs entry keeps fallback incomplete when no BF-3 is seen.
+        broken_dir = self.root / "sys" / "bus" / "pci" / "devices" / "0000:18:00.0"
+        broken_dir.mkdir(parents=True)
+        broken = self.host_record()
+        self.assertFalse(broken["scanComplete"])
+        self.assertIsNone(broken["bluefield3Present"])
+        self.assertIn("sysfs could not read 1", broken["scanError"])
+        self.assertEqual(broken["state"], "incomplete")
+        broken_dir.rmdir()
 
-    def test_an_unreadable_sysfs_entry_keeps_the_fallback_incomplete(self) -> None:
-        self.stub_missing("lspci")
-        self.sysfs_device("0000:17:00.0", "15b3", "1021", "020700")
-        broken = self.root / "sys" / "bus" / "pci" / "devices" / "0000:18:00.0"
-        broken.mkdir(parents=True)
-
-        record = self.host_record()
-
-        self.assertFalse(record["scanComplete"])
-        self.assertIsNone(record["bluefield3Present"])
-        self.assertIn("sysfs could not read 1", record["scanError"])
-        self.assertEqual(record["state"], "incomplete")
-
-    def test_lspci_stays_the_source_when_it_runs(self) -> None:
-        self.stub_output("lspci", NO_BLUEFIELD_LSPCI)
         self.sysfs_device("0000:9a:00.0", "15b3", "a2dc", "020000")
+        present = self.host_record()
+        self.assertTrue(present["scanComplete"])
+        self.assertEqual(present["pciSource"], "sysfs")
+        self.assertTrue(present["bluefield3Present"])
+        self.assertEqual(present["bluefieldDevices"][0]["slot"], "0000:9a:00.0")
+        self.assertEqual(present["state"], "incomplete")
 
-        record = self.host_record()
+        # lspci wins over sysfs when available.
+        self.stub_output("lspci", NO_BLUEFIELD_LSPCI)
+        lspci_wins = self.host_record()
+        self.assertEqual(lspci_wins["pciSource"], "lspci")
+        self.assertFalse(lspci_wins["bluefield3Present"])
 
-        self.assertEqual(record["pciSource"], "lspci")
-        self.assertFalse(record["bluefield3Present"])
+    def test_incomplete_pci_scans(self) -> None:
+        self.stub_missing("lspci")
+        for label, setup, expected_err in (
+            ("missing_lspci", lambda: None, None),
+            ("failed_partial", lambda: self.stub_output("lspci", NO_BLUEFIELD_LSPCI, returncode=1), None),
+            ("empty_without_sysfs", lambda: self.stub_output("lspci", ""), "no PCI device"),
+        ):
+            with self.subTest(case=label):
+                setup()
+                record = self.host_record()
+                self.assertEqual(record["state"], "incomplete")
+                self.assertFalse(record["scanComplete"])
+                self.assertIsNone(record["bluefield3Present"])
+                if expected_err:
+                    self.assertIn(expected_err, record["scanError"])
 
-    def test_mlxconfig_without_root_is_incomplete_not_not_applicable(self) -> None:
+        bus = self.root / "sys" / "bus" / "pci" / "devices"
+        bus.mkdir(parents=True)
 
-        self.stub_output("lspci", BLUEFIELD3_LSPCI)
-        self.stub("mlxconfig", 'echo "-E- You must be root to run this tool" >&2\nexit 1')
-        self.stub("mst", 'echo "-E- Root permissions required" >&2\nexit 1')
-        self.stub_sudo_denied()
+        # Failed lspci stays incomplete even beside an empty sysfs bus.
+        self.stub_output("lspci", "", returncode=1)
+        failed = self.host_record()
+        self.assertFalse(failed["scanComplete"])
+        self.assertEqual(failed["state"], "incomplete")
 
-        record = self.host_record()
-
-        self.assertEqual(record["state"], "incomplete")
-        self.assertTrue(record["bluefield3Present"])
-        self.assertEqual(record["mode"], "unknown")
-        self.assertIn("root", record["reason"])
-
-        self.assertIn("mlxconfig", record["modeError"])
-
-    def test_a_failed_lspci_with_partial_output_is_incomplete(self) -> None:
-
-        self.stub_output("lspci", NO_BLUEFIELD_LSPCI, returncode=1)
-
-        record = self.host_record()
-
-        self.assertEqual(record["state"], "incomplete")
-        self.assertFalse(record["scanComplete"])
-        self.assertIsNone(record["bluefield3Present"])
-
-    def test_an_empty_lspci_listing_is_incomplete(self) -> None:
-
+        # Corroborated empty bus is not_applicable.
         self.stub_output("lspci", "")
+        empty = self.host_record()
+        self.assertTrue(empty["scanComplete"])
+        self.assertIsNone(empty["scanError"])
+        self.assertFalse(empty["bluefield3Present"])
+        self.assertEqual(empty["state"], "not_applicable")
 
-        record = self.host_record()
-
-        self.assertEqual(record["state"], "incomplete")
-        self.assertFalse(record["scanComplete"])
-        self.assertIsNone(record["bluefield3Present"])
-        self.assertIn("no PCI device", record["scanError"])
-
-    def test_a_corroborated_empty_bus_is_not_applicable(self) -> None:
-
-        self.stub_output("lspci", "")
-        (self.root / "sys" / "bus" / "pci" / "devices").mkdir(parents=True)
-
-        record = self.host_record()
-
-        self.assertTrue(record["scanComplete"])
-        self.assertIsNone(record["scanError"])
-        self.assertFalse(record["bluefield3Present"])
-        self.assertEqual(record["state"], "not_applicable")
-
-    def test_a_populated_sysfs_bus_does_not_corroborate_an_empty_listing(self) -> None:
-
-        self.stub_output("lspci", "")
-        device = self.root / "sys" / "bus" / "pci" / "devices" / "0000:03:00.0"
-        device.mkdir(parents=True)
-
-        record = self.host_record()
-
-        self.assertFalse(record["scanComplete"])
-        self.assertEqual(record["state"], "incomplete")
+        # Populated sysfs bus refutes an empty lspci listing.
+        (bus / "0000:03:00.0").mkdir()
+        mismatch = self.host_record()
+        self.assertFalse(mismatch["scanComplete"])
+        self.assertEqual(mismatch["state"], "incomplete")
 
     @unittest.skipIf(os.geteuid() == 0, "root can list any directory")
-    def test_an_unreadable_sysfs_bus_does_not_corroborate(self) -> None:
-
+    def test_unreadable_sysfs_bus_does_not_corroborate(self) -> None:
         self.stub_output("lspci", "")
         bus = self.root / "sys" / "bus" / "pci" / "devices"
         bus.mkdir(parents=True)
         bus.chmod(0o000)
         self.addCleanup(bus.chmod, 0o755)
-
         record = self.host_record()
-
         self.assertFalse(record["scanComplete"])
         self.assertEqual(record["state"], "incomplete")
 
-    def test_a_failed_lspci_is_incomplete_even_beside_an_empty_sysfs_bus(self) -> None:
-
-        self.stub_output("lspci", "", returncode=1)
-        (self.root / "sys" / "bus" / "pci" / "devices").mkdir(parents=True)
-
-        record = self.host_record()
-
-        self.assertFalse(record["scanComplete"])
-        self.assertEqual(record["state"], "incomplete")
-
-    def test_a_bluefield_in_a_partial_listing_still_counts_as_present(self) -> None:
-
+    def test_bluefield_in_partial_lspci_counts_as_present(self) -> None:
         self.stub_output("lspci", BLUEFIELD3_LSPCI, returncode=1)
         self.stub_output("mlxconfig", DPU_MODE_MLXCONFIG)
-
         record = self.host_record()
-
         self.assertTrue(record["scanComplete"])
         self.assertTrue(record["bluefield3Present"])
         self.assertEqual(record["state"], "unknown")
 
-    def test_missing_mlxconfig_is_incomplete(self) -> None:
+    def test_mlxconfig_errors_and_absence_are_incomplete(self) -> None:
         self.stub_output("lspci", BLUEFIELD3_LSPCI)
+
         self.stub_missing("mlxconfig")
+        missing = self.host_record()
+        self.assertEqual(missing["state"], "incomplete")
+        self.assertIn("mlxconfig", missing["reason"])
 
-        record = self.host_record()
-
-        self.assertEqual(record["state"], "incomplete")
-        self.assertIn("mlxconfig", record["reason"])
-
-    def test_missing_mlxconfig_is_not_blamed_on_sudo(self) -> None:
-        # Seen on CoreWeave SUNK: sudo -n works, mlxconfig is simply absent.
-        self.stub_output("lspci", BLUEFIELD3_LSPCI)
-        self.stub_missing("mlxconfig")
+        # Working sudo does not blame sudo when mlxconfig is absent.
         self.stub_sudo()
+        missing_with_sudo = self.host_record()
+        self.assertEqual(missing_with_sudo["state"], "incomplete")
+        self.assertIn("mlxconfig is not installed", missing_with_sudo["reason"])
+        self.assertIn("install NVIDIA MFT", missing_with_sudo["reason"])
+        self.assertNotIn("sudo", missing_with_sudo["reason"])
 
-        record = self.host_record()
+        self.stub("mlxconfig", 'echo "-E- You must be root to run this tool" >&2\nexit 1')
+        self.stub("mst", 'echo "-E- Root permissions required" >&2\nexit 1')
+        self.stub_sudo_denied()
+        denied = self.host_record()
+        self.assertEqual(denied["state"], "incomplete")
+        self.assertTrue(denied["bluefield3Present"])
+        self.assertEqual(denied["mode"], "unknown")
+        self.assertIn("root", denied["reason"])
+        self.assertIn("mlxconfig", denied["modeError"])
 
-        self.assertEqual(record["state"], "incomplete")
-        self.assertIn("mlxconfig is not installed", record["reason"])
-        self.assertIn("install NVIDIA MFT", record["reason"])
-        self.assertNotIn("sudo", record["reason"])
 
 class EscalationPathTests(unittest.TestCase):
+    def test_privileged_prefix_cases(self) -> None:
+        check = load_check_module()
+        cases = [
+            (0, "/usr/bin/sudo", [], check.ESCALATION_ROOT),
+            (1000, "/usr/bin/sudo", ["/usr/bin/sudo", "-n"], check.ESCALATION_SUDO),
+            (1000, None, [], check.ESCALATION_UNAVAILABLE),
+        ]
+        for euid, sudo, expected_prefix, expected_label in cases:
+            with self.subTest(euid=euid, sudo=sudo):
+                prefix, label = check.privileged_prefix(which=lambda _n: sudo, euid=lambda: euid)
+                self.assertEqual((prefix, label), (expected_prefix, expected_label))
 
-    def setUp(self) -> None:
-        self.check = load_check_module()
-
-    def prefix(self, *, euid: int, sudo: str | None) -> tuple[list[str], str]:
-        return self.check.privileged_prefix(which=lambda _name: sudo, euid=lambda: euid)
-
-    def test_a_root_caller_needs_no_prefix(self) -> None:
-
-        prefix, label = self.prefix(euid=0, sudo="/usr/bin/sudo")
-
-        self.assertEqual(prefix, [])
-        self.assertEqual(label, self.check.ESCALATION_ROOT)
-
-    def test_a_tenant_with_sudo_gets_one_non_interactive_attempt(self) -> None:
-        prefix, label = self.prefix(euid=1000, sudo="/usr/bin/sudo")
-
-        self.assertEqual(prefix, ["/usr/bin/sudo", "-n"])
-        self.assertEqual(label, self.check.ESCALATION_SUDO)
-
-    def test_a_tenant_without_sudo_has_nothing_to_try(self) -> None:
-
-        prefix, label = self.prefix(euid=1000, sudo=None)
-
-        self.assertEqual(prefix, [])
-        self.assertEqual(label, self.check.ESCALATION_UNAVAILABLE)
 
 @unittest.skipIf(os.geteuid() == 0, "a root caller holds the rights and never escalates")
 class PrivilegedModeReadTests(CheckHarness):
-
-    def test_a_tenant_mode_read_escalates_and_settles_the_scope(self) -> None:
+    def test_tenant_mode_read_escalates_and_proves_rshim(self) -> None:
         self.stub_output("lspci", BLUEFIELD3_LSPCI)
         self.stub_root_only("mlxconfig", NIC_MODE_MLXCONFIG)
         self.stub_sudo()
 
         record = self.host_record()
-
         self.assertEqual(record["mode"], "nic")
         self.assertEqual(record["state"], "not_running")
         self.assertIsNone(record["modeError"])
-
         self.assertEqual(record["modeSource"], "sudo mlxconfig")
         self.assertEqual(record["modeEscalation"], "sudo -n")
-
         self.assertEqual(len(self.calls_for("mlxconfig")), 2)
         sudo_argv = self.calls_for("sudo")[0]
         self.assertTrue(sudo_argv.startswith("-n "))
         self.assertIn("mlxconfig", sudo_argv)
 
-    def test_a_working_unprivileged_read_never_calls_sudo(self) -> None:
+        rshim = json.loads(self.run_check("--summary")["dpuIsolationJson"])["rshimHostAccess"]
+        self.assertEqual(rshim["internalCpuRshim"], "0")
+        self.assertIs(rshim["rshimRestricted"], False)
+
+    def test_working_unprivileged_read_never_calls_sudo(self) -> None:
         self.stub_output("lspci", BLUEFIELD3_LSPCI)
         self.stub_output("mlxconfig", DPU_MODE_MLXCONFIG)
         self.stub_sudo()
-
         record = self.host_record()
-
         self.assertEqual(record["mode"], "dpu")
         self.assertEqual(record["modeSource"], "mlxconfig")
         self.assertEqual(self.calls_for("sudo"), [])
 
-    def test_the_escalated_read_reaches_the_isolation_evidence(self) -> None:
-
+    def test_escalated_read_reaches_isolation_evidence(self) -> None:
         self.stub_output("lspci", BLUEFIELD3_LSPCI)
         self.stub_root_only("mlxconfig", ZERO_TRUST_MLXCONFIG)
         self.stub_sudo()
-
-        summary = self.run_check("--summary")
-        evidence = json.loads(summary["dpuIsolationJson"])
-
+        evidence = json.loads(self.run_check("--summary")["dpuIsolationJson"])
         self.assertEqual(evidence["rshimHostAccess"]["internalCpuRshim"], "1")
         self.assertTrue(evidence["rshimHostAccess"]["rshimRestricted"])
         self.assertIsNone(evidence["modeError"])
 
-    def test_an_enabled_rshim_is_proven_rather_than_left_unknown(self) -> None:
-
-        self.stub_output("lspci", BLUEFIELD3_LSPCI)
-        self.stub_root_only("mlxconfig", NIC_MODE_MLXCONFIG)
-        self.stub_sudo()
-
-        rshim = json.loads(self.run_check("--summary")["dpuIsolationJson"])["rshimHostAccess"]
-
-        self.assertEqual(rshim["internalCpuRshim"], "0")
-        self.assertIs(rshim["rshimRestricted"], False)
-
-    def test_a_denied_sudo_keeps_the_host_unresolved(self) -> None:
-
+    def test_denied_sudo_and_failed_open_do_not_load_mst(self) -> None:
         self.stub_output("lspci", BLUEFIELD3_LSPCI)
         self.stub_root_only("mlxconfig", NIC_MODE_MLXCONFIG)
         self.stub("mst", "exit 1")
         self.stub_sudo_denied()
-
-        record = self.host_record()
-
-        self.assertEqual(record["state"], "incomplete")
-        self.assertEqual(record["mode"], "unknown")
-        self.assertEqual(record["modeEscalation"], "sudo -n")
+        denied = self.host_record()
+        self.assertEqual(denied["state"], "incomplete")
+        self.assertEqual(denied["mode"], "unknown")
+        self.assertEqual(denied["modeEscalation"], "sudo -n")
         self.assertTrue(self.calls_for("sudo"))
-        self.assertIn("sudo -n retry did not answer", record["reason"])
+        self.assertIn("sudo -n retry did not answer", denied["reason"])
 
-    def test_failed_mode_read_never_loads_host_kernel_modules(self) -> None:
-        self.stub_output("lspci", BLUEFIELD3_LSPCI)
+        (self.calls / "sudo.calls").unlink(missing_ok=True)
+        (self.calls / "mst.calls").unlink(missing_ok=True)
         self.stub("mlxconfig", 'echo "-E- Failed to open the device" >&2\nexit 1')
         self.stub("mst", "exit 0")
         self.stub_sudo()
-
-        record = self.host_record()
-        self.assertEqual(record["state"], "incomplete")
+        failed = self.host_record()
+        self.assertEqual(failed["state"], "incomplete")
         self.assertFalse(self.calls_for("mst"))
         self.assertFalse(any(call.startswith("-n mst") for call in self.calls_for("sudo")))
 
+
 class NamedModeQueryTests(CheckHarness):
-    """The mode read names its three parameters instead of dumping the card.
+    """Named-parameter mlxconfig query avoids slow full-card dumps."""
 
-    On VP's GB300 BlueField-3 hosts the full dump took 22 s idle, past the 15 s
-    tool timeout, and 14 of 16 hosts graded the mode unreadable.
-    """
-
-    def test_the_mode_read_names_only_the_graded_parameters(self) -> None:
+    def test_mode_read_queries_named_parameters(self) -> None:
         self.stub_output("lspci", BLUEFIELD3_LSPCI)
         self.stub_output("mlxconfig", NIC_MODE_MLXCONFIG)
-
         record = self.host_record()
-
         self.assertEqual(record["mode"], "nic")
         calls = self.calls_for("mlxconfig")
         self.assertEqual(len(calls), 1)
         self.assertTrue(
-            calls[0].endswith(
-                "q INTERNAL_CPU_MODEL INTERNAL_CPU_OFFLOAD_ENGINE INTERNAL_CPU_RSHIM"
-            ),
+            calls[0].endswith("q INTERNAL_CPU_MODEL INTERNAL_CPU_OFFLOAD_ENGINE INTERNAL_CPU_RSHIM"),
             calls[0],
         )
 
-    def test_firmware_that_rejects_a_name_falls_back_to_the_full_dump(self) -> None:
+    def test_unsupported_named_parameter_falls_back_to_full_dump(self) -> None:
         self.stub_output("lspci", BLUEFIELD3_LSPCI)
         data = self.tmp / "full.stdout"
         data.write_text(NIC_MODE_MLXCONFIG)
-        self.stub(
-            "mlxconfig",
-            'if [ "${@: -1}" = "q" ]; then /bin/cat "%s"; exit 0; fi\n'
-            "echo 'Configurations:   Default   Current   Next Boot'\n"
-            "echo '-E- Unknown Parameter: INTERNAL_CPU_RSHIM'\n"
-            "exit 3" % data,
-        )
         self.stub_sudo()
+        for label, err_line in (
+            ("unknown_param", "echo '-E- Unknown Parameter: INTERNAL_CPU_RSHIM'"),
+            ("unsupported_param", 'echo "-E- The Device doesn\'t support INTERNAL_CPU_RSHIM parameter"'),
+        ):
+            with self.subTest(case=label):
+                (self.calls / "mlxconfig.calls").unlink(missing_ok=True)
+                (self.calls / "sudo.calls").unlink(missing_ok=True)
+                self.stub(
+                    "mlxconfig",
+                    f'if [ "${{@: -1}}" = "q" ]; then /bin/cat "{data}"; exit 0; fi\n'
+                    "echo 'Configurations:   Default   Current   Next Boot'\n"
+                    f"{err_line}\nexit 3",
+                )
+                record = self.host_record()
+                self.assertEqual(record["mode"], "nic")
+                self.assertEqual(record["modeSource"], "mlxconfig")
+                calls = self.calls_for("mlxconfig")
+                self.assertEqual(len(calls), 2)
+                self.assertTrue(calls[1].endswith(" q"), calls[1])
+                self.assertEqual(self.calls_for("sudo"), [])
 
-        record = self.host_record()
-
-        self.assertEqual(record["mode"], "nic")
-        self.assertEqual(record["modeSource"], "mlxconfig")
-        calls = self.calls_for("mlxconfig")
-        self.assertEqual(len(calls), 2)
-        self.assertTrue(calls[1].endswith(" q"), calls[1])
-        # The device opened unprivileged, so nothing escalates.
-        self.assertEqual(self.calls_for("sudo"), [])
-
-    def test_a_parameter_the_firmware_lacks_also_falls_back(self) -> None:
+    def test_full_dump_never_runs_after_failed_open(self) -> None:
         self.stub_output("lspci", BLUEFIELD3_LSPCI)
-        data = self.tmp / "full.stdout"
-        data.write_text(NIC_MODE_MLXCONFIG)
-        self.stub(
-            "mlxconfig",
-            'if [ "${@: -1}" = "q" ]; then /bin/cat "%s"; exit 0; fi\n'
-            "echo 'Configurations:   Next Boot'\n"
-            "echo \"-E- The Device doesn't support INTERNAL_CPU_RSHIM parameter\"\n"
-            "exit 3" % data,
-        )
-
-        record = self.host_record()
-
-        self.assertEqual(record["mode"], "nic")
-        self.assertEqual(len(self.calls_for("mlxconfig")), 2)
-
-    def test_the_full_dump_is_never_read_after_a_failed_open(self) -> None:
-        self.stub_output("lspci", BLUEFIELD3_LSPCI)
-        self.stub(
-            "mlxconfig", 'echo "-E- Failed to open the device" >&2\nexit 1'
-        )
+        self.stub("mlxconfig", 'echo "-E- Failed to open the device" >&2\nexit 1')
         self.stub_sudo_denied()
-
         record = self.host_record()
-
         self.assertEqual(record["state"], "incomplete")
         calls = self.calls_for("mlxconfig")
         self.assertEqual(len(calls), 1)
         self.assertFalse(calls[0].endswith(" q"))
 
-class RshimEvidenceTests(CheckHarness):
 
-    def test_rshim_reachability_is_recorded_as_evidence(self) -> None:
+class RshimEvidenceTests(CheckHarness):
+    def test_rshim_reachability_and_zero_trust_evidence(self) -> None:
         self.stub_output("lspci", BLUEFIELD3_LSPCI)
         self.stub_output("mlxconfig", DPU_MODE_MLXCONFIG)
         (self.root / "dev" / "rshim0").touch()
@@ -731,41 +541,31 @@ class RshimEvidenceTests(CheckHarness):
 
         record = self.host_record()
         rshim = record["rshimHostAccess"]
-
         self.assertTrue(rshim["rshimDeviceNode"])
         self.assertTrue(rshim["tmfifoNet0"])
         self.assertEqual(rshim["internalCpuRshim"], "0")
         self.assertFalse(rshim["rshimRestricted"])
-
         self.assertNotIn("grade", record)
         self.assertNotIn("status", record)
 
-    def test_zero_trust_restriction_is_recorded(self) -> None:
-        self.stub_output("lspci", BLUEFIELD3_LSPCI)
+        (self.root / "dev" / "rshim0").unlink()
         self.stub_output("mlxconfig", ZERO_TRUST_MLXCONFIG)
+        zt = self.host_record()["rshimHostAccess"]
+        self.assertEqual(zt["internalCpuRshim"], "1")
+        self.assertTrue(zt["rshimRestricted"])
+        self.assertFalse(zt["rshimDeviceNode"])
 
-        rshim = self.host_record()["rshimHostAccess"]
-
-        self.assertEqual(rshim["internalCpuRshim"], "1")
-        self.assertTrue(rshim["rshimRestricted"])
-        self.assertFalse(rshim["rshimDeviceNode"])
-
-    def test_rshim_ssh_is_batch_mode_and_never_prompts(self) -> None:
+    def test_rshim_ssh_batch_mode_and_unreachable_fallback(self) -> None:
         self.stub_output("lspci", BLUEFIELD3_LSPCI)
         self.stub_output("mlxconfig", DPU_MODE_MLXCONFIG)
         (self.root / "sys" / "class" / "net" / "tmfifo_net0").mkdir()
-        self.stub("ssh", """
-for arg in "$@"; do
-  if [ "$arg" = version ]; then
-    echo '[{"Original Controller": "v23.10.20"}]'
-    exit 0
-  fi
-done
-exit 1
-""")
-
+        self.stub(
+            "ssh",
+            'for arg in "$@"; do\n'
+            '  if [ "$arg" = version ]; then echo \'[{"Original Controller": "v23.10.20"}]\'; exit 0; fi\n'
+            "done\nexit 1",
+        )
         record = self.host_record(CLUSTERMAX_DPU_SSH_DISABLE="")
-
         self.assertEqual(record["version"], "23.10.20")
         self.assertEqual(record["versionSource"], "rshim-ssh/virtnet-version")
         self.assertTrue(record["rshimHostAccess"]["dpuReachedFromHost"])
@@ -773,116 +573,73 @@ exit 1
         self.assertIn("BatchMode=yes", argv)
         self.assertIn("192.168.100.2", argv)
 
-    def test_unreachable_dpu_falls_through_to_unknown(self) -> None:
-        self.stub_output("lspci", BLUEFIELD3_LSPCI)
-        self.stub_output("mlxconfig", DPU_MODE_MLXCONFIG)
-        (self.root / "dev" / "rshim0").touch()
         self.stub("ssh", 'echo "Permission denied (publickey)." >&2\nexit 255')
+        denied = self.host_record(CLUSTERMAX_DPU_SSH_DISABLE="")
+        self.assertEqual(denied["state"], "unknown")
+        self.assertFalse(denied["rshimHostAccess"]["dpuReachedFromHost"])
+        self.assertIn("did not answer", denied["reason"])
 
-        record = self.host_record(CLUSTERMAX_DPU_SSH_DISABLE="")
-
-        self.assertEqual(record["state"], "unknown")
-        self.assertFalse(record["rshimHostAccess"]["dpuReachedFromHost"])
-        self.assertIn("did not answer", record["reason"])
 
 class SummaryAndCollectorTests(CheckHarness):
-
-    def test_summary_reports_not_installed_for_a_clean_not_applicable(self) -> None:
+    def test_absent_bluefield_summary(self) -> None:
         self.stub_output("lspci", NO_BLUEFIELD_LSPCI)
-
         summary = self.run_check("--summary")
-
         self.assertEqual(summary["state"], "not_applicable")
-
-        self.assertEqual(summary["virtioNet"], "not-installed")
-        self.assertIsNone(summary["virtioNetLine"])
-
-    def test_summary_reports_unknown_for_an_unresolved_dpu(self) -> None:
-        self.stub_output("lspci", BLUEFIELD3_LSPCI)
-        self.stub_output("mlxconfig", DPU_MODE_MLXCONFIG)
-
-        summary = self.run_check("--summary")
-
-        self.assertEqual(summary["state"], "unknown")
-        self.assertEqual(summary["virtioNet"], "unknown")
-
-    def test_summary_reports_unknown_when_the_scan_could_not_run(self) -> None:
-        self.stub_missing("lspci")
-
-        summary = self.run_check("--summary")
-
-        self.assertEqual(summary["state"], "incomplete")
-        self.assertEqual(summary["virtioNet"], "unknown")
-        self.assertNotEqual(summary["virtioNet"], "not-installed")
-
-    def test_summary_passes_a_read_version_through(self) -> None:
-        self.stub_output("lspci", BLUEFIELD3_LSPCI)
-        self.stub_output("mlxconfig", DPU_MODE_MLXCONFIG)
-        self.stub("virtnet", """
-case "$1" in
-  version) echo '[{"Original Controller": "v24.10.17"}]' ;;
-  list) echo '[]' ;;
-  *) exit 1 ;;
-esac
-""")
-        self.stub("cat", 'echo "DOCA_2.9.3_BSP_4.9.3_LTS24_Ubuntu_22.04"')
-
-        summary = self.run_check("--summary")
-
-        self.assertEqual(summary["state"], "version")
-        self.assertEqual(summary["virtioNet"], "24.10.17")
-        self.assertEqual(summary["virtioNetLine"], "LTS24")
-
-    def test_nic_mode_never_reaches_the_evaluator_as_not_installed(self) -> None:
-
-        self.stub_output("lspci", BLUEFIELD3_LSPCI)
-        self.stub_output("mlxconfig", NIC_MODE_MLXCONFIG)
-
-        summary = self.run_check("--summary")
-
-        self.assertNotEqual(summary["virtioNet"], "not-installed")
-        self.assertEqual(summary["virtioNet"], "unknown")
-        self.assertEqual(summary["virtioNetMode"], "nic")
-        self.assertEqual(summary["state"], "not_running")
-
-    def test_absent_bluefield_is_the_only_source_of_not_installed(self) -> None:
-        self.stub_output("lspci", NO_BLUEFIELD_LSPCI)
-
-        summary = self.run_check("--summary")
-
         self.assertEqual(summary["virtioNet"], "not-installed")
         self.assertEqual(summary["virtioNetMode"], "absent")
+        self.assertIsNone(summary["virtioNetLine"])
 
-    def test_summary_carries_the_dpu_isolation_evidence(self) -> None:
+    def test_unresolved_dpu_summary_and_isolation_evidence(self) -> None:
         self.stub_output("lspci", BLUEFIELD3_LSPCI)
         self.stub_output("mlxconfig", DPU_MODE_MLXCONFIG)
         (self.root / "dev" / "rshim0").touch()
-
         summary = self.run_check("--summary")
+        self.assertEqual(summary["state"], "unknown")
+        self.assertEqual(summary["virtioNet"], "unknown")
         evidence = json.loads(summary["dpuIsolationJson"])
-
         self.assertTrue(evidence["scanComplete"])
         self.assertTrue(evidence["bluefield3Present"])
         self.assertTrue(evidence["rshimHostAccess"]["rshimDeviceNode"])
         self.assertFalse(evidence["rshimHostAccess"]["rshimRestricted"])
         self.assertEqual(evidence["rshimHostAccess"]["internalCpuRshim"], "0")
 
-    def test_payload_carries_hosts_and_summary(self) -> None:
+    def test_missing_scan_summary_is_incomplete(self) -> None:
+        self.stub_missing("lspci")
+        summary = self.run_check("--summary")
+        self.assertEqual(summary["state"], "incomplete")
+        self.assertEqual(summary["virtioNet"], "unknown")
+
+    def test_read_version_and_line_pass_through(self) -> None:
+        self.stub_output("lspci", BLUEFIELD3_LSPCI)
+        self.stub_output("mlxconfig", DPU_MODE_MLXCONFIG)
+        self.stub(
+            "virtnet",
+            'case "$1" in version) echo \'[{"Original Controller": "v24.10.17"}]\' ;; list) echo \'[]\' ;; *) exit 1 ;; esac',
+        )
+        self.stub("cat", 'echo "DOCA_2.9.3_BSP_4.9.3_LTS24_Ubuntu_22.04"')
+        summary = self.run_check("--summary")
+        self.assertEqual(summary["state"], "version")
+        self.assertEqual(summary["virtioNet"], "24.10.17")
+        self.assertEqual(summary["virtioNetLine"], "LTS24")
+
+    def test_nic_mode_summary_and_full_payload(self) -> None:
         self.stub_output("lspci", BLUEFIELD3_LSPCI)
         self.stub_output("mlxconfig", NIC_MODE_MLXCONFIG)
 
-        payload = self.run_check()
+        summary = self.run_check("--summary")
+        self.assertEqual(summary["virtioNet"], "unknown")
+        self.assertEqual(summary["virtioNetMode"], "nic")
+        self.assertEqual(summary["state"], "not_running")
 
-        self.assertIn("virtio_net_bluefield", payload)
+        payload = self.run_check()
         block = payload["virtio_net_bluefield"]
         self.assertEqual(block["summary"]["state"], "not_running")
         self.assertEqual(block["summary"]["mode"], "nic")
         self.assertEqual(len(block["hosts"]), 1)
-        host = next(iter(block["hosts"].values()))
-        self.assertEqual(host["state"], "not_running")
+        self.assertEqual(next(iter(block["hosts"].values()))["state"], "not_running")
+
 
 class FanOutCoverageTests(CheckHarness):
-
     def slurm_env(self) -> dict[str, str]:
         return {
             "CLUSTERMAX_HARNESS": "slurm",
@@ -890,42 +647,30 @@ class FanOutCoverageTests(CheckHarness):
             "SLURM_JOB_ID": "",
         }
 
-    def test_a_login_node_without_an_allocation_is_not_a_clean_cluster(self) -> None:
-
+    def test_login_node_without_allocation_is_incomplete(self) -> None:
         self.stub_output("lspci", NO_BLUEFIELD_LSPCI)
-
         summary = self.run_check("--summary", **self.slurm_env())
-
         self.assertEqual(summary["state"], "incomplete")
         self.assertEqual(summary["virtioNet"], "unknown")
-        self.assertNotEqual(summary["virtioNet"], "not-installed")
         self.assertNotEqual(summary["virtioNetMode"], "absent")
         self.assertIn("did not reach every host", summary["virtioNetReason"])
-
-    def test_a_partial_fan_out_withdraws_the_isolation_clean_bill(self) -> None:
-        self.stub_output("lspci", NO_BLUEFIELD_LSPCI)
-
-        summary = self.run_check("--summary", **self.slurm_env())
         evidence = json.loads(summary["dpuIsolationJson"])
-
         self.assertFalse(evidence["scanComplete"])
         self.assertIn("did not reach every host", evidence["scanError"])
 
-    def test_a_failed_srun_does_not_clear_the_cluster_from_the_local_host(self) -> None:
+    def test_failed_srun_does_not_clear_cluster_from_local_host(self) -> None:
         self.stub_output("lspci", NO_BLUEFIELD_LSPCI)
         self.stub("srun", 'echo "srun: error: Unable to allocate resources" >&2\nexit 1')
-
         summary = self.run_check(
             "--summary", **{**self.slurm_env(), "SLURM_JOB_ID": "4242", "SLURM_NNODES": "4"}
         )
-
         self.assertIn("--collect-host", " ".join(self.calls_for("srun")))
         self.assertEqual(summary["state"], "incomplete")
         self.assertEqual(summary["virtioNet"], "unknown")
 
-class WorstObservedTests(CheckHarness):
 
-    def host_json(self, host: str, **fields: object) -> str:
+class WorstObservedTests(CheckHarness):
+    def host_record_dict(self, host: str, **fields: object) -> dict:
         record = {
             "host": host,
             "state": "unknown",
@@ -939,167 +684,10 @@ class WorstObservedTests(CheckHarness):
             "rshimHostAccess": {},
         }
         record.update(fields)
-        return json.dumps(record)
+        return record
 
-    def fan_out(self, *records: str) -> dict:
-        self.stub_output("lspci", BLUEFIELD3_LSPCI)
-        self.stub_output("mlxconfig", DPU_MODE_MLXCONFIG)
-        payload = self.tmp / "srun.stdout"
-        payload.write_text("\n".join(records) + "\n")
-        self.stub("srun", f'/bin/cat "{payload}"')
-        return self.run_check(
-            "--summary",
-            CLUSTERMAX_HARNESS="slurm",
-            CLUSTERMAX_AUDIT_HARNESS="slurm",
-            SLURM_JOB_ID="4242",
-            SLURM_NNODES="2",
-        )
-
-    def test_a_below_minimum_host_survives_an_unresolved_peer(self) -> None:
-
-        summary = self.fan_out(
-            self.host_json(
-                "node-a",
-                state="version",
-                version="24.10.17",
-                versionSource="virtnet-version",
-                line="LTS24",
-            ),
-            self.host_json("node-b"),
-        )
-
-        self.assertEqual(summary["state"], "unknown")
-        self.assertEqual(summary["virtioNet"], "unknown")
-        self.assertEqual(summary["virtioNetWorstObserved"], "24.10.17")
-        self.assertEqual(summary["virtioNetWorstObservedLine"], "LTS24")
-        self.assertEqual(summary["virtioNetWorstObservedMode"], "dpu")
-        self.assertEqual(summary["virtioNetWorstObservedHost"], "node-a")
-
-    def test_the_lowest_version_across_hosts_is_the_one_reported(self) -> None:
-        summary = self.fan_out(
-            self.host_json("node-a", state="version", version="24.10.60", line="LTS24"),
-            self.host_json("node-b", state="version", version="24.10.17", line="LTS24"),
-        )
-
-        self.assertEqual(summary["state"], "version")
-        self.assertEqual(summary["virtioNetWorstObserved"], "24.10.17")
-        observed = json.loads(summary["virtioNetObservedJson"])
-        self.assertEqual([entry["version"] for entry in observed], ["24.10.17", "24.10.60"])
-
-    def test_mixed_modes_report_each_reading_instead_of_an_invented_host(self) -> None:
-
-        summary = self.fan_out(
-            self.host_json("node-a", state="not_running", version="24.10.17", mode="nic"),
-            self.host_json("node-b", state="version", version="24.10.50", mode="dpu"),
-        )
-
-        self.assertEqual(summary["virtioNetWorstObserved"], "")
-        observed = json.loads(summary["virtioNetObservedJson"])
-        self.assertEqual(
-            {entry["version"]: entry["mode"] for entry in observed},
-            {"24.10.17": "nic", "24.10.50": "dpu"},
-            "each reading must keep the mode of the host that produced it",
-        )
-
-    def test_one_shared_mode_and_line_still_reports_a_single_worst_reading(self) -> None:
-        summary = self.fan_out(
-            self.host_json("node-a", state="version", version="24.10.17",
-                           mode="dpu", line="LTS24"),
-            self.host_json("node-b", state="version", version="24.10.40",
-                           mode="dpu", line="LTS24"),
-        )
-
-        self.assertEqual(summary["virtioNetWorstObserved"], "24.10.17")
-        self.assertEqual(summary["virtioNetWorstObservedMode"], "dpu")
-        self.assertEqual(summary["virtioNetWorstObservedHost"], "node-a")
-
-    def test_readings_with_no_release_line_are_each_graded(self) -> None:
-        summary = self.fan_out(
-            self.host_json("node-a", state="version", version="23.10.30", mode="dpu"),
-            self.host_json("node-b", state="version", version="24.10.17", mode="dpu"),
-        )
-
-        self.assertEqual(summary["virtioNetWorstObserved"], "")
-        observed = json.loads(summary["virtioNetObservedJson"])
-        self.assertEqual(
-            sorted(entry["version"] for entry in observed), ["23.10.30", "24.10.17"]
-        )
-
-    def test_mixed_schemes_report_each_reading_instead_of_an_invented_order(self) -> None:
-
-        summary = self.fan_out(
-            self.host_json("node-a", state="version", version="1.8.0"),
-            self.host_json("node-b", state="version", version="24.10.17"),
-        )
-
-        self.assertEqual(summary["virtioNetWorstObserved"], "")
-        observed = json.loads(summary["virtioNetObservedJson"])
-        self.assertEqual(
-            sorted(entry["version"] for entry in observed), ["1.8.0", "24.10.17"]
-        )
-        self.assertEqual(
-            sorted(entry["scheme"] for entry in observed), ["calendar", "legacy"]
-        )
-
-    def test_disagreeing_release_lines_report_each_reading(self) -> None:
-        summary = self.fan_out(
-            self.host_json("node-a", state="version", version="25.10.4", line="GA"),
-            self.host_json("node-b", state="version", version="25.10.5", line="LTS25"),
-        )
-
-        self.assertEqual(summary["virtioNetWorstObserved"], "")
-        self.assertEqual(len(json.loads(summary["virtioNetObservedJson"])), 2)
-
-    def test_a_partial_fan_out_is_detected_from_the_host_count(self) -> None:
-
-        self.stub_output("lspci", NO_BLUEFIELD_LSPCI)
-        payload = self.tmp / "srun.stdout"
-        payload.write_text(
-            self.host_json(
-                "node-a", state="not_applicable", bluefield3Present=False, mode="unknown"
-            )
-            + "\n"
-        )
-        self.stub("srun", f'/bin/cat "{payload}"')
-
-        summary = self.run_check(
-            "--summary",
-            CLUSTERMAX_HARNESS="slurm",
-            CLUSTERMAX_AUDIT_HARNESS="slurm",
-            SLURM_JOB_ID="4242",
-            SLURM_NNODES="4",
-        )
-
-        self.assertEqual(summary["state"], "incomplete")
-        self.assertEqual(summary["virtioNet"], "unknown")
-        self.assertIn("1 of 4 host records", summary["virtioNetReason"])
-
-    def test_a_coverage_gap_does_not_erase_a_proven_finding(self) -> None:
-
-        self.stub_output("lspci", BLUEFIELD3_LSPCI)
-        self.stub_output("mlxconfig", DPU_MODE_MLXCONFIG)
-        payload = self.tmp / "srun.stdout"
-        payload.write_text(
-            self.host_json("node-a", state="version", version="24.10.17", line="LTS24")
-            + "\n"
-        )
-        self.stub("srun", f'/bin/cat "{payload}"')
-
-        summary = self.run_check(
-            "--summary",
-            CLUSTERMAX_HARNESS="slurm",
-            CLUSTERMAX_AUDIT_HARNESS="slurm",
-            SLURM_JOB_ID="4242",
-            SLURM_NNODES="4",
-        )
-
-        self.assertEqual(summary["state"], "incomplete")
-        self.assertEqual(summary["virtioNet"], "unknown")
-        self.assertEqual(summary["virtioNetWorstObserved"], "24.10.17")
-        self.assertEqual(summary["virtioNetWorstObservedLine"], "LTS24")
-
-    def nic_unread(self, host: str = "node-b") -> str:
-        return self.host_json(
+    def nic_unread(self, host: str = "node-b") -> dict:
+        return self.host_record_dict(
             host,
             state="not_running",
             mode="nic",
@@ -1111,56 +699,132 @@ class WorstObservedTests(CheckHarness):
             ),
         )
 
-    def test_a_nic_mode_host_is_not_spoken_for_by_a_patched_peer(self) -> None:
-
-        summary = self.fan_out(
-            self.host_json("node-a", state="version", version="24.10.50", line="LTS24"),
-            self.nic_unread(),
+    def fan_out(self, *records: dict, nnodes: str = "2", lspci: str = BLUEFIELD3_LSPCI) -> dict:
+        self.stub_output("lspci", lspci)
+        if lspci == BLUEFIELD3_LSPCI:
+            self.stub_output("mlxconfig", DPU_MODE_MLXCONFIG)
+        payload = self.tmp / "srun.stdout"
+        payload.write_text("\n".join(json.dumps(r) for r in records) + "\n")
+        self.stub("srun", f'/bin/cat "{payload}"')
+        return self.run_check(
+            "--summary",
+            CLUSTERMAX_HARNESS="slurm",
+            CLUSTERMAX_AUDIT_HARNESS="slurm",
+            SLURM_JOB_ID="4242",
+            SLURM_NNODES=nnodes,
         )
 
-        self.assertEqual(summary["state"], "not_running")
-
-        self.assertNotEqual(summary["state"], "version")
+    def test_srun_fan_out_worst_observed_and_partial_host_count(self) -> None:
+        summary = self.fan_out(
+            self.host_record_dict(
+                "node-a", state="version", version="24.10.17",
+                versionSource="virtnet-version", line="LTS24",
+            ),
+            self.host_record_dict("node-b"),
+        )
+        self.assertEqual(summary["state"], "unknown")
         self.assertEqual(summary["virtioNet"], "unknown")
-
-        self.assertIn("NIC mode", summary["virtioNetReason"])
-        self.assertIn("firmware stays installed", summary["virtioNetReason"])
-
-        self.assertEqual(summary["virtioNetWorstObserved"], "24.10.50")
-        self.assertEqual(summary["virtioNetWorstObservedLine"], "LTS24")
-
-    def test_a_nic_mode_peer_does_not_weaken_a_proven_fail(self) -> None:
-
-        summary = self.fan_out(
-            self.host_json("node-c", state="version", version="24.10.17", line="LTS24"),
-            self.nic_unread(),
-        )
-
-        self.assertEqual(summary["state"], "not_running")
         self.assertEqual(summary["virtioNetWorstObserved"], "24.10.17")
         self.assertEqual(summary["virtioNetWorstObservedLine"], "LTS24")
-        self.assertEqual(summary["virtioNetWorstObservedHost"], "node-c")
+        self.assertEqual(summary["virtioNetWorstObservedMode"], "dpu")
+        self.assertEqual(summary["virtioNetWorstObservedHost"], "node-a")
 
-    def test_a_purely_version_fleet_is_unchanged(self) -> None:
-        summary = self.fan_out(
-            self.host_json("node-a", state="version", version="24.10.50", line="LTS24"),
-            self.host_json("node-b", state="version", version="24.10.60", line="LTS24"),
+        short_clean = self.fan_out(
+            self.host_record_dict("node-a", state="not_applicable", bluefield3Present=False, mode="unknown"),
+            nnodes="4",
+            lspci=NO_BLUEFIELD_LSPCI,
+        )
+        self.assertEqual(short_clean["state"], "incomplete")
+        self.assertEqual(short_clean["virtioNet"], "unknown")
+        self.assertIn("1 of 4 host records", short_clean["virtioNetReason"])
+
+        short_fail = self.fan_out(
+            self.host_record_dict("node-a", state="version", version="24.10.17", line="LTS24"),
+            nnodes="4",
+        )
+        self.assertEqual(short_fail["state"], "incomplete")
+        self.assertEqual(short_fail["virtioNet"], "unknown")
+        self.assertEqual(short_fail["virtioNetWorstObserved"], "24.10.17")
+        self.assertEqual(short_fail["virtioNetWorstObservedLine"], "LTS24")
+
+    def test_summarize_worst_observed_and_mixed_readings(self) -> None:
+        check = load_check_module()
+
+        def flat(*records: dict) -> dict:
+            return check.collector_summary({"virtio_net_bluefield": {"summary": check.summarize(list(records))}})
+
+        # Shared mode and line pick the lowest version.
+        same = flat(
+            self.host_record_dict("node-a", state="version", version="24.10.60", line="LTS24"),
+            self.host_record_dict("node-b", state="version", version="24.10.17", line="LTS24"),
+        )
+        self.assertEqual(same["state"], "version")
+        self.assertEqual(same["virtioNet"], "24.10.17")
+        self.assertEqual(same["virtioNetWorstObserved"], "24.10.17")
+        self.assertEqual(same["virtioNetWorstObservedMode"], "dpu")
+        self.assertEqual(same["virtioNetWorstObservedHost"], "node-b")
+        self.assertEqual([e["version"] for e in json.loads(same["virtioNetObservedJson"])], ["24.10.17", "24.10.60"])
+
+        # Mixed modes, unlabelled readings, mixed schemes, and disagreeing lines preserve each reading.
+        mixed_modes = flat(
+            self.host_record_dict("node-a", state="not_running", version="24.10.17", mode="nic"),
+            self.host_record_dict("node-b", state="version", version="24.10.50", mode="dpu"),
+        )
+        self.assertEqual(mixed_modes["virtioNetWorstObserved"], "")
+        self.assertEqual(
+            {e["version"]: e["mode"] for e in json.loads(mixed_modes["virtioNetObservedJson"])},
+            {"24.10.17": "nic", "24.10.50": "dpu"},
         )
 
-        self.assertEqual(summary["state"], "version")
-        self.assertEqual(summary["virtioNet"], "24.10.50")
+        unlabelled = flat(
+            self.host_record_dict("node-a", state="version", version="23.10.30", mode="dpu"),
+            self.host_record_dict("node-b", state="version", version="24.10.17", mode="dpu"),
+        )
+        self.assertEqual(unlabelled["virtioNetWorstObserved"], "")
+        self.assertEqual(
+            sorted(e["version"] for e in json.loads(unlabelled["virtioNetObservedJson"])),
+            ["23.10.30", "24.10.17"],
+        )
 
-    def test_no_version_anywhere_leaves_the_field_empty(self) -> None:
-        summary = self.fan_out(self.host_json("node-a"), self.host_json("node-b"))
+        schemes = flat(
+            self.host_record_dict("node-a", state="version", version="1.8.0"),
+            self.host_record_dict("node-b", state="version", version="24.10.17"),
+        )
+        self.assertEqual(schemes["virtioNetWorstObserved"], "")
+        observed = json.loads(schemes["virtioNetObservedJson"])
+        self.assertEqual(sorted(e["version"] for e in observed), ["1.8.0", "24.10.17"])
+        self.assertEqual(sorted(e["scheme"] for e in observed), ["calendar", "legacy"])
 
-        self.assertEqual(summary["virtioNetWorstObserved"], "")
-        self.assertEqual(json.loads(summary["virtioNetObservedJson"]), [])
+        lines = flat(
+            self.host_record_dict("node-a", state="version", version="25.10.4", line="GA"),
+            self.host_record_dict("node-b", state="version", version="25.10.5", line="LTS25"),
+        )
+        self.assertEqual(lines["virtioNetWorstObserved"], "")
+        self.assertEqual(len(json.loads(lines["virtioNetObservedJson"])), 2)
+
+        # NIC-mode peer blocks a fleet-wide version summary while preserving the observed reading.
+        for host_name, version in (("node-a", "24.10.50"), ("node-c", "24.10.17")):
+            with self.subTest(version=version):
+                nic_peer = flat(
+                    self.host_record_dict(host_name, state="version", version=version, line="LTS24"),
+                    self.nic_unread(),
+                )
+                self.assertEqual(nic_peer["state"], "not_running")
+                self.assertEqual(nic_peer["virtioNet"], "unknown")
+                self.assertIn("NIC mode", nic_peer["virtioNetReason"])
+                self.assertIn("firmware stays installed", nic_peer["virtioNetReason"])
+                self.assertEqual(nic_peer["virtioNetWorstObserved"], version)
+                self.assertEqual(nic_peer["virtioNetWorstObservedLine"], "LTS24")
+                self.assertEqual(nic_peer["virtioNetWorstObservedHost"], host_name)
+
+        empty = flat(self.host_record_dict("node-a"), self.host_record_dict("node-b"))
+        self.assertEqual(empty["virtioNetWorstObserved"], "")
+        self.assertEqual(json.loads(empty["virtioNetObservedJson"]), [])
+
 
 class CheckCacheTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.check = load_check_module()
-
-    def test_reuses_the_full_payload_within_one_audit_run(self) -> None:
+    def test_reuses_valid_cache_and_recollects_invalid_cache(self) -> None:
+        check = load_check_module()
         payload = {
             "virtio_net_bluefield": {
                 "hosts": {"gpu-a": {"state": "incomplete"}},
@@ -1169,54 +833,36 @@ class CheckCacheTests(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory() as tmp:
             cache = Path(tmp) / "virtio-net.json"
-            env = {self.check.CHECK_CACHE_ENV: str(cache)}
-            with mock.patch.object(
-                self.check, "build_check_payload", return_value=payload
-            ) as build:
-                first = self.check.load_or_build_payload(harness="k8s", env=env)
-                second = self.check.load_or_build_payload(harness="k8s", env=env)
+            env = {check.CHECK_CACHE_ENV: str(cache)}
+            with mock.patch.object(check, "build_check_payload", return_value=payload) as build:
+                first = check.load_or_build_payload(harness="k8s", env=env)
+                second = check.load_or_build_payload(harness="k8s", env=env)
+                self.assertEqual(first, payload)
+                self.assertEqual(second, payload)
+                build.assert_called_once_with(harness="k8s", env=env)
 
-        self.assertEqual(first, payload)
-        self.assertEqual(second, payload)
-        build.assert_called_once_with(harness="k8s", env=env)
-
-    def test_invalid_cache_is_recollected(self) -> None:
-        payload = {
-            "virtio_net_bluefield": {"hosts": {}, "summary": {"state": "incomplete"}}
-        }
-        with tempfile.TemporaryDirectory() as tmp:
-            cache = Path(tmp) / "virtio-net.json"
             cache.write_text("not json")
-            env = {self.check.CHECK_CACHE_ENV: str(cache)}
-            with mock.patch.object(
-                self.check, "build_check_payload", return_value=payload
-            ) as build:
-                result = self.check.load_or_build_payload(harness="k8s", env=env)
+            with mock.patch.object(check, "build_check_payload", return_value=payload) as build:
+                result = check.load_or_build_payload(harness="k8s", env=env)
+                self.assertEqual(result, payload)
+                self.assertEqual(json.loads(cache.read_text()), payload)
+                build.assert_called_once_with(harness="k8s", env=env)
 
-            self.assertEqual(json.loads(cache.read_text()), payload)
-
-        self.assertEqual(result, payload)
-        build.assert_called_once_with(harness="k8s", env=env)
 
 class KubernetesNamespaceTests(unittest.TestCase):
     def setUp(self) -> None:
         self.check = load_check_module()
 
-    def test_common_nvidia_namespace_is_discovered(self) -> None:
-
+    def test_nvidia_branded_and_amd_operator_discovery(self) -> None:
         calls = []
 
-        def runner(command, **kwargs):
+        def nvidia_runner(command, **kwargs):
             calls.append(command)
-            found = command[-1] == "nvidia"
-            return subprocess.CompletedProcess(command, 0 if found else 1, "", "")
+            return subprocess.CompletedProcess(command, 0 if command[-1] == "nvidia" else 1, "", "")
 
-        namespace = self.check.k8s_namespace(env={}, runner=runner)
-
-        self.assertEqual(namespace, "nvidia")
+        self.assertEqual(self.check.k8s_namespace(env={}, runner=nvidia_runner), "nvidia")
         self.assertIn(["kubectl", "get", "namespace", "nvidia"], calls)
 
-    def test_branded_gpu_operator_namespace_is_discovered(self) -> None:
         namespaces = {
             "items": [
                 {"metadata": {"name": "default"}},
@@ -1224,68 +870,20 @@ class KubernetesNamespaceTests(unittest.TestCase):
             ]
         }
 
-        def runner(command, **kwargs):
+        def branded_runner(command, **kwargs):
             if command[1:3] == ["get", "namespace"]:
                 return subprocess.CompletedProcess(command, 1, "", "")
-            return subprocess.CompletedProcess(
-                command, 0, json.dumps(namespaces), ""
-            )
+            return subprocess.CompletedProcess(command, 0, json.dumps(namespaces), "")
 
-        namespace = self.check.k8s_namespace(env={}, runner=runner)
-
-        self.assertEqual(namespace, "example-nvidia-gpu-operator")
-
-    def test_privileged_device_plugin_collects_from_host_root(self) -> None:
-        pods = {
-            "items": [
-                {
-                    "metadata": {"name": "nvidia-device-plugin-daemonset-abcde"},
-                    "status": {"phase": "Running"},
-                    "spec": {
-                        "volumes": [
-                            {"name": "host-root", "hostPath": {"path": "/"}}
-                        ],
-                        "containers": [
-                            {
-                                "name": "nvidia-device-plugin",
-                                "securityContext": {"privileged": True},
-                                "volumeMounts": [
-                                    {"name": "host-root", "mountPath": "/host"}
-                                ],
-                            }
-                        ],
-                    },
-                }
-            ]
-        }
-        commands = []
-        collector = "\n".join(
-            ["@@LSPCI_BEGIN@@", NO_BLUEFIELD_LSPCI, "@@LSPCI_END@@"]
+        self.assertEqual(
+            self.check.k8s_namespace(env={}, runner=branded_runner),
+            "example-nvidia-gpu-operator",
         )
 
-        def runner(command, **kwargs):
-            commands.append(command)
-            if command[1:3] == ["get", "pods"]:
-                return subprocess.CompletedProcess(
-                    command, 0, json.dumps(pods), ""
-                )
-            return subprocess.CompletedProcess(command, 0, collector, "")
-
-        record, error = self.check.run_k8s_node_check(
-            "example-nvidia-gpu-operator", "gpu-1", runner=runner
-        )
-
-        self.assertIsNone(error)
-        self.assertEqual(record["state"], "not_applicable")
-        exec_command = commands[-1]
-        self.assertIn("nvidia-device-plugin", exec_command)
-        self.assertEqual(exec_command[-5:-2], ["chroot", "/host", "sh"])
-
-    def test_amd_operator_namespace_and_device_plugin_are_discovered(self) -> None:
-        def runner(command, **kwargs):
+        def amd_runner(command, **kwargs):
             return subprocess.CompletedProcess(command, 0 if command[-1] == "kube-amd-gpu" else 1, "", "")
 
-        self.assertEqual(self.check.k8s_namespace(env={}, runner=runner), "kube-amd-gpu")
+        self.assertEqual(self.check.k8s_namespace(env={}, runner=amd_runner), "kube-amd-gpu")
         names = ("amd-operator-metrics-exporter-abcde", "amd-operator-device-plugin-abcde")
         pods = {"items": [{"metadata": {"name": n}, "status": {"phase": "Running"}} for n in names]}
         listed = lambda command, **kwargs: subprocess.CompletedProcess(command, 0, json.dumps(pods), "")
@@ -1294,76 +892,97 @@ class KubernetesNamespaceTests(unittest.TestCase):
             {"name": "amd-operator-device-plugin-abcde", "container": None, "hostRoot": False},
         )
 
+    def test_privileged_device_plugin_collects_from_host_root(self) -> None:
+        pods = {
+            "items": [
+                {
+                    "metadata": {"name": "nvidia-device-plugin-daemonset-abcde"},
+                    "status": {"phase": "Running"},
+                    "spec": {
+                        "volumes": [{"name": "host-root", "hostPath": {"path": "/"}}],
+                        "containers": [
+                            {
+                                "name": "nvidia-device-plugin",
+                                "securityContext": {"privileged": True},
+                                "volumeMounts": [{"name": "host-root", "mountPath": "/host"}],
+                            }
+                        ],
+                    },
+                }
+            ]
+        }
+        commands = []
+        collector = "\n".join(["@@LSPCI_BEGIN@@", NO_BLUEFIELD_LSPCI, "@@LSPCI_END@@"])
+
+        def runner(command, **kwargs):
+            commands.append(command)
+            out = json.dumps(pods) if command[1:3] == ["get", "pods"] else collector
+            return subprocess.CompletedProcess(command, 0, out, "")
+
+        record, error = self.check.run_k8s_node_check(
+            "example-nvidia-gpu-operator", "gpu-1", runner=runner
+        )
+        self.assertIsNone(error)
+        self.assertEqual(record["state"], "not_applicable")
+        exec_command = commands[-1]
+        self.assertIn("nvidia-device-plugin", exec_command)
+        self.assertEqual(exec_command[-5:-2], ["chroot", "/host", "sh"])
+
 
 class ReleaseLineDetectionTests(unittest.TestCase):
-
-    def setUp(self) -> None:
-        self.check = load_check_module()
-
-    def test_evidence_naming_two_lines_names_none(self) -> None:
-        self.assertIsNone(self.check.detect_line(["bundle LTS24 25.10.4", "channel GA"]))
-        self.assertIsNone(self.check.detect_line(["LTS24 GA 25.10.4"]))
-
-    def test_a_single_named_line_is_still_read(self) -> None:
-        self.assertEqual(self.check.detect_line(["bundle LTS24 25.10.4"]), "LTS24")
-        self.assertEqual(self.check.detect_line(["bundle GA 25.10.4"]), "GA")
-
-    def test_two_lts_trains_are_still_ambiguous(self) -> None:
-        self.assertIsNone(self.check.detect_line(["LTS23 and LTS24"]))
-
-class ReleaseLineFallbackTests(unittest.TestCase):
-
     def setUp(self) -> None:
         self.check = load_check_module()
 
     def runner_for(self, outputs: dict[str, str]):
         def run(command, **kwargs):
             key = "list" if command[-1] == "list" else "release"
-            return types.SimpleNamespace(
-                returncode=0, stdout=outputs.get(key, ""), stderr=""
-            )
+            return types.SimpleNamespace(returncode=0, stdout=outputs.get(key, ""), stderr="")
+
         return run
 
-    def test_a_later_single_label_cannot_resolve_an_earlier_contradiction(self) -> None:
+    def test_detect_line_single_and_ambiguous(self) -> None:
+        for inputs, expected in (
+            (["bundle LTS24 25.10.4"], "LTS24"),
+            (["bundle GA 25.10.4"], "GA"),
+            (["bundle LTS24 25.10.4", "channel GA"], None),
+            (["LTS24 GA 25.10.4"], None),
+            (["LTS23 and LTS24"], None),
+        ):
+            with self.subTest(inputs=inputs):
+                self.assertEqual(self.check.detect_line(inputs), expected)
 
+    def test_collect_line_fallbacks_and_contradictions(self) -> None:
         line, evidence = self.check.collect_line(
-            ["virtnet"],
-            ["Original Controller: 25.10.4 LTS24", "channel GA"],
-            runner=self.runner_for({"list": "GA"}),
-            timeout=5,
+            ["virtnet"], ["Original Controller: 25.10.4 LTS24", "channel GA"],
+            runner=self.runner_for({"list": "GA"}), timeout=5,
         )
         self.assertIsNone(line)
-
         self.assertIn("Original Controller: 25.10.4 LTS24", evidence)
 
-    def test_a_fallback_still_supplies_a_line_the_primary_evidence_lacks(self) -> None:
         line, _ = self.check.collect_line(
-            ["virtnet"],
-            ["Original Controller: 25.10.4"],
-            runner=self.runner_for({"list": "channel LTS24"}),
-            timeout=5,
+            ["virtnet"], ["Original Controller: 25.10.4"],
+            runner=self.runner_for({"list": "channel LTS24"}), timeout=5,
         )
         self.assertEqual(line, "LTS24")
 
-    def test_a_contradiction_raised_by_a_fallback_survives_the_next_one(self) -> None:
         line, evidence = self.check.collect_line(
-            ["virtnet"],
-            ["Original Controller: 25.10.4"],
-            runner=self.runner_for({"list": "LTS24 and GA channels", "release": "LTS24"}),
-            timeout=5,
+            ["virtnet"], ["Original Controller: 25.10.4"],
+            runner=self.runner_for({"list": "LTS24 and GA channels", "release": "LTS24"}), timeout=5,
         )
         self.assertIsNone(line)
         self.assertEqual(len(evidence), 3)
 
-class IsolationSelectionTests(unittest.TestCase):
 
+class IsolationSelectionTests(unittest.TestCase):
     WORKLOAD = CHECK.parent.parent.parent
 
     def setUp(self) -> None:
         self.check = load_check_module()
 
-    def record(self, host: str, *, scan: bool, present: bool | None, rshim: dict,
-               state: str = "unknown", scan_error: str | None = None) -> dict:
+    def record(
+        self, host: str, *, scan: bool, present: bool | None, rshim: dict,
+        state: str = "unknown", scan_error: str | None = None,
+    ) -> dict:
         return {
             "host": host, "state": state, "version": None, "versionSource": None,
             "line": None, "mode": "dpu", "scanComplete": scan,
@@ -1374,21 +993,26 @@ class IsolationSelectionTests(unittest.TestCase):
     def proven(self, host: str = "node-a") -> dict:
         return self.record(host, scan=True, present=True, rshim={
             "rshimDeviceNode": True, "tmfifoNet0": False,
-            "rshimRestricted": False, "internalCpuRshim": "0"})
+            "rshimRestricted": False, "internalCpuRshim": "0",
+        })
 
     def hardened(self, host: str = "node-h") -> dict:
         return self.record(host, scan=True, present=True, rshim={
             "rshimDeviceNode": False, "tmfifoNet0": False,
-            "rshimRestricted": True, "internalCpuRshim": "1"})
+            "rshimRestricted": True, "internalCpuRshim": "1",
+        })
 
     def unreadable(self, host: str = "node-u") -> dict:
         return self.record(host, scan=True, present=True, rshim={
             "rshimDeviceNode": False, "tmfifoNet0": False,
-            "rshimRestricted": None, "internalCpuRshim": "unknown"})
+            "rshimRestricted": None, "internalCpuRshim": "unknown",
+        })
 
     def incomplete(self, host: str = "node-b") -> dict:
-        return self.record(host, scan=False, present=None, rshim={},
-                           state="incomplete", scan_error="mlxconfig is not installed")
+        return self.record(
+            host, scan=False, present=None, rshim={},
+            state="incomplete", scan_error="mlxconfig is not installed",
+        )
 
     def grade(self, records: list[dict]) -> tuple[dict, dict]:
         summary = self.check.summarize(records)
@@ -1406,65 +1030,49 @@ class IsolationSelectionTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, f"evaluator failed: {proc.stderr}")
         return json.loads(flat["dpuIsolationJson"]), json.loads(proc.stdout)["dpuHostIsolation"]
 
-    def test_a_proven_reachable_host_survives_an_incomplete_peer(self) -> None:
-
+    def test_proven_and_scanless_isolation_selection(self) -> None:
         evidence, verdict = self.grade([self.proven(), self.incomplete()])
-
         self.assertEqual(verdict["status"], "fail")
-        self.assertNotEqual(verdict["status"], "unknown")
         self.assertEqual(evidence["host"], "node-a")
-
         self.assertEqual(evidence["unassessedHosts"], ["node-b"])
 
-    def unscanned_but_reachable(self, host: str = "node-n") -> dict:
-        return self.record(host, scan=False, present=None, state="incomplete",
-                           scan_error="lspci not found", rshim={
-                               "rshimDeviceNode": True, "tmfifoNet0": False,
-                               "rshimRestricted": None, "internalCpuRshim": "unknown"})
-
-    def test_selection_follows_the_consumer_onto_a_scanless_proof(self) -> None:
-        evidence, verdict = self.grade(
-            [self.unscanned_but_reachable(), self.hardened()]
+        scanless_rshim = self.record(
+            "node-n", scan=False, present=None, state="incomplete",
+            scan_error="lspci not found",
+            rshim={
+                "rshimDeviceNode": True, "tmfifoNet0": False,
+                "rshimRestricted": None, "internalCpuRshim": "unknown",
+            },
         )
+        evidence, verdict = self.grade([scanless_rshim, self.hardened()])
         self.assertEqual(verdict["status"], "fail")
         self.assertEqual(evidence["host"], "node-n")
-
         self.assertNotIn("node-n", evidence["unassessedHosts"])
 
-    def test_a_scanless_mlxconfig_reading_is_not_treated_as_proof(self) -> None:
         scanless_mlxconfig = self.record(
             "node-m", scan=False, present=None, state="incomplete",
             scan_error="lspci not found",
-            rshim={"rshimDeviceNode": False, "tmfifoNet0": False,
-                   "rshimRestricted": False, "internalCpuRshim": "0"},
+            rshim={
+                "rshimDeviceNode": False, "tmfifoNet0": False,
+                "rshimRestricted": False, "internalCpuRshim": "0",
+            },
         )
         evidence, verdict = self.grade([scanless_mlxconfig, self.hardened()])
         self.assertNotEqual(verdict["status"], "fail")
         self.assertIn("node-m", evidence["unassessedHosts"])
 
-    def test_a_hardened_host_does_not_speak_for_an_incomplete_peer(self) -> None:
+    def test_hardened_and_incomplete_combinations(self) -> None:
+        cases = [
+            ("hardened+incomplete", [self.hardened(), self.incomplete()], "unknown"),
+            ("hardened+unreadable", [self.hardened(), self.unreadable()], "unknown"),
+            ("all_hardened", [self.hardened("node-h"), self.hardened("node-i")], "pass"),
+            ("all_incomplete", [self.incomplete("node-b"), self.incomplete("node-c")], "unknown"),
+        ]
+        for label, records, expected in cases:
+            with self.subTest(case=label):
+                _, verdict = self.grade(records)
+                self.assertEqual(verdict["status"], expected)
 
-        _, verdict = self.grade([self.hardened(), self.incomplete()])
-
-        self.assertEqual(verdict["status"], "unknown")
-        self.assertNotEqual(verdict["status"], "pass")
-
-    def test_a_hardened_host_does_not_speak_for_an_unreadable_posture(self) -> None:
-
-        _, verdict = self.grade([self.hardened(), self.unreadable()])
-
-        self.assertEqual(verdict["status"], "unknown")
-        self.assertNotEqual(verdict["status"], "pass")
-
-    def test_every_host_hardened_and_read_passes(self) -> None:
-        _, verdict = self.grade([self.hardened("node-h"), self.hardened("node-i")])
-
-        self.assertEqual(verdict["status"], "pass")
-
-    def test_every_host_incomplete_is_unknown(self) -> None:
-        _, verdict = self.grade([self.incomplete("node-b"), self.incomplete("node-c")])
-
-        self.assertEqual(verdict["status"], "unknown")
 
 SEVERITY_MATRIX = Path(__file__).parent / "fixtures" / "virtio-net-severity-matrix.json"
 
@@ -1546,6 +1154,7 @@ _MATRIX_TRIPLES = [
     ("fail_nic+unk_dpu+incomplete", ("v_fail_nic", "hardened"), ("unk_dpu", "hardened"), ("incomplete", "empty")),
 ]
 
+
 def _matrix_host(name: str, archetype: str, rshim: str = "empty") -> dict:
     spec = dict(_CONTROLLER[archetype])
     scan = spec.pop("scan", True)
@@ -1560,28 +1169,37 @@ def _matrix_host(name: str, archetype: str, rshim: str = "empty") -> dict:
         "reason": f"{name}: {spec['state']}/{rshim}",
     }
 
+
 def severity_matrix_cases() -> list[tuple[str, list[dict], list[str]]]:
     out: list[tuple[str, list[dict], list[str]]] = []
     for archetype in _CONTROLLER:
         for posture in _RSHIM:
             for errors, tag in [([], "clean"), (_MATRIX_GAP, "gap")]:
-                out.append((f"1host/{archetype}/{posture}/{tag}",
-                            [_matrix_host("node-a", archetype, posture)], errors))
+                out.append((
+                    f"1host/{archetype}/{posture}/{tag}",
+                    [_matrix_host("node-a", archetype, posture)],
+                    errors,
+                ))
     for label, a, b in _MATRIX_PAIRS:
         for errors, tag in [([], "clean"), (_MATRIX_GAP, "gap")]:
-            out.append((f"2host/{label}/{tag}",
-                        [_matrix_host("node-a", *a), _matrix_host("node-b", *b)], errors))
+            out.append((
+                f"2host/{label}/{tag}",
+                [_matrix_host("node-a", *a), _matrix_host("node-b", *b)],
+                errors,
+            ))
     for label, a, b, c in _MATRIX_TRIPLES:
         for errors, tag in [([], "clean"), (_MATRIX_GAP, "gap")]:
-            out.append((f"3host/{label}/{tag}",
-                        [_matrix_host("node-a", *a), _matrix_host("node-b", *b),
-                         _matrix_host("node-c", *c)], errors))
+            out.append((
+                f"3host/{label}/{tag}",
+                [_matrix_host("node-a", *a), _matrix_host("node-b", *b), _matrix_host("node-c", *c)],
+                errors,
+            ))
     out.append(("0host/empty/clean", [], []))
     out.append(("0host/empty/gap", [], _MATRIX_GAP))
     return out
 
-class SeverityMatrixTests(unittest.TestCase):
 
+class SeverityMatrixTests(unittest.TestCase):
     def setUp(self) -> None:
         self.check = load_check_module()
 
@@ -1593,6 +1211,7 @@ class SeverityMatrixTests(unittest.TestCase):
         for name in sorted(expected):
             with self.subTest(case=name):
                 self.assertEqual(observed[name], expected[name])
+
 
 def severity_signatures(check) -> dict[str, str]:
     signatures: dict[str, str] = {}
@@ -1613,8 +1232,8 @@ def severity_signatures(check) -> dict[str, str]:
         ])
     return signatures
 
-class CoverageGapUnitTests(unittest.TestCase):
 
+class CoverageGapUnitTests(unittest.TestCase):
     def setUp(self) -> None:
         self.check = load_check_module()
 
@@ -1633,67 +1252,36 @@ class CoverageGapUnitTests(unittest.TestCase):
         summary.update(extra)
         return summary
 
-    def test_an_unreachable_node_blocks_a_cluster_pass(self) -> None:
-        summary = self.check.apply_coverage_gap(
+    def test_apply_coverage_gap_transitions(self) -> None:
+        blocked = self.check.apply_coverage_gap(
             self.clean("version", version="25.10.9", mode="dpu"),
             ["node-3: no running nvidia-driver pod for the virtio-net check"],
         )
+        self.assertEqual(blocked["state"], "incomplete")
+        self.assertEqual(blocked["version"], "25.10.9")
+        self.assertIn("node-3", blocked["reason"])
 
-        self.assertEqual(summary["state"], "incomplete")
-        self.assertEqual(summary["version"], "25.10.9")
-        self.assertIn("node-3", summary["reason"])
+        unknown = self.check.apply_coverage_gap(
+            self.clean("unknown", mode="dpu"), ["node-3: virtio-net check exec failed"]
+        )
+        self.assertEqual(unknown["state"], "unknown")
+        self.assertEqual(unknown["mode"], "dpu")
 
-    def test_an_unknown_node_keeps_its_stronger_finding(self) -> None:
-        summary = self.check.apply_coverage_gap(
-            self.clean("unknown"), ["node-3: virtio-net check exec failed"]
+        proven = self.clean("unknown")
+        proven["isolationEvidence"]["bluefield3Present"] = True
+        proven["isolationEvidence"]["rshimHostAccess"] = {"rshimDeviceNode": True}
+        self.assertTrue(
+            self.check.apply_coverage_gap(proven, ["node-3: exec failed"])["isolationEvidence"]["scanComplete"]
         )
 
-        self.assertEqual(summary["state"], "unknown")
-
-    def test_a_proven_reachable_dpu_keeps_its_isolation_finding(self) -> None:
-        summary = self.clean("unknown")
-        summary["isolationEvidence"]["bluefield3Present"] = True
-        summary["isolationEvidence"]["rshimHostAccess"] = {"rshimDeviceNode": True}
-
-        summary = self.check.apply_coverage_gap(summary, ["node-3: exec failed"])
-
-        self.assertTrue(summary["isolationEvidence"]["scanComplete"])
-
-    def test_a_gap_withdraws_a_nic_mode_claim_not_only_an_absent_one(self) -> None:
-
-        summary = self.check.apply_coverage_gap(
+        nic = self.check.apply_coverage_gap(
             self.clean("not_running", mode="nic"), ["node-3: exec failed"]
         )
+        self.assertIsNone(nic["mode"])
 
-        self.assertIsNone(summary["mode"])
-        self.assertNotEqual(summary["mode"], "nic")
-
-    def test_a_gap_keeps_the_severe_dpu_mode_claim(self) -> None:
-
-        summary = self.check.apply_coverage_gap(
-            self.clean("unknown", mode="dpu"), ["node-3: exec failed"]
-        )
-
-        self.assertEqual(summary["mode"], "dpu")
-
-    def test_no_errors_changes_nothing(self) -> None:
-        summary = self.check.apply_coverage_gap(self.clean("not_applicable"), [])
-
-        self.assertEqual(summary["state"], "not_applicable")
-        self.assertEqual(summary["mode"], "absent")
-
-def _write_severity_matrix() -> None:
-    module = load_check_module()
-    SEVERITY_MATRIX.parent.mkdir(parents=True, exist_ok=True)
-    signatures = severity_signatures(module)
-    SEVERITY_MATRIX.write_text(json.dumps(signatures, indent=1, sort_keys=True) + "\n")
-    print(f"wrote {len(signatures)} cases to {SEVERITY_MATRIX}")
-
-if __name__ == "__main__":
-    if "--write-matrix" in sys.argv:
-        _write_severity_matrix()
-    else:
-        unittest.main()
+        unchanged = self.check.apply_coverage_gap(self.clean("not_applicable"), [])
+        self.assertEqual(unchanged["state"], "not_applicable")
+        self.assertEqual(unchanged["mode"], "absent")
 
 
 class IsolationPlatformModeTests(unittest.TestCase):
@@ -1726,3 +1314,17 @@ class IsolationPlatformModeTests(unittest.TestCase):
                 records = [self.record(*row) for row in rows]
                 self.assertEqual(mod.isolation_evidence(records)["platformMode"], expected)
 
+
+def _write_severity_matrix() -> None:
+    module = load_check_module()
+    SEVERITY_MATRIX.parent.mkdir(parents=True, exist_ok=True)
+    signatures = severity_signatures(module)
+    SEVERITY_MATRIX.write_text(json.dumps(signatures, indent=1, sort_keys=True) + "\n")
+    print(f"wrote {len(signatures)} cases to {SEVERITY_MATRIX}")
+
+
+if __name__ == "__main__":
+    if "--write-matrix" in sys.argv:
+        _write_severity_matrix()
+    else:
+        unittest.main()
