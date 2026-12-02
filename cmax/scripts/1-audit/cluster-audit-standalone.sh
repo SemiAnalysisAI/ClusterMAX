@@ -2145,13 +2145,13 @@ if [[ "$WORKER_CHECK_OK" == "true" ]]; then
 
     if [[ "$WORKER_DCGM_HEALTH_OK" == "true" ]]; then
         DCGM_HEALTH_WATCHES_ENABLED="true"
-        print_info "DCGM health watches: Active on compute node (dcgmi health -g 0 -f)"
+        print_info "DCGM health watches: Active on compute node (groups ${WORKER_DCGM_HEALTH_GROUPS:-?} cover ${WORKER_DCGM_HEALTH_GPUS:-all} GPUs)"
     elif [[ "${WORKER_DCGM_HEALTH_QUERY:-}" == "failed" ]]; then
-        print_warn "DCGM health watches: Could not read watch status on compute node (dcgmi health -g 0 -f failed)"
-        print_detail "Check GPU group 0 and the DCGM host engine: dcgmi group -l && dcgmi health -g 0 -f"
+        print_warn "DCGM health watches: Could not read watch status on compute node (dcgmi group -l or health -f failed)"
+        print_detail "Check the DCGM host engine and GPU groups: dcgmi group -l && dcgmi health -g <group> -f"
     else
-        print_warn "DCGM health watches: Not enabled on compute node (no active DCGM health watches)"
-        print_detail "Enable watches on the node: dcgmi health -g 0 -s <flags> (see dcgmi health --help)"
+        print_warn "DCGM health watches: Not enabled on every GPU (watched GPUs ${WORKER_DCGM_HEALTH_GPUS:-0/?}, groups ${WORKER_DCGM_HEALTH_GROUPS:-none})"
+        print_detail "Enable watches on a group holding every GPU: dcgmi health -g <group> -s <flags> (see dcgmi health --help)"
     fi
     case "$DCGM_DIAG_R1" in
         pass) print_info "DCGM diag -r 1: PASS" ;;

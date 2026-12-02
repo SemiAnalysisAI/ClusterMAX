@@ -403,21 +403,60 @@ def test_guest_kernel_inventory(rows: str, newest: str) -> None:
 DCGM_PROBE = bashtest.extract_block(HOST_CHECK, "# Read-only DCGM health-watches probe", "timeout 60 dcgmi diag -r 1")
 
 
-@pytest.mark.parametrize("watch, rc, ok, query", [
-    ("On", 0, "true", "active-watches"),
-    ("Off", 0, "false", "no-watches"),
-    ("On", 1, "false", "failed"),
+GROUP_TABLE = """+-------------------+----------------------------------------------------------+
+| GROUPS                                                                       |
+| 3 groups found.                                                              |
++===================+==========================================================+
+| Groups            |                                                          |
+| -> 0              |                                                          |
+|    -> Group ID    | 0                                                        |
+|    -> Group Name  | DCGM_ALL_SUPPORTED_GPUS                                  |
+|    -> Entities    | GPU 0, GPU 1, GPU 2, GPU 3, GPU 4, GPU 5, GPU 6, GPU 7   |
+| -> 1              |                                                          |
+|    -> Group ID    | 1                                                        |
+|    -> Group Name  | DCGM_ALL_SUPPORTED_NVSWITCHES                            |
+|    -> Entities    | None                                                     |
+| -> 2              |                                                          |
+|    -> Group ID    | 2                                                        |
+|    -> Group Name  | dcgm_health                                              |
+|    -> Entities    | GPU 0, GPU 1, GPU 2, GPU 3,                              |
+|                   | GPU 4, GPU 5, GPU 6, GPU 7                               |
++-------------------+----------------------------------------------------------+
+"""
+
+
+def dcgmi_stub(on: dict[str, str], group_rc: int = 0) -> str:
+    """dcgmi stub: `group -l` prints GROUP_TABLE, `health -g N -f` prints on[N] or exits 1."""
+    cases = "".join(f'{g}) printf "%s\\n" "| PCIe | {w} |" "| IMEX | Off |" ;; ' for g, w in on.items())
+    return (f'[[ "$1" == group ]] && {{ printf "%s" "$GROUPS_OUT"; exit {group_rc}; }}\n'
+            f'[[ "$1" == health ]] && {{ case "$3" in {cases}*) exit 1 ;; esac; exit 0; }}; exit 0')
+
+
+@pytest.mark.parametrize("on, group_rc, ok, query, groups, gpus", [
+    ({"0": "On"}, 0, "true", "active-watches", "0", "8/8"),
+    ({"0": "Off", "2": "On"}, 0, "true", "active-watches", "2", "8/8"),
+    ({"0": "Off", "2": "Off"}, 0, "false", "no-watches", "", "0/8"),
+    ({"0": "Off", "1": "On"}, 0, "false", "no-watches", "", "0/8"),
+    ({}, 0, "false", "failed", "", ""),
+    ({"0": "On"}, 1, "false", "failed", "", ""),
 ])
-def test_dcgm_health_probe_is_read_only(watch: str, rc: int, ok: str, query: str) -> None:
+def test_dcgm_health_probe_reads_every_gpu_group(on, group_rc, ok, query, groups, gpus) -> None:
     # Setting watches (dcgmi health -s) can make a site health checker drain the node.
-    table = f"'| PCIe | {watch} |' '| NVLINK | {watch} |' '| IMEX | Off |'"
-    run = bashtest.run_bash(DCGM_PROBE, stubs={
-        "dcgmi": f'[[ "$1" == health ]] && {{ printf "%s\\n" {table}; exit {rc}; }}; exit 0'})
+    script = bashtest.extract_block(HOST_CHECK, "dcgm_watch_state() {", "\n}") + DCGM_PROBE
+    run = bashtest.run_bash(script, stubs={"dcgmi": dcgmi_stub(on, group_rc)}, env={"GROUPS_OUT": GROUP_TABLE})
     found = facts(run)
     assert (found["WORKER_DCGM_HEALTH_OK"], found["WORKER_DCGM_HEALTH_QUERY"]) == (ok, query)
-    calls = run.calls("dcgmi")
-    assert ["health", "-g", "0", "-f"] in calls
-    assert not any({"-s", "--set", "--clear"} & set(argv) for argv in calls)
+    assert (found["WORKER_DCGM_HEALTH_GROUPS"], found["WORKER_DCGM_HEALTH_GPUS"]) == (groups, gpus)
+    assert not any({"-s", "--set", "--clear"} & set(argv) for argv in run.calls("dcgmi"))
+
+
+def test_dcgm_health_probe_needs_every_gpu_watched() -> None:
+    half = GROUP_TABLE.replace("|    -> Entities    | GPU 0, GPU 1, GPU 2, GPU 3,  ", "|    -> Entities    | GPU 0, GPU 1, GPU 2, GPU 3   ")
+    half = half.replace("|                   | GPU 4, GPU 5, GPU 6, GPU 7                               |\n", "")
+    script = bashtest.extract_block(HOST_CHECK, "dcgm_watch_state() {", "\n}") + DCGM_PROBE
+    run = bashtest.run_bash(script, stubs={"dcgmi": dcgmi_stub({"0": "Off", "2": "On"})}, env={"GROUPS_OUT": half})
+    found = facts(run)
+    assert (found["WORKER_DCGM_HEALTH_QUERY"], found["WORKER_DCGM_HEALTH_GPUS"]) == ("no-watches", "4/8")
 
 
 @pytest.mark.parametrize("collector", ["cluster-audit-slurm.sh", "cluster-audit-standalone.sh"])

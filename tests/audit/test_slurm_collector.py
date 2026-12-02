@@ -238,7 +238,8 @@ def dcgm_section(pod: str, exec_ok: str, nvsentinel: str, watches: str = "", sco
     stubs = (
         f'slurm_k8s_worker_dcgm() {{ K8S_DCGM_POD="{pod}" K8S_DCGM_EXEC={exec_ok} '
         f'K8S_NVSENTINEL={nvsentinel} K8S_DCGM_REASON=""; }}\n'
-        f'k8s_dcgmi() {{ [[ "$1" == health ]] && printf "%s\\n" "{watches}"; return 0; }}\n'
+        f'k8s_dcgmi() {{ [[ "$1" == group ]] && printf "%s\\n" "|    -> Group ID    | 3 |" "|    -> Entities    | GPU 0 |"\n'
+        f'[[ "$1 $3" == "health 3" ]] && printf "%s\\n" "{watches}"; return 0; }}\n'
     )
     out = bash(
         QUIET + "\n" + stubs + 'WORKER_CHECK_OK=true WORKER_HOSTNAME=w1 WORKER_DCGM_VERSION=not-found\n'
@@ -247,7 +248,7 @@ def dcgm_section(pod: str, exec_ok: str, nvsentinel: str, watches: str = "", sco
         + DCGM_BLOCK
         + 'printf "%s\\n" "$DCGM_INSTALLED" "$DCGM_EVIDENCE" "$DCGM_HEALTH_WATCHES_ENABLED" '
         '"$DCGM_DIAG_R1" "$DCGM_SLURM" "$DCGM_SLURM_EVIDENCE"\n',
-        env={"CLUSTERMAX_AUDIT_SCOPE": scope},
+        env={"CLUSTERMAX_AUDIT_SCOPE": scope, "WORKLOAD_DIR": str(AUDIT_SCRIPTS)},
     )
     return out.splitlines()
 

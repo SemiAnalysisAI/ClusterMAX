@@ -2965,13 +2965,12 @@ if [[ "$WORKER_CHECK_OK" == "true" ]]; then
         if [[ "${CLUSTERMAX_AUDIT_SCOPE:-full}" == "security" ]]; then
             WORKER_DCGM_HEALTH_QUERY="skipped" DCGM_DIAG_R1="skipped" DCGM_DIAG_R2="skipped"
         elif [[ "$K8S_DCGM_EXEC" == "true" ]]; then
-            if K8S_WATCHES=$(K8S_DCGMI_TIMEOUT=30 k8s_dcgmi health -g 0 -f 2>/dev/null); then
-                WORKER_DCGM_HEALTH_QUERY="no-watches"
-                grep -qE '\|[[:space:]]*On[[:space:]]*\|' <<< "$K8S_WATCHES" \
-                    && WORKER_DCGM_HEALTH_OK="true" WORKER_DCGM_HEALTH_QUERY="active-watches"
-            else
-                WORKER_DCGM_HEALTH_QUERY="failed"
-            fi
+            # host-check.sh owns the watch parser; run it through kubectl exec.
+            eval "$(sed -n '/^dcgm_watch_state() {/,/^}/p' "$WORKLOAD_DIR/host-check.sh")"
+            K8S_DCGMI_TIMEOUT=30 dcgm_watch_state k8s_dcgmi
+            WORKER_DCGM_HEALTH_QUERY="$DCGM_WATCH_QUERY" WORKER_DCGM_HEALTH_GROUPS="$DCGM_WATCH_GROUPS"
+            WORKER_DCGM_HEALTH_GPUS="$DCGM_WATCH_GPUS"
+            [[ "$DCGM_WATCH_QUERY" == active-watches ]] && WORKER_DCGM_HEALTH_OK="true"
             k8s_dcgmi diag -r 1 >/dev/null 2>&1
             case $? in 0) DCGM_DIAG_R1="pass" ;; 124) DCGM_DIAG_R1="timeout" ;; *) DCGM_DIAG_R1="fail" ;; esac
             DCGM_DIAG_R2="skipped"
@@ -2997,15 +2996,15 @@ if [[ "$WORKER_CHECK_OK" == "true" ]]; then
 
     if [[ "$WORKER_DCGM_HEALTH_OK" == "true" ]]; then
         DCGM_HEALTH_WATCHES_ENABLED="true"
-        print_info "DCGM health watches: Active on compute node (dcgmi health -g 0 -f)"
+        print_info "DCGM health watches: Active on compute node (groups ${WORKER_DCGM_HEALTH_GROUPS:-?} cover ${WORKER_DCGM_HEALTH_GPUS:-all} GPUs)"
     elif [[ "${WORKER_DCGM_HEALTH_QUERY:-}" == "unknown" || "${WORKER_DCGM_HEALTH_QUERY:-}" == "skipped" ]]; then
         DCGM_HEALTH_WATCHES_ENABLED="null"
     elif [[ "${WORKER_DCGM_HEALTH_QUERY:-}" == "failed" ]]; then
-        print_warn "DCGM health watches: Could not read watch status on compute node (dcgmi health -g 0 -f failed)"
-        print_detail "Check GPU group 0 and the DCGM host engine: dcgmi group -l && dcgmi health -g 0 -f"
+        print_warn "DCGM health watches: Could not read watch status on compute node (dcgmi group -l or health -f failed)"
+        print_detail "Check the DCGM host engine and GPU groups: dcgmi group -l && dcgmi health -g <group> -f"
     else
-        print_warn "DCGM health watches: Not enabled on compute node (no active DCGM health watches)"
-        print_detail "Enable watches on the node: dcgmi health -g 0 -s <flags> (see dcgmi health --help)"
+        print_warn "DCGM health watches: Not enabled on every GPU (watched GPUs ${WORKER_DCGM_HEALTH_GPUS:-0/?}, groups ${WORKER_DCGM_HEALTH_GROUPS:-none})"
+        print_detail "Enable watches on a group holding every GPU: dcgmi health -g <group> -s <flags> (see dcgmi health --help)"
     fi
     case "$DCGM_DIAG_R1" in
         pass) print_info "DCGM diag -r 1: PASS" ;;
