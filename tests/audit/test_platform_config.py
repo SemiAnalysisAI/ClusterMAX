@@ -1,35 +1,21 @@
-"""Platform configuration and executable check entrypoints."""
-
 from __future__ import annotations
 
 import errno
 import hashlib
-import importlib.util
+import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
-import json
-import sys
 
-CHECK_PATH = (
-    Path(__file__).resolve().parents[2]
-    / "cmax"
-    / "scripts"
-    / "1-audit"
-    / "checks"
-    / "platform_config.py"
-)
+from tests.audit import bashtest
 
-SPEC = importlib.util.spec_from_file_location("platform_config", CHECK_PATH)
-
-assert SPEC and SPEC.loader
-
-platform_config = importlib.util.module_from_spec(SPEC)
-
-SPEC.loader.exec_module(platform_config)
+CHECK_ROOT = Path(__file__).resolve().parents[2] / "cmax" / "scripts" / "1-audit" / "checks"
+CHECK_PATH = CHECK_ROOT / "platform_config.py"
+platform_config = bashtest.load_python_script(CHECK_PATH, "platform_config")
 
 def write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -79,55 +65,75 @@ def _never_run(command, **kwargs):  # pragma: no cover - guards accidental exec
     raise AssertionError(f"the check must not run {command} against a fake root")
 
 class VirtualizationDetectionTests(unittest.TestCase):
-    def test_qemu_dmi_and_hypervisor_flag_report_a_guest(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            write_vm_guest(root)
-            result = platform_config.detect_virtualization(root, runner=_never_run)
-            self.assertIs(result["detected"], True)
-            self.assertEqual(result["type"], "qemu")
+    def test_virtualization_signal_matrix(self) -> None:
+        cases = (
+            ("qemu_guest", {"setup": write_vm_guest}, True, "qemu"),
+            ("bare_metal", {"setup": write_bare_metal}, False, "none"),
+            ("xen_sysfs_only", {"files": {"sys/hypervisor/type": "xen\n"}}, True, "xen"),
+            (
+                "dmi_only",
+                {"files": {
+                    "sys/class/dmi/id/sys_vendor": "QEMU\n",
+                    "sys/class/dmi/id/product_name": "KVM Virtual Machine\n",
+                    "proc/cpuinfo": "processor\t: 0\nFeatures\t: fp asimd\n",
+                }},
+                True,
+                "qemu",
+            ),
+            (
+                "cloud_vendor_with_hypervisor_flag",
+                {"files": {
+                    "sys/class/dmi/id/sys_vendor": "Amazon EC2\n",
+                    "sys/class/dmi/id/product_name": "c7g.8xlarge\n",
+                    "proc/cpuinfo": "processor\t: 0\nflags\t\t: fpu hypervisor lm\n",
+                }},
+                True,
+                "amazon",
+            ),
+            ("chroot_without_host_pid", {"files": {"sys/class/dmi/id/sys_vendor": "Supermicro\n"}}, None, "none"),
+            ("unreadable_host", {}, None, "none"),
+        )
+        for label, spec, expected_detected, expected_type in cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                if "setup" in spec:
+                    spec["setup"](root)
+                for rel, body in spec.get("files", {}).items():
+                    write(root / rel, body)
+                result = platform_config.detect_virtualization(root, runner=_never_run)
+                if expected_detected is None:
+                    self.assertIsNone(result["detected"])
+                else:
+                    self.assertIs(result["detected"], expected_detected)
+                    if expected_detected:
+                        self.assertEqual(result["type"], expected_type)
 
-    def test_bare_metal_dmi_without_hypervisor_flag_reports_no_guest(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            write_bare_metal(root)
-            result = platform_config.detect_virtualization(root, runner=_never_run)
-            self.assertIs(result["detected"], False)
-
-    def test_cloud_dmi_on_a_metal_instance_does_not_override_the_bare_metal_reading(self) -> None:
+    def test_cloud_dmi_and_hypervisor_sysfs_do_not_override_bare_metal(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             write(root / "sys/class/dmi/id/sys_vendor", "Amazon EC2\n")
             write(root / "sys/class/dmi/id/product_name", "p5.48xlarge.metal\n")
             write(root / "proc/cpuinfo", "processor\t: 0\nflags\t\t: fpu vme de pse lm\n")
             result = platform_config.detect_virtualization(root, runner=_never_run)
-            self.assertIs(result["detected"], False)
-            self.assertEqual(result["type"], "none")
+            self.assertEqual((result["detected"], result["type"]), (False, "none"))
 
             write(root / "proc/cmdline", "ro\n")
             write_pci_device(root, "0000:07:00.0", vendor="0x10de", pci_class="0x030200", group="12")
             summaries = collect(root, machine="aarch64")["summaries"]
-
             self.assertEqual(summaries["vm_iommu"]["status"], "warning")
             self.assertIs(summaries["vm_iommu"]["evidence"]["virtualization"]["detected"], False)
-
             self.assertEqual(summaries["arm_smmu_virtualization"]["status"], "not_applicable")
 
-    def test_hypervisor_sysfs_does_not_override_a_bare_metal_reading(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             write_bare_metal(root)
             write(root / "sys/hypervisor/type", "xen\n")
             result = platform_config.detect_virtualization(root, runner=_never_run)
-            self.assertIs(result["detected"], False)
-            self.assertEqual(result["type"], "none")
-
+            self.assertEqual((result["detected"], result["type"]), (False, "none"))
             (root / "sys/class/iommu/smmu3.0.auto").mkdir(parents=True)
-            summaries = collect(root, machine="aarch64")["summaries"]
-            self.assertEqual(summaries["arm_smmu_virtualization"]["status"], "not_applicable")
+            self.assertEqual(collect(root, machine="aarch64")["summaries"]["arm_smmu_virtualization"]["status"], "not_applicable")
 
     def test_the_host_detector_outranks_every_weaker_signal_on_xen_dom0(self) -> None:
-
         def runner(command, **kwargs):
             return subprocess.CompletedProcess(command, 0, "none\n", "")
 
@@ -139,26 +145,7 @@ class VirtualizationDetectionTests(unittest.TestCase):
             write(root / "sys/hypervisor/type", "xen\n")
             write(root / "sys/class/dmi/id/sys_vendor", "Xen\n")
             result = platform_config.detect_virtualization(root, runner=runner)
-            self.assertIs(result["detected"], False)
-            self.assertEqual(result["type"], "none")
-
-    def test_hypervisor_sysfs_decides_when_nothing_stronger_is_readable(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            write(root / "sys/hypervisor/type", "xen\n")
-            result = platform_config.detect_virtualization(root, runner=_never_run)
-            self.assertIs(result["detected"], True)
-            self.assertEqual(result["type"], "xen")
-
-    def test_dmi_still_decides_when_no_stronger_signal_is_readable(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            write(root / "sys/class/dmi/id/sys_vendor", "QEMU\n")
-            write(root / "sys/class/dmi/id/product_name", "KVM Virtual Machine\n")
-            write(root / "proc/cpuinfo", "processor\t: 0\nFeatures\t: fp asimd\n")
-            result = platform_config.detect_virtualization(root, runner=_never_run)
-            self.assertIs(result["detected"], True)
-            self.assertEqual(result["type"], "qemu")
+            self.assertEqual((result["detected"], result["type"]), (False, "none"))
 
     def test_a_cloud_vendor_string_alone_never_asserts_a_guest(self) -> None:
         for vendor, product in (
@@ -171,22 +158,9 @@ class VirtualizationDetectionTests(unittest.TestCase):
                 write(root / "sys/class/dmi/id/sys_vendor", f"{vendor}\n")
                 write(root / "sys/class/dmi/id/product_name", f"{product}\n")
                 write(root / "proc/cpuinfo", "processor\t: 0\nFeatures\t: fp asimd\n")
-                result = platform_config.detect_virtualization(root, runner=_never_run)
-                self.assertIsNone(result["detected"])
-
+                self.assertIsNone(platform_config.detect_virtualization(root, runner=_never_run)["detected"])
                 (root / "sys/class/iommu/smmu3.0x0000000012000000").mkdir(parents=True)
-                summary = collect(root, machine="aarch64")["summaries"]["arm_smmu_virtualization"]
-                self.assertEqual(summary["status"], "unknown")
-
-    def test_a_cloud_vendor_string_still_names_a_guest_found_by_another_signal(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            write(root / "sys/class/dmi/id/sys_vendor", "Amazon EC2\n")
-            write(root / "sys/class/dmi/id/product_name", "c7g.8xlarge\n")
-            write(root / "proc/cpuinfo", "processor\t: 0\nflags\t\t: fpu hypervisor lm\n")
-            result = platform_config.detect_virtualization(root, runner=_never_run)
-            self.assertIs(result["detected"], True)
-            self.assertEqual(result["type"], "amazon")
+                self.assertEqual(collect(root, machine="aarch64")["summaries"]["arm_smmu_virtualization"]["status"], "unknown")
 
     def test_a_chrooted_read_asks_the_host_through_its_init_mount_namespace(self) -> None:
         calls: list[list[str]] = []
@@ -203,19 +177,7 @@ class VirtualizationDetectionTests(unittest.TestCase):
             result = platform_config.detect_virtualization(root, runner=runner)
 
         self.assertEqual(calls, [["nsenter", "--target", "1", "--mount", "--", "systemd-detect-virt"]])
-        self.assertIs(result["detected"], True)
-        self.assertEqual(result["type"], "kvm")
-
-    def test_a_chrooted_read_without_host_pid_does_not_shell_out(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            write(root / "sys/class/dmi/id/sys_vendor", "Supermicro\n")
-            platform_config.detect_virtualization(root, runner=_never_run)
-
-    def test_unreadable_host_leaves_virtualization_unknown(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            result = platform_config.detect_virtualization(Path(tmp), runner=_never_run)
-            self.assertIsNone(result["detected"])
+        self.assertEqual((result["detected"], result["type"]), (True, "kvm"))
 
 class KernelCmdlineTests(unittest.TestCase):
     def test_last_value_of_a_repeated_parameter_wins(self) -> None:
@@ -304,120 +266,89 @@ class VmIommuTests(unittest.TestCase):
             self.assertEqual(report["summaries"]["vm_iommu"]["status"], "unknown")
 
 class ArmSmmuTests(unittest.TestCase):
-    def test_x86_host_is_not_applicable(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            write_vm_guest(root)
-            report = collect(root, machine="x86_64")
-            self.assertEqual(report["summaries"]["arm_smmu_virtualization"]["status"], "not_applicable")
+    def test_non_arm_and_bare_metal_arm_hosts_are_not_applicable(self) -> None:
+        for label, setup, machine, add_smmu in (
+            ("x86_guest", write_vm_guest, "x86_64", False),
+            ("arm_bare_metal", write_bare_metal, "aarch64", True),
+        ):
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                setup(root)
+                if add_smmu:
+                    (root / "sys/class/iommu/smmu3.0.auto").mkdir(parents=True)
+                self.assertEqual(collect(root, machine=machine)["summaries"]["arm_smmu_virtualization"]["status"], "not_applicable")
 
-    def test_bare_metal_arm_host_is_not_applicable(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            write_bare_metal(root)
-            (root / "sys/class/iommu/smmu3.0.auto").mkdir(parents=True)
-            report = collect(root, machine="aarch64")
-            self.assertEqual(report["summaries"]["arm_smmu_virtualization"]["status"], "not_applicable")
+    def test_arm_guest_grace_identification_and_smmuv3_verdicts(self) -> None:
+        grace_cases = (
+            ("dmi_grace_hopper", "sys/class/dmi/id/product_name", "NVIDIA Grace Hopper\n"),
+            ("dmi_gh200", "sys/class/dmi/id/product_name", "NVIDIA GH200 480GB\n"),
+            ("dmi_gb200", "sys/class/dmi/id/product_name", "NVIDIA GB200 NVL72\n"),
+            ("dmi_gb300", "sys/class/dmi/id/product_name", "NVIDIA GB300 NVL72\n"),
+            ("dt_tegra241", "sys/firmware/devicetree/base/compatible", "nvidia,tegra241\x00"),
+        )
+        for label, rel, content in grace_cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                write_vm_guest(root)
+                write(root / rel, content)
+                (root / "sys/class/iommu/smmu3.0.auto").mkdir(parents=True)
+                smmu = collect(root, machine="aarch64")["summaries"]["arm_smmu_virtualization"]
+                self.assertEqual(smmu["status"], "warning")
+                self.assertEqual(smmu["evidence"]["arm_smmu"]["smmuv3_units"], ["smmu3.0.auto"])
+                self.assertIs(smmu["evidence"]["arm_smmu"]["vcmdq_exposed"], False)
+                self.assertIs(smmu["evidence"]["arm_smmu"]["grace_platform"], True)
 
-    def test_arm_guest_with_smmuv3_and_no_cmdqv_warns(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            write_vm_guest(root)
-            write(root / "sys/class/dmi/id/product_name", "NVIDIA Grace Hopper\n")
-            (root / "sys/class/iommu/smmu3.0.auto").mkdir(parents=True)
-            report = collect(root, machine="aarch64")
-            smmu = report["summaries"]["arm_smmu_virtualization"]
-            self.assertEqual(smmu["status"], "warning")
-            self.assertEqual(smmu["evidence"]["arm_smmu"]["smmuv3_units"], ["smmu3.0.auto"])
-            self.assertIs(smmu["evidence"]["arm_smmu"]["vcmdq_exposed"], False)
-            self.assertIs(smmu["evidence"]["arm_smmu"]["grace_platform"], True)
-
-    def test_arm_guest_not_identified_as_grace_is_not_warned(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             write_vm_guest(root)
             write(root / "sys/class/dmi/id/sys_vendor", "Ampere Computing LLC\n")
             (root / "sys/class/iommu/smmu3.0.auto").mkdir(parents=True)
-            report = collect(root, machine="aarch64")
-            smmu = report["summaries"]["arm_smmu_virtualization"]
-            self.assertEqual(smmu["status"], "unknown")
-            self.assertEqual(smmu["warnings"], [])
+            smmu = collect(root, machine="aarch64")["summaries"]["arm_smmu_virtualization"]
+            self.assertEqual((smmu["status"], smmu["warnings"]), ("unknown", []))
             self.assertIs(smmu["evidence"]["arm_smmu"]["grace_platform"], False)
 
-    def test_devicetree_naming_grace_identifies_the_platform(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             write_vm_guest(root)
-            write(root / "sys/firmware/devicetree/base/compatible", "nvidia,tegra241\x00")
-            (root / "sys/class/iommu/smmu3.0.auto").mkdir(parents=True)
-            report = collect(root, machine="aarch64")
-            smmu = report["summaries"]["arm_smmu_virtualization"]
-            self.assertEqual(smmu["status"], "warning")
-            self.assertIs(smmu["evidence"]["arm_smmu"]["grace_platform"], True)
+            self.assertEqual(collect(root, machine="aarch64")["summaries"]["arm_smmu_virtualization"]["status"], "unknown")
 
-    def test_grace_product_names_identify_the_platform(self) -> None:
-        for product in ("NVIDIA GH200 480GB", "NVIDIA GB200 NVL72", "NVIDIA GB300 NVL72"):
-            with self.subTest(product=product):
-                with tempfile.TemporaryDirectory() as tmp:
-                    root = Path(tmp)
-                    write_vm_guest(root)
-                    write(root / "sys/class/dmi/id/product_name", f"{product}\n")
-                    (root / "sys/class/iommu/smmu3.0.auto").mkdir(parents=True)
-                    report = collect(root, machine="aarch64")
-                    smmu = report["summaries"]["arm_smmu_virtualization"]
-                    self.assertEqual(smmu["status"], "warning")
-                    self.assertIs(smmu["evidence"]["arm_smmu"]["grace_platform"], True)
-
-    def test_arm_guest_with_bound_cmdqv_driver_passes(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            write_vm_guest(root)
-            (root / "sys/class/iommu/smmu3.0.auto").mkdir(parents=True)
-            driver = root / "sys/bus/platform/drivers/tegra241_cmdqv"
-            driver.mkdir(parents=True)
-            device = root / "sys/devices/platform/tegra241_cmdqv.0"
-            device.mkdir(parents=True)
-            (driver / "tegra241_cmdqv.0").symlink_to(device)
-
-            report = collect(root, machine="aarch64")
-            self.assertEqual(report["summaries"]["arm_smmu_virtualization"]["status"], "pass")
-
-    def test_arm_guest_with_cmdqv_devicetree_node_passes(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            write_vm_guest(root)
-            (root / "sys/class/iommu/smmu3.0.auto").mkdir(parents=True)
-            write(
-                root / "sys/firmware/devicetree/base/bus@0/iommu@8000000/compatible",
-                "nvidia,tegra241-cmdqv\x00arm,smmu-v3\x00",
-            )
-            report = collect(root, machine="aarch64")
-            self.assertEqual(report["summaries"]["arm_smmu_virtualization"]["status"], "pass")
-
-    def test_arm_guest_without_any_smmu_evidence_is_unknown(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            write_vm_guest(root)
-            report = collect(root, machine="aarch64")
-            self.assertEqual(report["summaries"]["arm_smmu_virtualization"]["status"], "unknown")
+    def test_arm_guest_with_cmdqv_passes(self) -> None:
+        for mode in ("driver", "devicetree"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                write_vm_guest(root)
+                (root / "sys/class/iommu/smmu3.0.auto").mkdir(parents=True)
+                if mode == "driver":
+                    driver = root / "sys/bus/platform/drivers/tegra241_cmdqv"
+                    device = root / "sys/devices/platform/tegra241_cmdqv.0"
+                    driver.mkdir(parents=True)
+                    device.mkdir(parents=True)
+                    (driver / "tegra241_cmdqv.0").symlink_to(device)
+                else:
+                    write(
+                        root / "sys/firmware/devicetree/base/bus@0/iommu@8000000/compatible",
+                        "nvidia,tegra241-cmdqv\x00arm,smmu-v3\x00",
+                    )
+                self.assertEqual(collect(root, machine="aarch64")["summaries"]["arm_smmu_virtualization"]["status"], "pass")
 
 class NcclTopoFileTests(unittest.TestCase):
     def _host_with_topo_file(self, root: Path, env: dict[str, str]) -> dict:
-        write(root / "etc/nccl/topo.xml", "<system version=\"1\"/>\n")
+        write(root / "etc/nccl/topo.xml", '<system version="1"/>\n')
         write_bare_metal(root)
         return collect(root, env=env)
+
+    @staticmethod
+    def _summarize(reports: list[dict], container: dict | None = None, errors: list[str] | None = None) -> dict:
+        base = {"available": True, "topo_file_env": "", "topo_files_readable": [], "completed": True}
+        if container:
+            base.update(container)
+        return platform_config.summarize_nccl_topo_file(reports=reports, container=base, errors=errors or [])
 
     def test_no_host_topology_file_is_not_applicable(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             write_bare_metal(root)
-            report = collect(root)
-            result = platform_config.summarize_nccl_topo_file(
-                reports=[report],
-                container={"available": True, "topo_file_env": "", "topo_files_readable": [], "completed": True},
-                errors=[],
-            )
-            self.assertEqual(result["status"], "not_applicable")
+            self.assertEqual(self._summarize([collect(root)])["status"], "not_applicable")
 
     def test_a_tree_the_vantage_cannot_see_is_not_an_absent_topology_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -426,20 +357,10 @@ class NcclTopoFileTests(unittest.TestCase):
                 (root / tree).mkdir()
             write_bare_metal_identity(root)
             report = collect(root)
-            self.assertEqual(
-                report["nccl"]["topo_candidates_unreachable"],
-                [platform_config.NCCL_DEFAULT_TOPO_FILE],
-            )
-            result = platform_config.summarize_nccl_topo_file(
-                reports=[report],
-                container={"available": True, "topo_file_env": "", "topo_files_readable": [], "completed": True},
-                errors=[],
-            )
+            self.assertEqual(report["nccl"]["topo_candidates_unreachable"], [platform_config.NCCL_DEFAULT_TOPO_FILE])
+            result = self._summarize([report])
             self.assertEqual(result["status"], "unknown")
-            self.assertEqual(
-                result["unreachable_topo_candidates"],
-                [platform_config.NCCL_DEFAULT_TOPO_FILE],
-            )
+            self.assertEqual(result["unreachable_topo_candidates"], [platform_config.NCCL_DEFAULT_TOPO_FILE])
 
     def test_the_host_check_pod_reaches_every_tree_a_topology_file_can_live_in(self) -> None:
         manifest = platform_config.pod_manifest("audit", {"name": "node-0"}, "image:tag", "pod-0")
@@ -453,29 +374,21 @@ class NcclTopoFileTests(unittest.TestCase):
                 self.assertEqual(volumes[mount["name"]], path[len("/host") :])
                 (root / path[len("/host/") :]).mkdir(parents=True, exist_ok=True)
             write_bare_metal_identity(root)
-            report = collect(root)
-            self.assertEqual(report["nccl"]["topo_candidates_unreachable"], [])
+            self.assertEqual(collect(root)["nccl"]["topo_candidates_unreachable"], [])
 
-    def test_a_nonstandard_name_in_etc_nccl_is_found_by_the_glob(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            write(root / "etc/nccl/site-fabric.xml", '<system version="1"/>\n')
-            write_bare_metal(root)
-            report = collect(root)
-            self.assertEqual(report["nccl"]["topo_files_readable"], ["/etc/nccl/site-fabric.xml"])
-
-    def test_the_host_read_records_size_digest_and_xml_shape(self) -> None:
+    def test_host_glob_and_digest_and_dangling_declaration(self) -> None:
         body = '<system version="1"/>\n'
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            write(root / "etc/nccl/topo.xml", body)
+            write(root / "etc/nccl/site-fabric.xml", body)
             write_bare_metal(root)
-            evidence = collect(root)["nccl"]["topo_file_evidence"]["/etc/nccl/topo.xml"]
+            report = collect(root)
+            self.assertEqual(report["nccl"]["topo_files_readable"], ["/etc/nccl/site-fabric.xml"])
+            evidence = report["nccl"]["topo_file_evidence"]["/etc/nccl/site-fabric.xml"]
             self.assertEqual(evidence["size"], len(body))
             self.assertEqual(evidence["sha256"], hashlib.sha256(body.encode()).hexdigest())
             self.assertIs(evidence["xml_ok"], True)
 
-    def test_a_declaration_pointing_at_nothing_is_not_applicable_not_a_failure(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             write_bare_metal(root)
@@ -483,522 +396,232 @@ class NcclTopoFileTests(unittest.TestCase):
             report = collect(root, env={"NCCL_TOPO_FILE": "/etc/nccl/removed-last-week.xml"})
             self.assertEqual(report["nccl"]["topo_file_declared"], "/etc/nccl/removed-last-week.xml")
             self.assertEqual(report["nccl"]["topo_files_readable"], [])
-            result = platform_config.summarize_nccl_topo_file(
-                reports=[report],
-                container={"available": True, "topo_file_env": "", "topo_files_readable": [], "completed": True},
-                errors=[],
-            )
-            self.assertEqual(result["status"], "not_applicable")
+            self.assertEqual(self._summarize([report])["status"], "not_applicable")
 
-    def test_a_shadowed_file_at_the_right_path_fails(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            report = self._host_with_topo_file(root, {"NCCL_TOPO_FILE": "/etc/nccl/topo.xml"})
-            result = platform_config.summarize_nccl_topo_file(
-                reports=[report],
-                container={
-                    "available": True,
-                    "topo_file_env": "/etc/nccl/topo.xml",
-                    "topo_files_readable": ["/etc/nccl/topo.xml"],
-                    "topo_file_evidence": {
-                        "/etc/nccl/topo.xml": {"size": 64, "sha256": "0" * 64, "xml": "ok"},
-                    },
-                    "completed": True,
-                },
-                errors=[],
-            )
-            self.assertEqual(result["status"], "fail")
-            self.assertNotEqual(
-                result["host_topo_file_evidence"]["/etc/nccl/topo.xml"]["sha256"],
-                "0" * 64,
-            )
-
-    def test_per_node_topology_files_are_not_a_shadowed_mount(self) -> None:
+    def test_shadowed_and_per_node_digest_matching(self) -> None:
+        env = {"NCCL_TOPO_FILE": "/etc/nccl/topo.xml"}
         with tempfile.TemporaryDirectory() as tmp_a, tempfile.TemporaryDirectory() as tmp_b:
             root_a, root_b = Path(tmp_a), Path(tmp_b)
-            env = {"NCCL_TOPO_FILE": "/etc/nccl/topo.xml"}
             write(root_a / "etc/nccl/topo.xml", '<system version="1"><cpu numaid="0"/></system>\n')
-            write(root_b / "etc/nccl/topo.xml", '<system version="1"><cpu numaid="1"/></system>\n')
             write_bare_metal(root_a)
             write_bare_metal(root_b)
-            report_a, report_b = collect(root_a, env=env), collect(root_b, env=env)
-            digests = [
-                report["nccl"]["topo_file_evidence"]["/etc/nccl/topo.xml"]["sha256"]
-                for report in (report_a, report_b)
-            ]
+            report_a = collect(root_a, env=env)
+            report_b_empty = collect(root_b, env=env)
+
+            shadowed_single = self._summarize([report_a], {
+                "topo_file_env": "/etc/nccl/topo.xml",
+                "topo_files_readable": ["/etc/nccl/topo.xml"],
+                "topo_file_evidence": {"/etc/nccl/topo.xml": {"size": 64, "sha256": "0" * 64, "xml": "ok"}},
+            })
+            self.assertEqual(shadowed_single["status"], "fail")
+            self.assertNotEqual(shadowed_single["host_topo_file_evidence"]["/etc/nccl/topo.xml"]["sha256"], "0" * 64)
+
+            withdrawn = self._summarize([report_a, report_b_empty], {
+                "topo_file_env": "/etc/nccl/topo.xml",
+                "topo_files_readable": ["/etc/nccl/topo.xml"],
+                "topo_file_evidence": {"/etc/nccl/topo.xml": {"size": 64, "sha256": "0" * 64, "xml": "ok"}},
+            })
+            self.assertEqual(withdrawn["status"], "pass")
+
+            write(root_b / "etc/nccl/topo.xml", '<system version="1"><cpu numaid="1"/></system>\n')
+            report_b = collect(root_b, env=env)
+            digests = [r["nccl"]["topo_file_evidence"]["/etc/nccl/topo.xml"]["sha256"] for r in (report_a, report_b)]
             self.assertNotEqual(digests[0], digests[1])
-            result = platform_config.summarize_nccl_topo_file(
-                reports=[report_a, report_b],
-                container={
-                    "available": True,
-                    "topo_file_env": "/etc/nccl/topo.xml",
-                    "topo_files_readable": ["/etc/nccl/topo.xml"],
-                    "topo_file_evidence": {
-                        "/etc/nccl/topo.xml": {"size": 46, "sha256": digests[0], "xml": "ok"},
-                    },
-                    "completed": True,
-                },
-                errors=[],
-            )
-            self.assertEqual(result["status"], "pass")
-            self.assertEqual(result["failures"], [])
-            self.assertEqual(sorted(result["host_topo_file_digests"]), sorted(digests))
 
-    def test_content_no_checked_node_published_is_still_shadowed(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_a, tempfile.TemporaryDirectory() as tmp_b:
-            root_a, root_b = Path(tmp_a), Path(tmp_b)
-            env = {"NCCL_TOPO_FILE": "/etc/nccl/topo.xml"}
-            write(root_a / "etc/nccl/topo.xml", '<system version="1"><cpu numaid="0"/></system>\n')
-            write(root_b / "etc/nccl/topo.xml", '<system version="1"><cpu numaid="1"/></system>\n')
-            write_bare_metal(root_a)
-            write_bare_metal(root_b)
-            result = platform_config.summarize_nccl_topo_file(
-                reports=[collect(root_a, env=env), collect(root_b, env=env)],
-                container={
-                    "available": True,
-                    "topo_file_env": "/etc/nccl/topo.xml",
-                    "topo_files_readable": ["/etc/nccl/topo.xml"],
-                    "topo_file_evidence": {
-                        "/etc/nccl/topo.xml": {"size": 64, "sha256": "0" * 64, "xml": "ok"},
-                    },
-                    "completed": True,
-                },
-                errors=[],
-            )
-            self.assertEqual(result["status"], "fail")
+            per_node = self._summarize([report_a, report_b], {
+                "topo_file_env": "/etc/nccl/topo.xml",
+                "topo_files_readable": ["/etc/nccl/topo.xml"],
+                "topo_file_evidence": {"/etc/nccl/topo.xml": {"size": 46, "sha256": digests[0], "xml": "ok"}},
+            })
+            self.assertEqual((per_node["status"], per_node["failures"]), ("pass", []))
+            self.assertEqual(sorted(per_node["host_topo_file_digests"]), sorted(digests))
 
-    def test_a_node_that_published_no_digest_withdraws_the_shadow_claim(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_a, tempfile.TemporaryDirectory() as tmp_b:
-            root_a, root_b = Path(tmp_a), Path(tmp_b)
-            env = {"NCCL_TOPO_FILE": "/etc/nccl/topo.xml"}
-            write(root_a / "etc/nccl/topo.xml", '<system version="1"><cpu numaid="0"/></system>\n')
-            write_bare_metal(root_a)
-            write_bare_metal(root_b)
-            result = platform_config.summarize_nccl_topo_file(
-                reports=[collect(root_a, env=env), collect(root_b, env=env)],
-                container={
-                    "available": True,
-                    "topo_file_env": "/etc/nccl/topo.xml",
-                    "topo_files_readable": ["/etc/nccl/topo.xml"],
-                    "topo_file_evidence": {
-                        "/etc/nccl/topo.xml": {"size": 64, "sha256": "0" * 64, "xml": "ok"},
-                    },
-                    "completed": True,
-                },
-                errors=[],
-            )
-            self.assertEqual(result["status"], "pass")
+            shadowed_multi = self._summarize([report_a, report_b], {
+                "topo_file_env": "/etc/nccl/topo.xml",
+                "topo_files_readable": ["/etc/nccl/topo.xml"],
+                "topo_file_evidence": {"/etc/nccl/topo.xml": {"size": 64, "sha256": "0" * 64, "xml": "ok"}},
+            })
+            self.assertEqual(shadowed_multi["status"], "fail")
 
     def test_an_empty_or_unparseable_file_in_the_container_fails(self) -> None:
-        for evidence, label in (
-            ({"size": 0, "xml": "bad"}, "empty"),
-            ({"size": 120, "xml": "bad"}, "not XML"),
-        ):
-            with self.subTest(case=label):
-                with tempfile.TemporaryDirectory() as tmp:
-                    root = Path(tmp)
-                    report = self._host_with_topo_file(root, {"NCCL_TOPO_FILE": "/etc/nccl/topo.xml"})
-                    result = platform_config.summarize_nccl_topo_file(
-                        reports=[report],
-                        container={
-                            "available": True,
-                            "topo_file_env": "/etc/nccl/topo.xml",
-                            "topo_files_readable": ["/etc/nccl/topo.xml"],
-                            "topo_file_evidence": {"/etc/nccl/topo.xml": evidence},
-                            "completed": True,
-                        },
-                        errors=[],
-                    )
+        with tempfile.TemporaryDirectory() as tmp:
+            report = self._host_with_topo_file(Path(tmp), {"NCCL_TOPO_FILE": "/etc/nccl/topo.xml"})
+            for evidence, label in (({"size": 0, "xml": "bad"}, "empty"), ({"size": 120, "xml": "bad"}, "not XML")):
+                with self.subTest(case=label):
+                    result = self._summarize([report], {
+                        "topo_file_env": "/etc/nccl/topo.xml",
+                        "topo_files_readable": ["/etc/nccl/topo.xml"],
+                        "topo_file_evidence": {"/etc/nccl/topo.xml": evidence},
+                    })
                     self.assertEqual(result["status"], "fail")
 
-    def test_a_launcher_that_drops_the_job_environment_fails(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            report = self._host_with_topo_file(root, {"NCCL_TOPO_FILE": "/etc/nccl/topo.xml"})
-            result = platform_config.summarize_nccl_topo_file(
-                reports=[report],
-                container={
-                    "available": True,
-                    "topo_file_env": "",
-                    "topo_file_conf": "/etc/nccl/topo.xml",
-                    "topo_files_readable": ["/etc/nccl/topo.xml"],
-                    "completed": True,
-                },
-                errors=[],
-            )
-            self.assertEqual(result["status"], "fail")
-            self.assertEqual(result["host_topo_file_env"], "/etc/nccl/topo.xml")
+    def test_container_topology_resolution_matrix(self) -> None:
+        topo = "/etc/nccl/topo.xml"
+        default_topo = platform_config.NCCL_DEFAULT_TOPO_FILE
+        cases = (
+            ("dropped_job_env", {"NCCL_TOPO_FILE": topo}, None, {"topo_file_conf": topo, "topo_files_readable": [topo]}, "fail", None, None),
+            ("resolved_from_env", {"NCCL_TOPO_FILE": topo}, None, {"topo_file_env": topo, "topo_files_readable": [topo]}, "pass", None, None),
+            ("resolved_from_conf", {}, f"NCCL_TOPO_FILE={topo}\n", {"topo_file_conf": topo, "topo_files_readable": [topo]}, "pass", platform_config.TOPO_SOURCE_CONF, topo),
+            ("conf_not_mounted", {"NCCL_TOPO_FILE": topo}, None, {"topo_file_conf": topo, "topo_files_readable": []}, "fail", platform_config.TOPO_SOURCE_CONF, topo),
+            ("env_not_mounted", {"NCCL_TOPO_FILE": topo}, None, {"topo_file_env": topo, "topo_files_readable": []}, "fail", platform_config.TOPO_SOURCE_ENV, topo),
+            ("env_not_propagated", {"NCCL_TOPO_FILE": topo}, None, {"topo_files_readable": []}, "fail", "", ""),
+            ("default_path", {}, None, {"topo_file_conf": "", "topo_files_readable": [default_topo]}, "pass", platform_config.TOPO_SOURCE_DEFAULT, default_topo),
+            ("unmatched_readable_only", {"NCCL_TOPO_FILE": topo}, None, {"topo_file_conf": "", "topo_files_readable": [f"{topo}.bak"]}, "fail", None, None),
+        )
+        for label, host_env, nccl_conf, container, status, source, resolved in cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                if nccl_conf is not None:
+                    write(root / "etc/nccl.conf", nccl_conf)
+                report = self._host_with_topo_file(root, host_env)
+                if label == "resolved_from_env":
+                    self.assertEqual(report["nccl"]["topo_files_readable"], [topo])
+                if label == "resolved_from_conf":
+                    self.assertEqual(report["nccl"]["topo_file_env"], "")
+                result = self._summarize([report], container)
+                self.assertEqual(result["status"], status)
+                if label == "dropped_job_env":
+                    self.assertEqual(result["host_topo_file_env"], topo)
+                if source is not None:
+                    self.assertEqual(result["container_topo_file_source"], source)
+                    self.assertEqual(result["container_topo_file"], resolved)
 
-    def test_container_that_resolves_the_file_passes(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            report = self._host_with_topo_file(root, {"NCCL_TOPO_FILE": "/etc/nccl/topo.xml"})
-            self.assertEqual(report["nccl"]["topo_files_readable"], ["/etc/nccl/topo.xml"])
-            result = platform_config.summarize_nccl_topo_file(
-                reports=[report],
-                container={
-                    "available": True,
-                    "topo_file_env": "/etc/nccl/topo.xml",
-                    "topo_files_readable": ["/etc/nccl/topo.xml"],
-                    "completed": True,
-                },
-                errors=[],
-            )
-            self.assertEqual(result["status"], "pass")
-
-    def test_container_that_declares_the_file_only_in_nccl_conf_passes(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            write(root / "etc/nccl.conf", "NCCL_TOPO_FILE=/etc/nccl/topo.xml\n")
-            report = self._host_with_topo_file(root, {})
-            self.assertEqual(report["nccl"]["topo_file_env"], "")
-            result = platform_config.summarize_nccl_topo_file(
-                reports=[report],
-                container={
-                    "available": True,
-                    "topo_file_env": "",
-                    "topo_file_conf": "/etc/nccl/topo.xml",
-                    "topo_files_readable": ["/etc/nccl/topo.xml"],
-                    "completed": True,
-                },
-                errors=[],
-            )
-            self.assertEqual(result["status"], "pass")
-            self.assertEqual(result["container_topo_file_source"], platform_config.TOPO_SOURCE_CONF)
-            self.assertEqual(result["container_topo_file"], "/etc/nccl/topo.xml")
-
-    def test_conf_declared_file_that_is_not_mounted_still_fails(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            report = self._host_with_topo_file(root, {"NCCL_TOPO_FILE": "/etc/nccl/topo.xml"})
-            result = platform_config.summarize_nccl_topo_file(
-                reports=[report],
-                container={
-                    "available": True,
-                    "topo_file_env": "",
-                    "topo_file_conf": "/etc/nccl/topo.xml",
-                    "topo_files_readable": [],
-                    "completed": True,
-                },
-                errors=[],
-            )
-            self.assertEqual(result["status"], "fail")
-            self.assertEqual(result["container_topo_file_source"], platform_config.TOPO_SOURCE_CONF)
-            self.assertEqual(result["container_topo_file"], "/etc/nccl/topo.xml")
-
-    def test_env_propagated_but_file_not_mounted_fails(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            report = self._host_with_topo_file(root, {"NCCL_TOPO_FILE": "/etc/nccl/topo.xml"})
-            result = platform_config.summarize_nccl_topo_file(
-                reports=[report],
-                container={
-                    "available": True,
-                    "topo_file_env": "/etc/nccl/topo.xml",
-                    "topo_files_readable": [],
-                    "completed": True,
-                },
-                errors=[],
-            )
-            self.assertEqual(result["status"], "fail")
-            self.assertEqual(result["container_topo_file_source"], platform_config.TOPO_SOURCE_ENV)
-            self.assertEqual(result["container_topo_file"], "/etc/nccl/topo.xml")
-
-    def test_env_not_propagated_fails(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            report = self._host_with_topo_file(root, {"NCCL_TOPO_FILE": "/etc/nccl/topo.xml"})
-            result = platform_config.summarize_nccl_topo_file(
-                reports=[report],
-                container={"available": True, "topo_file_env": "", "topo_files_readable": [], "completed": True},
-                errors=[],
-            )
-            self.assertEqual(result["status"], "fail")
-
-            self.assertEqual(result["container_topo_file_source"], "")
-            self.assertEqual(result["container_topo_file"], "")
-
-    def test_container_resolves_the_nccl_built_in_default_path(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            report = self._host_with_topo_file(root, {})
-            result = platform_config.summarize_nccl_topo_file(
-                reports=[report],
-                container={
-                    "available": True,
-                    "topo_file_env": "",
-                    "topo_file_conf": "",
-                    "topo_files_readable": [platform_config.NCCL_DEFAULT_TOPO_FILE],
-                    "completed": True,
-                },
-                errors=[],
-            )
-            self.assertEqual(result["status"], "pass")
-            self.assertEqual(result["container_topo_file_source"], platform_config.TOPO_SOURCE_DEFAULT)
-            self.assertEqual(result["container_topo_file"], platform_config.NCCL_DEFAULT_TOPO_FILE)
-
-    def test_no_declaration_and_no_default_path_still_fails(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            report = self._host_with_topo_file(root, {"NCCL_TOPO_FILE": "/etc/nccl/topo.xml"})
-            result = platform_config.summarize_nccl_topo_file(
-                reports=[report],
-                container={
-                    "available": True,
-                    "topo_file_env": "",
-                    "topo_file_conf": "",
-                    "topo_files_readable": ["/etc/nccl/topo.xml.bak"],
-                    "completed": True,
-                },
-                errors=[],
-            )
-            self.assertEqual(result["status"], "fail")
-
-    def test_no_host_checked_is_unknown_not_absent_topology(self) -> None:
-        result = platform_config.summarize_nccl_topo_file(
+    def test_missing_vantage_is_unknown_not_fail(self) -> None:
+        no_hosts = platform_config.summarize_nccl_topo_file(
             reports=[],
             container={"available": False, "reason": "no host was checked"},
             errors=["all node check pods failed"],
         )
-        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(no_hosts["status"], "unknown")
 
-    def test_no_container_vantage_is_unknown_not_fail(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            report = self._host_with_topo_file(root, {"NCCL_TOPO_FILE": "/etc/nccl/topo.xml"})
+            report = self._host_with_topo_file(Path(tmp), {"NCCL_TOPO_FILE": "/etc/nccl/topo.xml"})
             reason = "no container launcher vantage on the k8s harness"
             result = platform_config.summarize_nccl_topo_file(
-                reports=[report],
-                container={"available": False, "reason": reason},
-                errors=[],
+                reports=[report], container={"available": False, "reason": reason}, errors=[]
             )
             self.assertEqual(result["status"], "unknown")
-
             self.assertIn(reason, result["message"])
 
-    def test_topo_file_declared_in_nccl_conf_is_read(self) -> None:
+    def test_topo_file_declared_in_nccl_conf_and_enroot_mount_hook_are_read(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             write(root / "etc/nccl.conf", "# site defaults\nNCCL_TOPO_FILE=/etc/nccl/topo.xml\n")
-            write(root / "etc/nccl/topo.xml", "<system version=\"1\"/>\n")
+            write(root / "etc/nccl/topo.xml", '<system version="1"/>\n')
+            write(root / "etc/enroot/mounts.d/10-nccl.fstab", "/etc/nccl/topo.xml /etc/nccl/topo.xml none bind\n")
             write_bare_metal(root)
             report = collect(root)
             self.assertEqual(report["nccl"]["topo_file_declared"], "/etc/nccl/topo.xml")
             self.assertTrue(report["nccl"]["declared_topo_file_readable"])
+            self.assertEqual(report["nccl"]["enroot"]["files_mentioning_topology"], ["/etc/enroot/mounts.d/10-nccl.fstab"])
 
-    def test_enroot_hook_that_mounts_the_topology_file_is_recorded(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            write_bare_metal(root)
-            write(root / "etc/enroot/mounts.d/10-nccl.fstab", "/etc/nccl/topo.xml /etc/nccl/topo.xml none bind\n")
-            report = collect(root)
-            self.assertEqual(
-                report["nccl"]["enroot"]["files_mentioning_topology"],
-                ["/etc/enroot/mounts.d/10-nccl.fstab"],
-            )
+    def test_unreadable_enroot_and_stat_errors_degrade_gracefully(self) -> None:
+        for method, err in (("rglob", OSError(errno.EIO, "Input/output error")), ("is_file", OSError(errno.ESTALE, "Stale file handle"))):
+            with self.subTest(enroot_error=method), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                write_bare_metal(root)
+                write(root / "etc/enroot/mounts.d/10-nccl.fstab", "/etc/nccl/topo.xml /etc/nccl/topo.xml none bind\n")
+                write(root / "etc/nccl/topo.xml", "<system></system>\n")
+                with mock.patch.object(Path, method, side_effect=err):
+                    report = collect(root, env={"NCCL_TOPO_FILE": "/etc/nccl/topo.xml"})
+                self.assertEqual(report["nccl"]["enroot"]["present_paths"], ["/etc/enroot/mounts.d"])
+                self.assertEqual(sorted(report["summaries"]), ["arm_smmu_virtualization", "vm_iommu"])
+                if method == "rglob":
+                    self.assertEqual(report["nccl"]["enroot"]["files_mentioning_topology"], [])
+                    self.assertEqual(report["nccl"]["topo_file_declared"], "/etc/nccl/topo.xml")
+                    self.assertTrue(report["nccl"]["declared_topo_file_readable"])
 
-    def test_an_unreadable_enroot_tree_costs_one_field_not_every_check(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            write_bare_metal(root)
-            write(root / "etc/enroot/mounts.d/10-nccl.fstab", "/etc/nccl/topo.xml /etc/nccl/topo.xml none bind\n")
-            write(root / "etc/nccl/topo.xml", "<system></system>\n")
-
-            def raising_rglob(self, pattern):
-                raise OSError(errno.EIO, "Input/output error")
-
-            with mock.patch.object(Path, "rglob", raising_rglob):
-                report = collect(root, env={"NCCL_TOPO_FILE": "/etc/nccl/topo.xml"})
-
-            self.assertEqual(report["nccl"]["enroot"]["files_mentioning_topology"], [])
-            self.assertEqual(report["nccl"]["enroot"]["present_paths"], ["/etc/enroot/mounts.d"])
-
-            self.assertEqual(report["nccl"]["topo_file_declared"], "/etc/nccl/topo.xml")
-            self.assertTrue(report["nccl"]["declared_topo_file_readable"])
-            self.assertEqual(sorted(report["summaries"]), ["arm_smmu_virtualization", "vm_iommu"])
-
-    def test_an_enroot_entry_that_cannot_be_stat_ed_costs_one_field(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            write_bare_metal(root)
-            write(root / "etc/enroot/mounts.d/10-nccl.fstab", "/etc/nccl/topo.xml /etc/nccl/topo.xml none bind\n")
-
-            def raising_is_file(self):
-                raise OSError(errno.ESTALE, "Stale file handle")
-
-            with mock.patch.object(Path, "is_file", raising_is_file):
-                report = collect(root)
-
-            self.assertEqual(report["nccl"]["enroot"]["present_paths"], ["/etc/enroot/mounts.d"])
-            self.assertEqual(sorted(report["summaries"]), ["arm_smmu_virtualization", "vm_iommu"])
-
-    def test_an_entry_that_cannot_be_stat_ed_is_unreachable_not_absent(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            write_bare_metal(root)
-            write(root / "etc/nccl/topo.xml", "<system version=\"1\"/>\n")
-
-            def raising_is_file(self):
-                raise OSError(errno.ESTALE, "Stale file handle")
-
-            with mock.patch.object(Path, "is_file", raising_is_file):
-                self.assertEqual(
-                    platform_config.glob_topo_files(root),
-                    ["/etc/nccl/topo.xml"],
-                )
-                report = collect(root)
-
-            self.assertEqual(sorted(report["summaries"]), ["arm_smmu_virtualization", "vm_iommu"])
-            self.assertEqual(report["nccl"]["topo_files_readable"], [])
-            self.assertIn("/etc/nccl/topo.xml", report["nccl"]["topo_candidates_unreachable"])
-
-            result = platform_config.summarize_nccl_topo_file(
-                reports=[report],
-                container={"available": True, "topo_file_env": "", "topo_files_readable": [], "completed": True},
-                errors=[],
-            )
-            self.assertEqual(result["status"], "unknown")
-
-    def test_a_tree_that_cannot_be_stat_ed_is_unreachable_not_absent(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            write_bare_metal(root)
-
-            def raising_is_dir(self):
-                raise OSError(errno.EACCES, "Permission denied")
-
-            with mock.patch.object(Path, "is_dir", raising_is_dir):
-                report = collect(root)
-
-            self.assertIn(
-                platform_config.NCCL_DEFAULT_TOPO_FILE,
-                report["nccl"]["topo_candidates_unreachable"],
-            )
-            result = platform_config.summarize_nccl_topo_file(
-                reports=[report],
-                container={"available": True, "topo_file_env": "", "topo_files_readable": [], "completed": True},
-                errors=[],
-            )
-            self.assertEqual(result["status"], "unknown")
+        for method, err, write_topo, expected_unreachable in (
+            ("is_file", OSError(errno.ESTALE, "Stale file handle"), True, "/etc/nccl/topo.xml"),
+            ("is_dir", OSError(errno.EACCES, "Permission denied"), False, platform_config.NCCL_DEFAULT_TOPO_FILE),
+        ):
+            with self.subTest(topo_stat_error=method), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                write_bare_metal(root)
+                if write_topo:
+                    write(root / "etc/nccl/topo.xml", '<system version="1"/>\n')
+                with mock.patch.object(Path, method, side_effect=err):
+                    if method == "is_file":
+                        self.assertEqual(platform_config.glob_topo_files(root), ["/etc/nccl/topo.xml"])
+                    report = collect(root)
+                self.assertEqual(sorted(report["summaries"]), ["arm_smmu_virtualization", "vm_iommu"])
+                self.assertIn(expected_unreachable, report["nccl"]["topo_candidates_unreachable"])
+                self.assertEqual(self._summarize([report])["status"], "unknown")
 
 class ContainerCheckTests(unittest.TestCase):
-    def test_check_script_runs_in_a_real_shell_and_reports_a_readable_file(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            topo = Path(tmp) / "topo.xml"
-            topo.write_text("<system version=\"1\"/>\n")
-            script = platform_config.container_check_script([str(topo)])
-            proc = subprocess.run(
-                ["/bin/sh", "-c", script],
-                stdout=subprocess.PIPE,
-                text=True,
-                env={"NCCL_TOPO_FILE": str(topo), "PATH": "/usr/bin:/bin"},
-                check=True,
-            )
-            parsed = platform_config.parse_container_check(proc.stdout)
-            self.assertTrue(parsed["completed"])
-            self.assertEqual(parsed["topo_file_env"], str(topo))
-            self.assertEqual(parsed["topo_files_readable"], [str(topo)])
-
-    def test_check_script_reads_the_topology_file_declared_only_in_nccl_conf(self) -> None:
-        for conf_body, label in (
-            ("NCCL_TOPO_FILE={path}\n", "plain"),
-            ('NCCL_TOPO_FILE="{path}"\n', "double quoted"),
-            ("NCCL_TOPO_FILE = {path}   # site topology\n", "spaced and commented"),
-            ("NCCL_DEBUG=INFO\nNCCL_TOPO_FILE={path}\n", "after another key"),
-        ):
-            with self.subTest(conf=label):
-                with tempfile.TemporaryDirectory() as tmp:
-                    topo = Path(tmp) / "topo.xml"
-                    topo.write_text("<system version=\"1\"/>\n")
-                    conf = Path(tmp) / "nccl.conf"
-                    conf.write_text(conf_body.format(path=topo))
-                    script = platform_config.container_check_script([], conf_path=str(conf))
-                    proc = subprocess.run(
-                        ["/bin/sh", "-c", script],
-                        stdout=subprocess.PIPE,
-                        text=True,
-                        env={"PATH": "/usr/bin:/bin"},
-                        check=True,
-                    )
-                    parsed = platform_config.parse_container_check(proc.stdout)
-                    self.assertEqual(parsed["topo_file_env"], "")
-                    self.assertEqual(parsed["topo_file_conf"], str(topo))
-                    self.assertEqual(parsed["topo_files_readable"], [str(topo)])
-
-    def test_shell_and_python_agree_on_the_conf_value(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            topo = Path(tmp) / "topo.xml"
-            topo.write_text("<system version=\"1\"/>\n")
-            body = f'NCCL_TOPO_FILE = "{topo}"  # site topology\n'
-            conf = Path(tmp) / "nccl.conf"
-            conf.write_text(body)
-            script = platform_config.container_check_script([], conf_path=str(conf))
-            proc = subprocess.run(
-                ["/bin/sh", "-c", script], stdout=subprocess.PIPE, text=True,
-                env={"PATH": "/usr/bin:/bin"}, check=True,
-            )
-            from_shell = platform_config.parse_container_check(proc.stdout)["topo_file_conf"]
-            from_python = platform_config.parse_nccl_conf(body)["NCCL_TOPO_FILE"]
-            self.assertEqual(from_shell, from_python)
-
-    def test_check_script_reports_a_missing_mount(self) -> None:
-        script = platform_config.container_check_script(["/etc/nccl/topo.xml"])
+    @staticmethod
+    def _run_script(candidates: list[str], *, env: dict[str, str] | None = None, conf_path: str | None = None) -> dict:
+        kwargs = {"conf_path": conf_path} if conf_path is not None else {}
+        script = platform_config.container_check_script(candidates, **kwargs)
         proc = subprocess.run(
             ["/bin/sh", "-c", script],
             stdout=subprocess.PIPE,
             text=True,
-            env={"NCCL_TOPO_FILE": "/etc/nccl/topo.xml", "PATH": "/usr/bin:/bin"},
+            env={"PATH": "/usr/bin:/bin", **(env or {})},
             check=True,
         )
-        parsed = platform_config.parse_container_check(proc.stdout)
-        self.assertTrue(parsed["completed"])
-        self.assertEqual(parsed["topo_file_env"], "/etc/nccl/topo.xml")
-        self.assertEqual(parsed["topo_files_readable"], [])
+        return platform_config.parse_container_check(proc.stdout)
 
-    def test_the_shell_and_the_host_reader_agree_on_size_and_digest(self) -> None:
-        body = '<system version="1"><cpu numaid="0"/></system>\n'
+    def test_check_script_reports_readable_and_missing_mounts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             topo = Path(tmp) / "topo.xml"
-            topo.write_text(body)
-            script = platform_config.container_check_script([str(topo)])
-            proc = subprocess.run(
-                ["/bin/sh", "-c", script],
-                stdout=subprocess.PIPE,
-                text=True,
-                env={"PATH": "/usr/bin:/bin", "NCCL_DEBUG": "INFO"},
-                check=True,
-            )
-            parsed = platform_config.parse_container_check(proc.stdout)
-            seen = parsed["topo_file_evidence"][str(topo)]
-            host = platform_config.describe_topo_file(topo)
-            self.assertEqual(seen["size"], host["size"])
-            self.assertEqual(seen["xml"], "ok")
+            topo.write_text('<system version="1"/>\n')
+            parsed = self._run_script([str(topo)], env={"NCCL_TOPO_FILE": str(topo)})
+            self.assertTrue(parsed["completed"])
+            self.assertEqual(parsed["topo_file_env"], str(topo))
+            self.assertEqual(parsed["topo_files_readable"], [str(topo)])
+
+        missing = self._run_script(["/etc/nccl/topo.xml"], env={"NCCL_TOPO_FILE": "/etc/nccl/topo.xml"})
+        self.assertTrue(missing["completed"])
+        self.assertEqual(missing["topo_file_env"], "/etc/nccl/topo.xml")
+        self.assertEqual(missing["topo_files_readable"], [])
+
+        self.assertTrue(self._run_script([])["completed"])
+
+    def test_check_script_reads_nccl_conf_and_agrees_with_python(self) -> None:
+        for conf_body, label in (
+            ("NCCL_TOPO_FILE={path}\n", "plain"),
+            ('NCCL_TOPO_FILE="{path}"\n', "double quoted"),
+            ("NCCL_TOPO_FILE = {path}   # site topology\n", "spaced and commented"),
+            ('NCCL_TOPO_FILE = "{path}"  # site topology\n', "quoted spaced commented"),
+            ("NCCL_DEBUG=INFO\nNCCL_TOPO_FILE={path}\n", "after another key"),
+        ):
+            with self.subTest(conf=label), tempfile.TemporaryDirectory() as tmp:
+                topo = Path(tmp) / "topo.xml"
+                topo.write_text('<system version="1"/>\n')
+                body = conf_body.format(path=topo)
+                conf = Path(tmp) / "nccl.conf"
+                conf.write_text(body)
+                parsed = self._run_script([], conf_path=str(conf))
+                self.assertEqual(parsed["topo_file_env"], "")
+                self.assertEqual(parsed["topo_file_conf"], str(topo))
+                self.assertEqual(parsed["topo_files_readable"], [str(topo)])
+                self.assertEqual(parsed["topo_file_conf"], platform_config.parse_nccl_conf(body)["NCCL_TOPO_FILE"])
+
+    def test_shell_and_host_reader_agree_on_xml_size_and_digest(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            good = Path(tmp) / "topo.xml"
+            good.write_text('<system version="1"><cpu numaid="0"/></system>\n')
+            parsed = self._run_script([str(good)], env={"NCCL_DEBUG": "INFO"})
+            seen = parsed["topo_file_evidence"][str(good)]
+            host = platform_config.describe_topo_file(good)
+            self.assertEqual((seen["size"], seen["xml"]), (host["size"], "ok"))
             if "sha256" in seen:
                 self.assertEqual(seen["sha256"], host["sha256"])
             self.assertEqual(parsed["nccl_env"]["NCCL_DEBUG"], "INFO")
 
-    def test_the_shell_reports_a_file_that_is_not_xml_as_bad(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            topo = Path(tmp) / "topo.xml"
-            topo.write_text("this is not xml\n")
-            script = platform_config.container_check_script([str(topo)])
-            proc = subprocess.run(
-                ["/bin/sh", "-c", script], stdout=subprocess.PIPE, text=True,
-                env={"PATH": "/usr/bin:/bin"}, check=True,
-            )
-            parsed = platform_config.parse_container_check(proc.stdout)
-            self.assertEqual(parsed["topo_file_evidence"][str(topo)]["xml"], "bad")
-            self.assertIs(platform_config.describe_topo_file(topo)["xml_ok"], False)
+            bad = Path(tmp) / "bad.xml"
+            bad.write_text("this is not xml\n")
+            parsed_bad = self._run_script([str(bad)])
+            self.assertEqual(parsed_bad["topo_file_evidence"][str(bad)]["xml"], "bad")
+            self.assertIs(platform_config.describe_topo_file(bad)["xml_ok"], False)
 
     def test_a_launch_that_never_ran_is_no_vantage_not_a_missing_mount(self) -> None:
         def runner(command, **kwargs):
             raise OSError(errno.EAGAIN, "Resource temporarily unavailable")
 
         result = platform_config.run_container_check(
-            harness="slurm",
-            env={"SLURM_JOB_ID": "42"},
-            candidates=["/etc/nccl/topo.xml"],
-            runner=runner,
+            harness="slurm", env={"SLURM_JOB_ID": "42"}, candidates=["/etc/nccl/topo.xml"], runner=runner
         )
         self.assertIs(result["available"], False)
 
@@ -1006,9 +629,7 @@ class ContainerCheckTests(unittest.TestCase):
             root = Path(tmp)
             write(root / "etc/nccl/topo.xml", '<system version="1"/>\n')
             write_bare_metal(root)
-            summary = platform_config.summarize_nccl_topo_file(
-                reports=[collect(root)], container=result, errors=[]
-            )
+            summary = platform_config.summarize_nccl_topo_file(reports=[collect(root)], container=result, errors=[])
             self.assertEqual(summary["status"], "unknown")
 
     def test_candidate_with_shell_metacharacters_is_dropped(self) -> None:
@@ -1016,81 +637,49 @@ class ContainerCheckTests(unittest.TestCase):
         self.assertNotIn("pwned", script)
         subprocess.run(["/bin/sh", "-n", "-c", script], check=True)
 
-    def test_no_usable_candidate_still_emits_valid_shell(self) -> None:
-        script = platform_config.container_check_script([])
-        proc = subprocess.run(
-            ["/bin/sh", "-c", script],
-            stdout=subprocess.PIPE,
-            text=True,
-            env={"PATH": "/usr/bin:/bin"},
-            check=True,
-        )
-        self.assertTrue(platform_config.parse_container_check(proc.stdout)["completed"])
-
-    def test_container_check_is_skipped_off_slurm(self) -> None:
-        result = platform_config.run_container_check(
-            harness="k8s", env={}, candidates=["/etc/nccl/topo.xml"], runner=_never_run
-        )
-        self.assertFalse(result["available"])
-        self.assertEqual(result["reason_code"], "no_launcher_on_harness")
-        self.assertEqual(result["harness"], "k8s")
-
-    def test_the_disable_switch_does_not_invent_a_finding_off_slurm(self) -> None:
-        for harness in ("k8s", "standalone"):
-            with self.subTest(harness=harness):
+    def test_container_check_skip_and_disable_paths(self) -> None:
+        for harness, env, reason_code in (
+            ("k8s", {}, "no_launcher_on_harness"),
+            ("k8s", {"CLUSTERMAX_AUDIT_NCCL_CONTAINER_CHECK": "0"}, "no_launcher_on_harness"),
+            ("standalone", {"CLUSTERMAX_AUDIT_NCCL_CONTAINER_CHECK": "0"}, "no_launcher_on_harness"),
+            ("slurm", {"CLUSTERMAX_AUDIT_NCCL_CONTAINER_CHECK": "0", "SLURM_JOB_ID": "1"}, "check_disabled"),
+        ):
+            with self.subTest(harness=harness, env=env):
                 result = platform_config.run_container_check(
-                    harness=harness,
-                    env={"CLUSTERMAX_AUDIT_NCCL_CONTAINER_CHECK": "0"},
-                    candidates=["/etc/nccl/topo.xml"],
-                    runner=_never_run,
+                    harness=harness, env=env, candidates=["/etc/nccl/topo.xml"], runner=_never_run
                 )
                 self.assertFalse(result["available"])
-                self.assertEqual(result["reason_code"], "no_launcher_on_harness")
+                self.assertEqual(result["reason_code"], reason_code)
+                if harness == "k8s" and not env:
+                    self.assertEqual(result["harness"], "k8s")
 
-    def test_container_check_honors_the_disable_switch(self) -> None:
-        result = platform_config.run_container_check(
-            harness="slurm",
-            env={"CLUSTERMAX_AUDIT_NCCL_CONTAINER_CHECK": "0", "SLURM_JOB_ID": "1"},
-            candidates=["/etc/nccl/topo.xml"],
-            runner=_never_run,
-        )
-        self.assertFalse(result["available"])
-        self.assertEqual(result["reason_code"], "check_disabled")
-
-    def test_container_check_uses_pyxis_and_parses_the_worker_output(self) -> None:
+    def test_container_check_uses_pyxis_and_handles_incomplete_worker_output(self) -> None:
         seen: dict[str, list[str]] = {}
 
-        def runner(command, **kwargs):
+        def ok_runner(command, **kwargs):
             seen["command"] = command
             return subprocess.CompletedProcess(
-                command,
-                0,
-                stdout="topo_file_env=/etc/nccl/topo.xml\nreadable=/etc/nccl/topo.xml\ncheck=done\n",
-                stderr="",
+                command, 0, stdout="topo_file_env=/etc/nccl/topo.xml\nreadable=/etc/nccl/topo.xml\ncheck=done\n", stderr=""
             )
 
-        result = platform_config.run_container_check(
+        ok = platform_config.run_container_check(
             harness="slurm",
             env={"SLURM_JOB_ID": "42", "CLUSTERMAX_PYXIS_CHECK_IMAGE": "nvcr.io#nvidia/pytorch:26.04-py3"},
             candidates=["/etc/nccl/topo.xml"],
-            runner=runner,
+            runner=ok_runner,
         )
-        self.assertTrue(result["available"])
-        self.assertEqual(result["topo_files_readable"], ["/etc/nccl/topo.xml"])
+        self.assertTrue(ok["available"])
+        self.assertEqual(ok["topo_files_readable"], ["/etc/nccl/topo.xml"])
         self.assertIn("--container-image=nvcr.io#nvidia/pytorch:26.04-py3", seen["command"])
 
-    def test_incomplete_worker_output_is_not_available(self) -> None:
-        def runner(command, **kwargs):
-            return subprocess.CompletedProcess(command, 1, stdout="", stderr="pyxis: image import failed\n")
-
-        result = platform_config.run_container_check(
+        fail = platform_config.run_container_check(
             harness="slurm",
             env={"SLURM_JOB_ID": "42"},
             candidates=["/etc/nccl/topo.xml"],
-            runner=runner,
+            runner=lambda command, **kwargs: subprocess.CompletedProcess(command, 1, stdout="", stderr="pyxis: image import failed\n"),
         )
-        self.assertFalse(result["available"])
-        self.assertIn("image import failed", result["stderr"])
+        self.assertFalse(fail["available"])
+        self.assertIn("image import failed", fail["stderr"])
 
 class NcclIbQpsTests(unittest.TestCase):
     def _host(self, root: Path, env: dict[str, str], *, rdma: bool = True) -> dict:
@@ -1118,152 +707,83 @@ class NcclIbQpsTests(unittest.TestCase):
             errors=[],
         )
 
-    def test_default_qps_on_a_multi_tier_fabric_warns_and_never_fails(self) -> None:
+    def test_default_qps_fabric_shape_and_threshold_matrix(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            report = self._host(Path(tmp), {})
+        self.assertEqual(report["nccl"]["qps_per_connection"], 1)
+        self.assertEqual(report["nccl"]["rdma"]["fabric"], "InfiniBand")
+
+        cases = (
+            ("multi_tier_topology", dict(node_count=128, fabric_tiers=3), "warning", True, "topology (3 tiers)"),
+            ("single_tier_topology", dict(node_count=128, fabric_tiers=1), "not_applicable", False, "topology (single tier)"),
+            ("below_node_threshold", dict(node_count=8, fabric_tiers=0), "not_applicable", False, "node count (8 <= 64)"),
+            ("above_node_threshold", dict(node_count=128, fabric_tiers=0), "warning", True, "node count (128 > 64)"),
+            ("custom_threshold_above", dict(node_count=40, clos_node_threshold=32), "warning", True, None),
+            ("custom_threshold_below", dict(node_count=40, clos_node_threshold=64), "not_applicable", False, None),
+            ("unknown_size_and_tiers", dict(node_count=0, fabric_tiers=0), "unknown", None, None),
+            ("small_allocation_unknown_tiers", dict(node_count=2, node_count_scope="allocation", fabric_tiers=0), "unknown", False, None),
+            ("small_allocation_known_tiers", dict(node_count=2, node_count_scope="allocation", fabric_tiers=3), "warning", True, "topology (3 tiers)"),
+        )
+        for label, kwargs, status, multi_tier, basis in cases:
+            with self.subTest(case=label):
+                result = self._qps([report], **kwargs)
+                self.assertEqual(result["status"], status)
+                self.assertIs(result["multi_tier"], multi_tier)
+                if basis is not None:
+                    self.assertEqual(result["fabric_shape_basis"], basis)
+                if label == "multi_tier_topology":
+                    self.assertEqual(result["failures"], [])
+                    self.assertEqual(result["warnings"], [result["message"]])
+                if label == "above_node_threshold":
+                    self.assertEqual(result["clos_node_threshold"], 64)
+                if label == "small_allocation_unknown_tiers":
+                    self.assertEqual(result["rdma_sysfs_unread_hosts"], 0)
+                    self.assertEqual(result["rdma_devices"], ["mlx5_0", "mlx5_1"])
+                    self.assertIn("allocation", result["message"])
+
+    def test_tuned_qps_from_env_and_nccl_conf(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            report = self._host(root, {})
-            self.assertEqual(report["nccl"]["qps_per_connection"], 1)
-            self.assertEqual(report["nccl"]["rdma"]["fabric"], "InfiniBand")
-            result = self._qps([report], node_count=128, fabric_tiers=3)
-            self.assertEqual(result["status"], "warning")
-            self.assertIs(result["multi_tier"], True)
-            self.assertEqual(result["fabric_shape_basis"], "topology (3 tiers)")
+            env4 = self._host(root / "env4", {"NCCL_IB_QPS_PER_CONNECTION": "4"})
+            self.assertEqual((env4["nccl"]["qps_per_connection"], env4["nccl"]["qps_source"]), (4, "environment"))
+            self.assertEqual(self._qps([env4], node_count=128, fabric_tiers=3)["status"], "pass")
 
-            self.assertEqual(result["failures"], [])
-            self.assertEqual(result["warnings"], [result["message"]])
+            env2 = self._host(root / "env2", {"NCCL_IB_QPS_PER_CONNECTION": "2"})
+            env1 = self._host(root / "env1", {"NCCL_IB_QPS_PER_CONNECTION": "1"})
+            self.assertEqual(self._qps([env2], node_count=128, fabric_tiers=2)["status"], "pass")
+            self.assertEqual(self._qps([env1], node_count=128, fabric_tiers=2)["status"], "warning")
 
-    def test_a_single_tier_fabric_is_not_applicable_however_wide_it_is(self) -> None:
+            write(root / "conf4/etc/nccl.conf", "NCCL_IB_QPS_PER_CONNECTION=4\n")
+            conf4 = self._host(root / "conf4", {})
+            self.assertEqual((conf4["nccl"]["qps_per_connection"], conf4["nccl"]["qps_source"]), (4, "nccl.conf"))
+
+    def test_rdma_sysfs_absence_and_unread_host_verdicts(self) -> None:
+        self.assertEqual(self._qps([], node_count=128, fabric_tiers=2)["status"], "unknown")
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            report = self._host(root, {})
-            result = self._qps([report], node_count=128, fabric_tiers=1)
-            self.assertEqual(result["status"], "not_applicable")
-            self.assertIs(result["multi_tier"], False)
-            self.assertEqual(result["fabric_shape_basis"], "topology (single tier)")
+            no_rdma = self._host(root / "no-rdma", {}, rdma=False)
+            self.assertIs(no_rdma["nccl"]["rdma"]["sysfs_read"], True)
+            self.assertEqual(self._qps([no_rdma], node_count=128, fabric_tiers=2)["status"], "not_applicable")
 
-    def test_a_cluster_below_the_node_threshold_is_not_applicable(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            report = self._host(root, {})
-            result = self._qps([report], node_count=8, fabric_tiers=0)
-            self.assertEqual(result["status"], "not_applicable")
-            self.assertEqual(result["fabric_shape_basis"], "node count (8 <= 64)")
+            unread_root = collect(root / "unread", env={}, hostname="node-1")
+            self.assertIs(unread_root["nccl"]["rdma"]["sysfs_read"], False)
+            self.assertEqual(self._qps([unread_root], node_count=128, fabric_tiers=2)["status"], "unknown")
 
-    def test_a_cluster_above_the_node_threshold_is_read_as_multi_tier(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            report = self._host(root, {})
-            result = self._qps([report], node_count=128, fabric_tiers=0)
-            self.assertEqual(result["status"], "warning")
-            self.assertEqual(result["fabric_shape_basis"], "node count (128 > 64)")
-            self.assertEqual(result["clos_node_threshold"], 64)
+            mixed = self._qps([no_rdma, unread_root], node_count=128, fabric_tiers=2)
+            self.assertEqual((mixed["status"], mixed["rdma_sysfs_unread_hosts"]), ("unknown", 1))
 
-    def test_the_node_threshold_moves_the_verdict(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            report = self._host(root, {})
-            self.assertEqual(
-                self._qps([report], node_count=40, clos_node_threshold=32)["status"], "warning"
-            )
-            self.assertEqual(
-                self._qps([report], node_count=40, clos_node_threshold=64)["status"], "not_applicable"
-            )
+            bad_class_root = root / "bad-class"
+            write_bare_metal(bad_class_root)
+            write(bad_class_root / "sys/class/infiniband", "")
+            self.assertTrue(platform_config.sysfs_class_readable(bad_class_root))
+            bad_class_report = collect(bad_class_root, env={})
+            self.assertIs(bad_class_report["nccl"]["rdma"]["sysfs_read"], False)
+            bad_class_res = self._qps([bad_class_report], node_count=128, fabric_tiers=2)
+            self.assertEqual((bad_class_res["status"], bad_class_res["rdma_sysfs_unread_hosts"]), ("unknown", 1))
 
-    def test_tuned_qps_passes_on_a_multi_tier_fabric(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            report = self._host(root, {"NCCL_IB_QPS_PER_CONNECTION": "4"})
-            self.assertEqual(report["nccl"]["qps_per_connection"], 4)
-            self.assertEqual(report["nccl"]["qps_source"], "environment")
-            result = self._qps([report], node_count=128, fabric_tiers=3)
-            self.assertEqual(result["status"], "pass")
-
-    def test_the_recommended_minimum_passes_and_one_below_it_warns(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            at_minimum = self._host(root / "at-minimum", {"NCCL_IB_QPS_PER_CONNECTION": "2"})
-            below = self._host(root / "below", {"NCCL_IB_QPS_PER_CONNECTION": "1"})
-            self.assertEqual(self._qps([at_minimum], node_count=128, fabric_tiers=2)["status"], "pass")
-            self.assertEqual(self._qps([below], node_count=128, fabric_tiers=2)["status"], "warning")
-
-    def test_qps_from_nccl_conf_is_read(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            write(root / "etc/nccl.conf", "NCCL_IB_QPS_PER_CONNECTION=4\n")
-            report = self._host(root, {})
-            self.assertEqual(report["nccl"]["qps_per_connection"], 4)
-            self.assertEqual(report["nccl"]["qps_source"], "nccl.conf")
-
-    def test_host_without_rdma_devices_is_not_applicable(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            report = self._host(root, {}, rdma=False)
-
-            result = self._qps([report], node_count=128, fabric_tiers=2)
-            self.assertEqual(result["status"], "not_applicable")
-
-    def test_no_topology_and_no_node_count_is_unknown_not_warning(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            report = self._host(root, {})
-            result = self._qps([report], node_count=0, fabric_tiers=0)
-            self.assertEqual(result["status"], "unknown")
-            self.assertIsNone(result["multi_tier"])
-
-    def test_unreadable_sysfs_is_unknown_not_absent_rdma(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            report = collect(root, env={})
-            self.assertIs(report["nccl"]["rdma"]["sysfs_read"], False)
-            result = self._qps([report], node_count=128, fabric_tiers=2)
-            self.assertEqual(result["status"], "unknown")
-
-    def test_an_unreadable_infiniband_class_is_unknown_not_absent_rdma(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            write_bare_metal(root)
-
-            write(root / "sys/class/infiniband", "")
-            self.assertTrue(platform_config.sysfs_class_readable(root))
-
-            report = collect(root, env={})
-            self.assertIs(report["nccl"]["rdma"]["sysfs_read"], False)
-            result = self._qps([report], node_count=128, fabric_tiers=2)
-            self.assertEqual(result["status"], "unknown")
-            self.assertEqual(result["rdma_sysfs_unread_hosts"], 1)
-
-    def test_one_host_that_read_an_empty_class_does_not_answer_for_an_unread_host(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            readable = self._host(root / "readable", {}, rdma=False)
-            unread = collect(root / "unread", env={}, hostname="node-1")
-            self.assertIs(readable["nccl"]["rdma"]["sysfs_read"], True)
-            self.assertIs(unread["nccl"]["rdma"]["sysfs_read"], False)
-            result = self._qps([readable, unread], node_count=128, fabric_tiers=2)
-            self.assertEqual(result["status"], "unknown")
-            self.assertEqual(result["rdma_sysfs_unread_hosts"], 1)
-
-    def test_no_host_checked_is_unknown_not_absent_rdma(self) -> None:
-        result = self._qps([], node_count=128, fabric_tiers=2)
-        self.assertEqual(result["status"], "unknown")
-
-    def test_small_allocation_does_not_pass_a_fabric_of_unknown_size(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            report = self._host(root, {})
-            result = self._qps([report], node_count=2, node_count_scope="allocation", fabric_tiers=0)
-            self.assertEqual(result["status"], "unknown")
-
-    def test_a_small_allocation_on_a_read_topology_is_still_graded(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            report = self._host(root, {})
-            result = self._qps([report], node_count=2, node_count_scope="allocation", fabric_tiers=3)
-            self.assertEqual(result["status"], "warning")
-            self.assertEqual(result["fabric_shape_basis"], "topology (3 tiers)")
 
 class SlurmFabricScaleTests(unittest.TestCase):
-
     SINFO = (
         "node001      gpu:h100:8(S:0-1)\n"
         "node002      gpu:h100:8(S:0-1)\n"
@@ -1282,8 +802,7 @@ class SlurmFabricScaleTests(unittest.TestCase):
 
     def test_cpu_nodes_do_not_inflate_the_fabric(self) -> None:
         names, total = platform_config.parse_sinfo_gpu_nodes(self.SINFO)
-        self.assertEqual(names, ["node001", "node002"])
-        self.assertEqual(total, 4)
+        self.assertEqual((names, total), (["node001", "node002"], 4))
         self.assertEqual(self._count(self.SINFO), (2, []))
 
     def test_gres_entries_are_matched_by_resource_name(self) -> None:
@@ -1294,368 +813,214 @@ class SlurmFabricScaleTests(unittest.TestCase):
             ("(null)", False),
             ("", False),
             ("shard:h100:16", False),
-
             ("gpushard:8", False),
             ("shard:gpu-h100:16", False),
         ):
             with self.subTest(gres=gres):
                 self.assertIs(platform_config.gres_names_gpu(gres), expected)
 
-    def test_a_cluster_with_no_gres_reports_no_count(self) -> None:
+    def test_no_gres_and_failed_sinfo_report_zero_count(self) -> None:
         count, errors = self._count("login01      (null)\nnode001      (null)\n")
-        self.assertEqual(count, 0)
-        self.assertEqual(len(errors), 1)
+        self.assertEqual((count, len(errors)), (0, 1))
+        for token in ("gres", "2 node", "not known"):
+            self.assertIn(token, errors[0])
 
-        self.assertIn("gres", errors[0])
-        self.assertIn("2 node", errors[0])
-        self.assertIn("not known", errors[0])
-
-    def test_a_failed_sinfo_reports_no_count(self) -> None:
         count, errors = self._count("", returncode=1)
         self.assertEqual(count, 0)
         self.assertIn("not known", errors[0])
 
-    def test_a_cpu_only_fabric_grades_unknown_rather_than_passing(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            write_bare_metal(root)
-            write(root / "sys/class/infiniband/mlx5_0/ports/1/link_layer", "InfiniBand\n")
-            report = collect(root)
-            result = platform_config.summarize_nccl_ib_qps(
-                reports=[report],
-                node_count_scope="allocation",
-                node_count=2,
-                fabric_tiers=0,
-                clos_node_threshold=platform_config.DEFAULT_CLOS_NODE_THRESHOLD,
-                errors=[],
-            )
-            self.assertEqual(result["status"], "unknown")
-
-            self.assertEqual(result["rdma_sysfs_unread_hosts"], 0)
-            self.assertEqual(result["rdma_devices"], ["mlx5_0"])
-            self.assertIn("allocation", result["message"])
 
 class LocalFallbackVantageTests(unittest.TestCase):
-
     def _local_report(self, root: Path) -> dict:
         write_bare_metal(root)
         report = collect(root)
         report["check_scope"] = "local"
         return report
 
-    def test_a_local_stand_in_does_not_clear_the_topology_check(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            report = self._local_report(Path(tmp))
-            result = platform_config.summarize_nccl_topo_file(
-                reports=[report],
-                container={"available": True, "topo_file_env": "", "topo_files_readable": [], "completed": True},
-                errors=[],
-            )
-            self.assertEqual(result["status"], "unknown")
-            self.assertIn("no GPU host was checked", result["message"])
-
-    def test_a_local_stand_in_does_not_clear_the_queue_pair_advisory(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            report = self._local_report(Path(tmp))
-            result = platform_config.summarize_nccl_ib_qps(
-                reports=[report],
-                node_count_scope="cluster",
-                node_count=512,
-                fabric_tiers=3,
-                clos_node_threshold=platform_config.DEFAULT_CLOS_NODE_THRESHOLD,
-                errors=[],
-            )
-            self.assertEqual(result["status"], "unknown")
-            self.assertIn("no GPU host was checked", result["message"])
-
-    def test_a_read_of_the_fabric_still_grades_not_applicable(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            write_bare_metal(root)
-            report = collect(root)
-            self.assertNotIn("check_scope", report)
-            topo = platform_config.summarize_nccl_topo_file(
-                reports=[report],
-                container={"available": True, "topo_file_env": "", "topo_files_readable": [], "completed": True},
-                errors=[],
-            )
-            self.assertEqual(topo["status"], "not_applicable")
-            qps = platform_config.summarize_nccl_ib_qps(
-                reports=[report],
-                node_count_scope="cluster",
-                node_count=512,
-                fabric_tiers=3,
-                clos_node_threshold=platform_config.DEFAULT_CLOS_NODE_THRESHOLD,
-                errors=[],
-            )
-            self.assertEqual(qps["status"], "not_applicable")
-
-    def test_one_fabric_host_beside_a_stand_in_is_not_a_local_vantage(self) -> None:
+    def test_local_stand_in_vs_fabric_read_for_topo_and_qps(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             local = self._local_report(root / "local")
             write_bare_metal(root / "remote")
             remote = collect(root / "remote")
+            self.assertNotIn("check_scope", remote)
             self.assertFalse(platform_config.vantage_is_local_only([local, remote]))
             self.assertTrue(platform_config.vantage_is_local_only([local]))
             self.assertFalse(platform_config.vantage_is_local_only([]))
+
+            for report, expected in ((local, "unknown"), (remote, "not_applicable")):
+                topo = platform_config.summarize_nccl_topo_file(
+                    reports=[report],
+                    container={"available": True, "topo_file_env": "", "topo_files_readable": [], "completed": True},
+                    errors=[],
+                )
+                qps = platform_config.summarize_nccl_ib_qps(
+                    reports=[report],
+                    node_count_scope="cluster",
+                    node_count=512,
+                    fabric_tiers=3,
+                    clos_node_threshold=platform_config.DEFAULT_CLOS_NODE_THRESHOLD,
+                    errors=[],
+                )
+                self.assertEqual((topo["status"], qps["status"]), (expected, expected))
+                if expected == "unknown":
+                    self.assertIn("no GPU host was checked", topo["message"])
+                    self.assertIn("no GPU host was checked", qps["message"])
 
     def test_missing_slurm_workers_never_substitute_local_reads(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             write_bare_metal(root)
-
             base = collect(root)
 
-            def fake_collect_host(**kwargs):  # noqa: ARG001
-                return dict(base)
-
-            with mock.patch.object(platform_config, "collect_host", fake_collect_host):
+            with mock.patch.object(platform_config, "collect_host", lambda **kwargs: dict(base)):
                 with mock.patch.dict(os.environ, {}, clear=True):
-                    reports, _ = platform_config.run_slurm_check("slurm")
-                    self.assertEqual(reports, [])
+                    self.assertEqual(platform_config.run_slurm_check("slurm")[0], [])
 
                 with mock.patch.dict(os.environ, {"SLURM_JOB_ID": "1", "SLURM_NNODES": "2"}, clear=True):
                     with mock.patch.object(platform_config, "run_command", side_effect=OSError("no srun")):
-                        reports, _ = platform_config.run_slurm_check("slurm")
-                    self.assertEqual(reports, [])
-
+                        self.assertEqual(platform_config.run_slurm_check("slurm")[0], [])
                     empty = subprocess.CompletedProcess(args=["srun"], returncode=0, stdout="", stderr="")
                     with mock.patch.object(platform_config, "run_command", return_value=empty):
-                        reports, _ = platform_config.run_slurm_check("slurm")
-                    self.assertEqual(reports, [])
+                        self.assertEqual(platform_config.run_slurm_check("slurm")[0], [])
 
     def test_kubernetes_with_no_gpu_node_grades_unknown(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             write_bare_metal(root)
-
             base = collect(root)
 
-            def fake_collect_host(**kwargs):  # noqa: ARG001
-                return dict(base)
-
-            with mock.patch.object(platform_config, "collect_host", fake_collect_host):
-                with mock.patch.object(platform_config, "k8s_gpu_node_list", return_value=([], ["no nodes"])):
-                    with mock.patch.dict(os.environ, {}, clear=True):
-                        payload = platform_config.run_default_check("k8s")
+            with mock.patch.object(platform_config, "collect_host", lambda **kwargs: dict(base)), \
+                    mock.patch.object(platform_config, "k8s_gpu_node_list", return_value=([], ["no nodes"])), \
+                    mock.patch.dict(os.environ, {}, clear=True):
+                payload = platform_config.run_default_check("k8s")
             for key in ("vm_iommu", "arm_smmu_virtualization", "nccl_ib_qps"):
                 with self.subTest(key=key):
                     self.assertEqual(payload[key]["status"], "unknown")
             self.assertNotIn("nccl_topo_file", payload)
 
-    def test_a_stand_in_does_not_clear_the_platform_rows(self) -> None:
+    def test_stand_in_cannot_clear_platform_rows_but_keeps_warnings(self) -> None:
+        container = {"available": False, "reason_code": "no_allocation"}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             write_bare_metal(root)
             write(root / "proc/cmdline", "ro iommu=pt\n")
             write_pci_device(root, "0000:07:00.0", vendor="0x10de", pci_class="0x030200", group="12")
-            report = collect(root)
-            report["check_scope"] = "local"
-
+            clean = collect(root)
+            clean["check_scope"] = "local"
             self.assertEqual(
-                [report["summaries"][key]["status"] for key in ("vm_iommu", "arm_smmu_virtualization")],
+                [clean["summaries"][k]["status"] for k in ("vm_iommu", "arm_smmu_virtualization")],
                 ["pass", "not_applicable"],
             )
-            payload = platform_config.build_payload(
-                reports=[report],
-                errors=[],
-                container={"available": False, "reason_code": "no_allocation"},
-                node_count=0,
-            )
+            payload = platform_config.build_payload(reports=[clean], errors=[], container=container, node_count=0)
             for key in ("vm_iommu", "arm_smmu_virtualization"):
-                with self.subTest(key=key):
-                    self.assertEqual(payload[key]["status"], "unknown")
-                    self.assertIn("stand-in", payload[key]["message"])
+                self.assertEqual(payload[key]["status"], "unknown")
+                self.assertIn("stand-in", payload[key]["message"])
 
-    def test_a_stand_in_that_reads_badly_keeps_its_warning(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             write_vm_guest(root)
             write(root / "proc/cmdline", "ro intel_iommu=on\n")
             (root / "sys/class/iommu/dmar0").mkdir(parents=True)
             write_pci_device(root, "0000:07:00.0", vendor="0x10de", pci_class="0x030200", group="12")
-            report = collect(root)
-            report["check_scope"] = "local"
-            payload = platform_config.build_payload(
-                reports=[report],
-                errors=[],
-                container={"available": False, "reason_code": "no_allocation"},
-                node_count=0,
-            )
+            bad = collect(root)
+            bad["check_scope"] = "local"
+            payload = platform_config.build_payload(reports=[bad], errors=[], container=container, node_count=0)
             self.assertEqual(payload["vm_iommu"]["status"], "warning")
 
+
 class FabricTierCountTests(unittest.TestCase):
-
-    def test_scontrol_levels_give_an_exact_tier_count(self) -> None:
-        dump = (
-            "SwitchName=leaf1 Level=0 Nodes=node[001-016]\n"
-            "SwitchName=leaf2 Level=0 Nodes=node[017-032]\n"
-            "SwitchName=spine1 Level=1 Switches=leaf[1-2]\n"
+    def test_count_fabric_tiers_formats(self) -> None:
+        cases = (
+            ("two_levels", "SwitchName=leaf1 Level=0 Nodes=node[001-016]\nSwitchName=leaf2 Level=0 Nodes=node[017-032]\nSwitchName=spine1 Level=1 Switches=leaf[1-2]\n", 2),
+            ("three_levels", "SwitchName=leaf1 Level=0 Nodes=node[001-016]\nSwitchName=spine1 Level=1 Switches=leaf[1-8]\nSwitchName=core1 Level=2 Switches=spine[1-4]\n", 3),
+            ("child_switches", "SwitchName=leaf1 Nodes=node[001-016]\nSwitchName=spine1 Switches=leaf[1-8]\n", 2),
+            ("comments_ignored", "# Example: SwitchName=spine Switches=leaf[0-15]\nSwitchName=leaf0 Nodes=node[001-016] # Level=7\n", 1),
+            ("lone_switch", "SwitchName=leaf1 Nodes=node[001-016]\n", 1),
+            ("repeated_blocks", "BlockName=b1 Nodes=node[001-018]\nBlockName=b2 Nodes=node[019-036]\n", 2),
+            ("single_block", "BlockName=b1 Nodes=node[001-018]\n", 1),
+            ("yaml_children", "switches:\n  - switch: spine1\n    children: leaf[1-8]\n  - switch: leaf1\n    nodes: node[001-016]\n", 2),
+            ("empty", "", 0),
+            ("whitespace", "   \n", 0),
+            ("no_plugin", "there is no topology plugin configured\n", 0),
         )
-        self.assertEqual(platform_config.count_fabric_tiers(dump), 2)
+        for label, text, expected in cases:
+            with self.subTest(case=label):
+                self.assertEqual(platform_config.count_fabric_tiers(text), expected)
 
-    def test_three_levels_report_three_tiers(self) -> None:
-        dump = (
-            "SwitchName=leaf1 Level=0 Nodes=node[001-016]\n"
-            "SwitchName=spine1 Level=1 Switches=leaf[1-8]\n"
-            "SwitchName=core1 Level=2 Switches=spine[1-4]\n"
-        )
-        self.assertEqual(platform_config.count_fabric_tiers(dump), 3)
-
-    def test_a_topology_conf_with_child_switches_is_at_least_two_tiers(self) -> None:
-        conf = "SwitchName=leaf1 Nodes=node[001-016]\nSwitchName=spine1 Switches=leaf[1-8]\n"
-        self.assertEqual(platform_config.count_fabric_tiers(conf), 2)
-
-    def test_topology_comments_do_not_invent_fabric_tiers(self) -> None:
-        conf = """# Example: SwitchName=spine Switches=leaf[0-15]
-SwitchName=leaf0 Nodes=node[001-016] # Level=7
-"""
-        self.assertEqual(platform_config.count_fabric_tiers(conf), 1)
-
-    def test_a_lone_switch_with_nodes_is_one_tier(self) -> None:
-        self.assertEqual(platform_config.count_fabric_tiers("SwitchName=leaf1 Nodes=node[001-016]\n"), 1)
-
-    def test_repeated_blocks_are_read_as_multi_tier(self) -> None:
-        conf = "BlockName=b1 Nodes=node[001-018]\nBlockName=b2 Nodes=node[019-036]\n"
-        self.assertEqual(platform_config.count_fabric_tiers(conf), 2)
-
-    def test_a_single_block_is_one_tier(self) -> None:
-        self.assertEqual(platform_config.count_fabric_tiers("BlockName=b1 Nodes=node[001-018]\n"), 1)
-
-    def test_topology_yaml_children_prove_a_second_tier(self) -> None:
-        yaml_text = "switches:\n  - switch: spine1\n    children: leaf[1-8]\n  - switch: leaf1\n    nodes: node[001-016]\n"
-        self.assertEqual(platform_config.count_fabric_tiers(yaml_text), 2)
-
-    def test_no_topology_data_reports_zero_not_one(self) -> None:
-        for text in ("", "   \n", "there is no topology plugin configured\n"):
-            with self.subTest(text=text):
-                self.assertEqual(platform_config.count_fabric_tiers(text), 0)
 
 class SlurmFabricTiersTests(unittest.TestCase):
-    def _tiers(self, proc, files: dict[str, str]) -> tuple[int, list[str]]:
-        def fake_read(path):
-            return files.get(str(path), "")
-
-        with mock.patch.object(platform_config, "run_command", return_value=proc):
-            with mock.patch.object(platform_config, "read_text", side_effect=fake_read):
+    def test_slurm_fabric_tiers_fallback_and_errors(self) -> None:
+        def run(proc_or_exc, files: dict[str, str]):
+            patch_kw = {"side_effect": proc_or_exc} if isinstance(proc_or_exc, Exception) else {"return_value": proc_or_exc}
+            with mock.patch.object(platform_config, "run_command", **patch_kw), \
+                    mock.patch.object(platform_config, "read_text", side_effect=lambda p: files.get(str(p), "")):
                 return platform_config.slurm_fabric_tiers()
 
-    def test_scontrol_is_preferred(self) -> None:
-        proc = subprocess.CompletedProcess(
-            args=["scontrol"],
-            returncode=0,
-            stdout="SwitchName=leaf1 Level=0 Nodes=n[1-16]\nSwitchName=spine1 Level=1 Switches=leaf1\n",
-            stderr="",
+        ok = subprocess.CompletedProcess(
+            args=["scontrol"], returncode=0,
+            stdout="SwitchName=leaf1 Level=0 Nodes=n[1-16]\nSwitchName=spine1 Level=1 Switches=leaf1\n", stderr=""
         )
-        self.assertEqual(self._tiers(proc, {}), (2, []))
+        self.assertEqual(run(ok, {}), (2, []))
 
-    def test_a_failed_scontrol_falls_back_to_the_topology_file(self) -> None:
-        proc = subprocess.CompletedProcess(args=["scontrol"], returncode=1, stdout="", stderr="no topology")
+        failed = subprocess.CompletedProcess(args=["scontrol"], returncode=1, stdout="", stderr="no topology")
         files = {"/etc/slurm/topology.conf": "SwitchName=leaf1 Nodes=n[1-16]\nSwitchName=spine1 Switches=leaf1\n"}
-        self.assertEqual(self._tiers(proc, files), (2, []))
+        self.assertEqual(run(failed, files), (2, []))
 
-    def test_no_topology_anywhere_reports_zero_with_a_reason(self) -> None:
-        proc = subprocess.CompletedProcess(args=["scontrol"], returncode=1, stdout="", stderr="")
-        tiers, errors = self._tiers(proc, {})
+        tiers, errors = run(failed, {})
         self.assertEqual(tiers, 0)
         self.assertIn("not known", errors[0])
 
-    def test_an_absent_scontrol_is_not_an_error(self) -> None:
-        with mock.patch.object(platform_config, "run_command", side_effect=FileNotFoundError("srun")):
-            with mock.patch.object(platform_config, "read_text", return_value=""):
-                tiers, errors = platform_config.slurm_fabric_tiers()
-        self.assertEqual(tiers, 0)
-        self.assertEqual(len(errors), 1)
+        tiers, errors = run(FileNotFoundError("srun"), {})
+        self.assertEqual((tiers, len(errors)), (0, 1))
+
 
 class FabricShapeTests(unittest.TestCase):
-    def _shape(self, *, fabric_tiers: int, node_count: int, clos_node_threshold: int = 64):
-        return platform_config.classify_fabric_shape(
-            fabric_tiers=fabric_tiers,
-            node_count=node_count,
-            clos_node_threshold=clos_node_threshold,
-        )
-
     def test_the_threshold_is_exclusive_at_its_own_value(self) -> None:
-        self.assertIs(self._shape(fabric_tiers=0, node_count=64)[0], False)
-        self.assertIs(self._shape(fabric_tiers=0, node_count=65)[0], True)
+        self.assertIs(platform_config.classify_fabric_shape(fabric_tiers=0, node_count=64, clos_node_threshold=64)[0], False)
+        self.assertIs(platform_config.classify_fabric_shape(fabric_tiers=0, node_count=65, clos_node_threshold=64)[0], True)
+
 
 class NoPyxisClassificationTests(unittest.TestCase):
-
-    def _classify(self, stderr: str) -> str:
-        def runner(command, **kwargs):
-            return subprocess.CompletedProcess(command, 1, stdout="", stderr=stderr)
-
-        result = platform_config.run_container_check(
-            harness="slurm",
-            env={"SLURM_JOB_ID": "42"},
-            candidates=["/etc/nccl/topo.xml"],
-            runner=runner,
+    def test_no_pyxis_stderr_classification(self) -> None:
+        cases = (
+            ("srun: unrecognized option '--container-image'\n", "no_pyxis"),
+            ("srun: unrecognized option '--container-image=nvcr.io#nvidia/pytorch:26.04-py3'\n", "no_pyxis"),
+            ("srun: invalid option -- 'container-image'\n", "no_pyxis"),
+            ("slurmstepd: error: pyxis: container start failed with --container-image=docker://alpine:3\n", "check_incomplete"),
+            ("slurmstepd: error: pyxis: couldn't start container\nsrun: error: task 0 exited with code 1\n", "check_incomplete"),
+            ("enroot: failed to import image\n", "check_incomplete"),
+            ("srun: error: spank: pyxis.so: Plugin failed to load\nsrun: unrecognized option '--container-image=docker://alpine:3'\n", "check_incomplete"),
+            ("srun: unrecognized option '--overlap'\n", "check_incomplete"),
+            ("srun: error: Unable to create step for job 42: Requested node configuration is not available\nsrun: launching with --container-image=docker://alpine:3\n", "check_incomplete"),
+            ("", "check_incomplete"),
         )
-        self.assertIs(result["available"], False)
-        return result["reason_code"]
-
-    def test_a_rejected_container_image_flag_is_the_absent_plugin(self) -> None:
-        for stderr in (
-            "srun: unrecognized option '--container-image'\n",
-            "srun: unrecognized option '--container-image=nvcr.io#nvidia/pytorch:26.04-py3'\n",
-            "srun: invalid option -- 'container-image'\n",
-        ):
+        for stderr, expected in cases:
             with self.subTest(stderr=stderr):
-                self.assertEqual(self._classify(stderr), "no_pyxis")
+                result = platform_config.run_container_check(
+                    harness="slurm",
+                    env={"SLURM_JOB_ID": "42"},
+                    candidates=["/etc/nccl/topo.xml"],
+                    runner=lambda command, _s=stderr, **kw: subprocess.CompletedProcess(command, 1, stdout="", stderr=_s),
+                )
+                self.assertIs(result["available"], False)
+                self.assertEqual(result["reason_code"], expected)
 
-    def test_a_pyxis_failure_that_echoes_the_flag_is_not_an_absent_plugin(self) -> None:
-        for stderr in (
-            "slurmstepd: error: pyxis: container start failed with --container-image=docker://alpine:3\n",
-            "slurmstepd: error: pyxis: couldn't start container\nsrun: error: task 0 exited with code 1\n",
-            "enroot: failed to import image\n",
-        ):
-            with self.subTest(stderr=stderr):
-                self.assertEqual(self._classify(stderr), "check_incomplete")
+        multiline = "srun: unrecognized option '--overlap'\nsrun: using --container-image=docker://alpine:3\n"
+        self.assertIs(platform_config.stderr_says_no_pyxis(multiline), False)
 
-    def test_a_plugin_that_failed_to_load_is_not_an_absent_plugin(self) -> None:
-        stderr = (
-            "srun: error: spank: pyxis.so: Plugin failed to load\n"
-            "srun: unrecognized option '--container-image=docker://alpine:3'\n"
-        )
-        self.assertEqual(self._classify(stderr), "check_incomplete")
-
-    def test_a_different_rejected_option_is_not_an_absent_plugin(self) -> None:
-        self.assertEqual(self._classify("srun: unrecognized option '--overlap'\n"), "check_incomplete")
-
-    def test_an_error_that_merely_quotes_the_command_is_not_an_absent_plugin(self) -> None:
-        stderr = (
-            "srun: error: Unable to create step for job 42: Requested node configuration is not available\n"
-            "srun: launching with --container-image=docker://alpine:3\n"
-        )
-        self.assertEqual(self._classify(stderr), "check_incomplete")
-
-    def test_an_empty_stderr_is_not_an_absent_plugin(self) -> None:
-        self.assertEqual(self._classify(""), "check_incomplete")
-
-    def test_the_rejection_and_the_flag_must_be_on_one_line(self) -> None:
-        stderr = "srun: unrecognized option '--overlap'\nsrun: using --container-image=docker://alpine:3\n"
-        self.assertIs(platform_config.stderr_says_no_pyxis(stderr), False)
 
 class CheckImageTests(unittest.TestCase):
-
-    def test_the_campaign_image_is_the_default(self) -> None:
-        env = {"CLUSTERMAX_CONTAINER_IMAGE": "nvcr.io#nvidia/pytorch:25.01-py3"}
-        self.assertEqual(platform_config.check_container_image(env), "nvcr.io#nvidia/pytorch:25.01-py3")
-
-    def test_an_explicit_check_image_wins(self) -> None:
-        env = {
-            "CLUSTERMAX_CONTAINER_IMAGE": "nvcr.io#nvidia/pytorch:25.01-py3",
-            "CLUSTERMAX_PYXIS_CHECK_IMAGE": "docker://alpine:3",
-        }
-        self.assertEqual(platform_config.check_container_image(env), "docker://alpine:3")
-
-    def test_an_empty_value_does_not_win(self) -> None:
-        env = {"CLUSTERMAX_PYXIS_CHECK_IMAGE": "  ", "CLUSTERMAX_CONTAINER_IMAGE": "docker://alpine:3"}
-        self.assertEqual(platform_config.check_container_image(env), "docker://alpine:3")
-
-    def test_no_environment_falls_back_to_the_repo_pin(self) -> None:
-        self.assertEqual(platform_config.check_container_image({}), platform_config.PINNED_CHECK_IMAGE)
+    def test_check_container_image_precedence(self) -> None:
+        cases = (
+            ({"CLUSTERMAX_CONTAINER_IMAGE": "nvcr.io#nvidia/pytorch:25.01-py3"}, "nvcr.io#nvidia/pytorch:25.01-py3"),
+            ({"CLUSTERMAX_CONTAINER_IMAGE": "nvcr.io#nvidia/pytorch:25.01-py3", "CLUSTERMAX_PYXIS_CHECK_IMAGE": "docker://alpine:3"}, "docker://alpine:3"),
+            ({"CLUSTERMAX_PYXIS_CHECK_IMAGE": "  ", "CLUSTERMAX_CONTAINER_IMAGE": "docker://alpine:3"}, "docker://alpine:3"),
+            ({}, platform_config.PINNED_CHECK_IMAGE),
+        )
+        for env, expected in cases:
+            with self.subTest(env=env):
+                self.assertEqual(platform_config.check_container_image(env), expected)
 
     def test_the_launcher_runs_the_resolved_image_and_adds_no_mount(self) -> None:
         calls: list[list[str]] = []
@@ -1674,19 +1039,20 @@ class CheckImageTests(unittest.TestCase):
         self.assertIn("--container-image=docker://alpine:3", argv)
         self.assertFalse([arg for arg in argv if arg.startswith(("--container-mounts", "--mount"))])
 
+
 class HarnessSkipPathTests(unittest.TestCase):
-
-    def _payload(self, harness: str, root: Path) -> dict:
-        with mock.patch.object(platform_config, "collect_host", return_value=collect(root)):
-            with mock.patch.dict(os.environ, {}, clear=True):
-                return platform_config.run_default_check(harness)
-
-    def test_standalone_omits_scheduler_checks(self) -> None:
+    def test_standalone_omits_scheduler_checks_and_container_launch(self) -> None:
+        calls: list[dict] = []
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             write_bare_metal(root)
             write(root / "sys/class/infiniband/mlx5_0/node_type", "1: CA\n")
-            payload = self._payload("standalone", root)
+            write(root / "etc/nccl/topo.xml", '<system version="1"/>\n')
+            with mock.patch.object(platform_config, "collect_host", return_value=collect(root)), \
+                    mock.patch.object(platform_config, "run_container_check", side_effect=lambda **kw: calls.append(kw)), \
+                    mock.patch.dict(os.environ, {}, clear=True):
+                payload = platform_config.run_default_check("standalone")
+            self.assertEqual(calls, [])
             self.assertNotIn("nccl_ib_qps", payload)
             self.assertNotIn("nccl_topo_file", payload)
 
@@ -1700,112 +1066,57 @@ class HarnessSkipPathTests(unittest.TestCase):
             write_pci_device(root, "0000:08:00.0", vendor="0x15b3", pci_class="0x020700", group="13")
 
             with mock.patch.object(
-                platform_config,
-                "collect_nccl",
-                side_effect=AssertionError(
-                    "standalone must not collect NCCL or RDMA configuration"
-                ),
+                platform_config, "collect_nccl",
+                side_effect=AssertionError("standalone must not collect NCCL or RDMA configuration"),
             ):
                 report = platform_config.collect_host(
-                    root=root,
-                    harness="standalone",
-                    machine="x86_64",
-                    env={},
-                    hostname="node-0",
-                    runner=_never_run,
-                    include_scale_out=False,
+                    root=root, harness="standalone", machine="x86_64", env={},
+                    hostname="node-0", runner=_never_run, include_scale_out=False,
                 )
 
             self.assertEqual(report["nccl"], {})
-            self.assertEqual(
-                [device["kind"] for device in report["iommu"]["devices"]],
-                ["gpu"],
-            )
+            self.assertEqual([device["kind"] for device in report["iommu"]["devices"]], ["gpu"])
+
 
 class ClosThresholdEnvTests(unittest.TestCase):
-
-    def _threshold(self, value: str | None) -> int:
-        env = {} if value is None else {"CLUSTERMAX_AUDIT_CLOS_NODE_THRESHOLD": value}
+    def test_clos_node_threshold_env_parsing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             write_bare_metal(root)
-            with mock.patch.object(
-                platform_config, "k8s_gpu_node_list", return_value=([], [])
-            ), mock.patch.object(
-                platform_config, "collect_host", return_value=collect(root)
-            ), mock.patch.dict(os.environ, env, clear=True):
-                payload = platform_config.run_default_check("k8s")
-        return payload["nccl_ib_qps"]["clos_node_threshold"]
+            base_report = collect(root)
+            for value, expected in ((None, 64), ("16", 16), ("0", 64), ("-8", 64), ("not-a-number", 64), ("", 64)):
+                with self.subTest(value=value):
+                    env = {} if value is None else {"CLUSTERMAX_AUDIT_CLOS_NODE_THRESHOLD": value}
+                    with mock.patch.object(platform_config, "k8s_gpu_node_list", return_value=([], [])), \
+                            mock.patch.object(platform_config, "collect_host", return_value=base_report), \
+                            mock.patch.dict(os.environ, env, clear=True):
+                        payload = platform_config.run_default_check("k8s")
+                    self.assertEqual(payload["nccl_ib_qps"]["clos_node_threshold"], expected)
+            self.assertEqual(platform_config.DEFAULT_CLOS_NODE_THRESHOLD, 64)
 
-    def test_the_default_is_sixty_four(self) -> None:
-        self.assertEqual(self._threshold(None), platform_config.DEFAULT_CLOS_NODE_THRESHOLD)
-        self.assertEqual(self._threshold(None), 64)
-
-    def test_an_operator_value_is_honored(self) -> None:
-        self.assertEqual(self._threshold("16"), 16)
-
-    def test_a_junk_or_zero_value_falls_back_to_the_default(self) -> None:
-        for value in ("0", "-8", "not-a-number", ""):
-            with self.subTest(value=value):
-                self.assertEqual(self._threshold(value), 64)
-
-class ContainerCheckSkipTests(unittest.TestCase):
-
-    def _run(self, root: Path) -> tuple[dict, list]:
-        calls: list[dict] = []
-
-        def record(**kwargs):
-            calls.append(kwargs)
-            return {"available": True, "topo_file_env": "", "topo_files_readable": [], "completed": True}
-
-        with mock.patch.object(platform_config, "run_container_check", side_effect=record):
-            with mock.patch.object(platform_config, "collect_host", return_value=collect(root)):
-                payload = platform_config.run_default_check("standalone")
-        return payload, calls
-
-    def test_a_standalone_host_topology_file_does_not_start_the_slurm_check(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            write_bare_metal(root)
-            write(root / "etc/nccl/topo.xml", "<system version=\"1\"/>\n")
-            payload, calls = self._run(root)
-            self.assertEqual(calls, [])
-            self.assertNotIn("nccl_topo_file", payload)
 
 class AggregationTests(unittest.TestCase):
     def _summary_report(self, host: str, status: str) -> dict:
         return {"host": host, "summaries": {"vm_iommu": platform_config.summary(status, f"{status} on {host}")}}
 
-    def test_a_warning_host_outranks_passing_hosts(self) -> None:
-        reports = [
-            self._summary_report("node-0", "pass"),
-            self._summary_report("node-1", "warning"),
-        ]
-        result = platform_config.aggregate_check("vm_iommu", reports, [])
-        self.assertEqual(result["status"], "warning")
-        self.assertIn("node-1", result["message"])
-        self.assertEqual(result["hosts_checked"], 2)
-
-    def test_a_not_applicable_host_does_not_hide_a_passing_host(self) -> None:
-        reports = [
-            self._summary_report("node-0", "not_applicable"),
-            self._summary_report("node-1", "pass"),
-        ]
-        self.assertEqual(platform_config.aggregate_check("vm_iommu", reports, [])["status"], "pass")
-
-    def test_an_unread_host_is_not_hidden_by_a_not_applicable_sibling(self) -> None:
-        reports = [
-            self._summary_report("node-0", "not_applicable"),
-            self._summary_report("node-1", "unknown"),
-        ]
-        result = platform_config.aggregate_check("vm_iommu", reports, [])
-        self.assertEqual(result["status"], "unknown")
-        self.assertIn("node-1", result["message"])
-
-    def test_no_reports_aggregate_to_unknown(self) -> None:
-        result = platform_config.aggregate_check("vm_iommu", [], ["srun host check failed"])
-        self.assertEqual(result["status"], "unknown")
-        self.assertEqual(result["warnings"], ["srun host check failed"])
+    def test_aggregate_check_status_precedence(self) -> None:
+        cases = (
+            (["pass", "warning"], [], "warning", "node-1", 2),
+            (["not_applicable", "pass"], [], "pass", None, 2),
+            (["not_applicable", "unknown"], [], "unknown", "node-1", 2),
+            ([], ["srun host check failed"], "unknown", None, 0),
+        )
+        for statuses, errors, expected_status, expected_in_msg, expected_count in cases:
+            with self.subTest(statuses=statuses, errors=errors):
+                reports = [self._summary_report(f"node-{i}", s) for i, s in enumerate(statuses)]
+                result = platform_config.aggregate_check("vm_iommu", reports, errors)
+                self.assertEqual(result["status"], expected_status)
+                if expected_in_msg:
+                    self.assertIn(expected_in_msg, result["message"])
+                if expected_count:
+                    self.assertEqual(result["hosts_checked"], expected_count)
+                if errors:
+                    self.assertEqual(result["warnings"], errors)
 
     def test_the_aggregate_keeps_the_reading_each_host_verdict_came_from(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1832,15 +1143,6 @@ class AggregationTests(unittest.TestCase):
             )
             self.assertTrue(evidence["virtualization"]["detected"])
 
-CHECK_ROOT = (
-    Path(__file__).resolve().parents[2]
-    / "cmax"
-    / "scripts"
-    / "1-audit"
-    / "checks"
-)
-
-sys.path.insert(0, str(CHECK_ROOT))
 
 ENTRYPOINTS = {
     "system/vm-iommu-check.py": "vm_iommu",
