@@ -3,32 +3,19 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import subprocess
 import unittest
-from unittest import mock
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
-CHECK_PATH = (
-    Path(__file__).resolve().parents[2]
-    / "cmax"
-    / "scripts"
-    / "1-audit"
-    / "checks"
-    / "gpu"
-    / "vboost.py"
+import bashtest
+
+vboost = bashtest.load_python_script(
+    Path(__file__).resolve().parents[2] / "cmax" / "scripts" / "1-audit" / "checks" / "gpu" / "vboost.py",
+    "vboost_check_under_test",
 )
-
-def load_check_module():
-    spec = importlib.util.spec_from_file_location("vboost_check_under_test", CHECK_PATH)
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-vboost = load_check_module()
 
 class VboostCheckTests(unittest.TestCase):
     def test_missing_worker_results_never_run_local_vboost(self) -> None:
@@ -67,67 +54,35 @@ class VboostCheckTests(unittest.TestCase):
 
         self.assertFalse(vboost.is_vboost_unsupported_model("NVIDIA B200"))
 
-    def test_local_check_records_allowed_sudo_change(self) -> None:
+    def test_local_check_records_sudo_allowed_and_denied(self) -> None:
+        which = lambda name: {"nvidia-smi": "/usr/bin/nvidia-smi", "sudo": "/usr/bin/sudo"}.get(name)
         calls: list[list[str]] = []
 
-        def which(name: str) -> str | None:
-            return {
-                "nvidia-smi": "/usr/bin/nvidia-smi",
-                "sudo": "/usr/bin/sudo",
-            }.get(name)
-
-        def runner(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        def allow_runner(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
             calls.append(command)
             return subprocess.CompletedProcess(command, 0, stdout="Updated vboost\n", stderr="")
 
-        result = vboost.local_vboost_result(
-            runner=runner,
-            which=which,
-            euid=lambda: 1000,
-            hostname=lambda: "gpu-node-1",
+        allowed = vboost.local_vboost_result(
+            runner=allow_runner, which=which, euid=lambda: 1000, hostname=lambda: "gpu-node-1"
         )
-
         self.assertEqual(calls, [["/usr/bin/sudo", "-n", "/usr/bin/nvidia-smi", "boost-slider", "--vboost", "2"]])
-        self.assertTrue(result["allowed"])
-        self.assertEqual(result["status"], "allowed")
-        self.assertEqual(result["method"], "sudo")
-        self.assertEqual(result["host"], "gpu-node-1")
+        self.assertEqual((allowed["allowed"], allowed["status"], allowed["method"], allowed["host"]), (True, "allowed", "sudo", "gpu-node-1"))
 
-    def test_local_check_records_provider_denial(self) -> None:
-        def which(name: str) -> str | None:
-            return {"nvidia-smi": "/usr/bin/nvidia-smi", "sudo": "/usr/bin/sudo"}.get(name)
-
-        def runner(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
-            return subprocess.CompletedProcess(command, 1, stdout="", stderr="Insufficient Permissions")
-
-        result = vboost.local_vboost_result(
-            runner=runner,
-            which=which,
-            euid=lambda: 1000,
-            hostname=lambda: "locked-node",
+        denied = vboost.local_vboost_result(
+            runner=lambda cmd, **_: subprocess.CompletedProcess(cmd, 1, stdout="", stderr="Insufficient Permissions"),
+            which=which, euid=lambda: 1000, hostname=lambda: "locked-node",
         )
-
-        self.assertFalse(result["allowed"])
-        self.assertEqual(result["status"], "denied")
-        self.assertEqual(result["exit_code"], 1)
-        self.assertIn("Insufficient Permissions", result["stderr"])
+        self.assertEqual((denied["allowed"], denied["status"], denied["exit_code"]), (False, "denied", 1))
+        self.assertIn("Insufficient Permissions", denied["stderr"])
 
     def test_no_visible_gpu_is_not_a_provider_denial(self) -> None:
-        # A Slurm step in an allocation without GPUs runs as root but sees no
-        # device, so nvidia-smi exits 6 with "No devices were found".
-        def which(name: str) -> str | None:
-            return {"nvidia-smi": "/usr/bin/nvidia-smi"}.get(name)
-
+        which = lambda name: {"nvidia-smi": "/usr/bin/nvidia-smi"}.get(name)
         for stdout, stderr in (("No devices were found", ""), ("", "No devices found.")):
-            def runner(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
-                return subprocess.CompletedProcess(command, 6, stdout=stdout, stderr=stderr)
-
             result = vboost.local_vboost_result(
-                runner=runner, which=which, euid=lambda: 0, hostname=lambda: "gpu-a",
+                runner=lambda cmd, **_: subprocess.CompletedProcess(cmd, 6, stdout=stdout, stderr=stderr),
+                which=which, euid=lambda: 0, hostname=lambda: "gpu-a",
             )
-            self.assertFalse(result["allowed"])
-            self.assertEqual(result["status"], "no_gpu_visible")
-            self.assertEqual(result["method"], "root")
+            self.assertEqual((result["allowed"], result["status"], result["method"]), (False, "no_gpu_visible", "root"))
         self.assertEqual(vboost.aggregate_status([result]), "unavailable")
         self.assertEqual(
             vboost.aggregate_status([result, {"allowed": False, "status": "denied"}]),
@@ -207,43 +162,21 @@ class VboostCheckTests(unittest.TestCase):
         self.assertEqual(payload["gpu_controls"]["vboost"]["status"], "unavailable")
 
     def test_local_check_handles_nvidia_smi_exec_error(self) -> None:
-
-        def which(name: str) -> str | None:
-            return {"nvidia-smi": "/usr/bin/nvidia-smi", "sudo": "/usr/bin/sudo"}.get(name)
+        which = lambda name: {"nvidia-smi": "/usr/bin/nvidia-smi", "sudo": "/usr/bin/sudo"}.get(name)
 
         def runner(_command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
             raise OSError(8, "Exec format error", "/usr/bin/nvidia-smi")
 
         result = vboost.local_vboost_result(
-            runner=runner,
-            which=which,
-            euid=lambda: 1000,
-            hostname=lambda: "login-1",
+            runner=runner, which=which, euid=lambda: 1000, hostname=lambda: "login-1"
         )
-
-        self.assertFalse(result["allowed"])
-        self.assertEqual(result["status"], "nvidia_smi_error")
-        self.assertIsNone(result["exit_code"])
+        self.assertEqual((result["allowed"], result["status"], result["exit_code"]), (False, "nvidia_smi_error", None))
         self.assertIn("Exec format error", result["stderr"])
 
-    def test_all_nvidia_smi_error_run_aggregates_to_unavailable(self) -> None:
-
-        def which(name: str) -> str | None:
-            return {"nvidia-smi": "/usr/bin/nvidia-smi", "sudo": "/usr/bin/sudo"}.get(name)
-
-        def runner(_command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
-            raise OSError(8, "Exec format error", "/usr/bin/nvidia-smi")
-
-        payload = vboost.build_check_payload(
-            harness="standalone",
-            runner=runner,
-            which=which,
-        )
-        status = payload["gpu_controls"]["vboost"]
-
-        self.assertEqual(status["status"], "unavailable")
-        self.assertTrue(status["checked"])
-        self.assertFalse(status["allowed"])
+        status = vboost.build_check_payload(
+            harness="standalone", runner=runner, which=which
+        )["gpu_controls"]["vboost"]
+        self.assertEqual((status["status"], status["checked"], status["allowed"]), ("unavailable", True, False))
 
     def test_mixed_check_failures_aggregate_to_unavailable_but_real_denial_wins(self) -> None:
 
@@ -352,7 +285,3 @@ def test_k8s_host_check_cap_does_not_grade_vboost_allowed() -> None:
     )["gpu_controls"]["vboost"]
     assert (capped["status"], capped["allowed"], capped["checked_nodes"]) == ("incomplete", None, 1)
     assert "checked 1 of 3 GPU nodes" in capped["errors"][0]["message"]
-
-
-if __name__ == "__main__":
-    unittest.main()

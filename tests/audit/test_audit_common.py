@@ -1,15 +1,13 @@
-#!/usr/bin/env python3
 """Unit tests for shared audit shell helpers."""
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import shutil
 import subprocess
-import tempfile
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -17,24 +15,15 @@ import pytest
 
 from cmax import audit_profiles
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bashtest
 
 AUDIT_SCRIPTS = Path(__file__).resolve().parents[2] / "cmax" / "scripts" / "1-audit"
 COMMON_PATH = AUDIT_SCRIPTS / "audit-common.sh"
 RUN_CHECKS_PATH = AUDIT_SCRIPTS / "run_checks.py"
 HOST_CHECK_PATH = AUDIT_SCRIPTS / "host-check.sh"
-RUN_CHECKS_SPEC = importlib.util.spec_from_file_location(
-    "clustermax_run_checks", RUN_CHECKS_PATH
-)
-assert RUN_CHECKS_SPEC is not None and RUN_CHECKS_SPEC.loader is not None
-run_checks = importlib.util.module_from_spec(RUN_CHECKS_SPEC)
-RUN_CHECKS_SPEC.loader.exec_module(run_checks)
-
-
-sys.path.insert(0, str(COMMON_PATH.parent))
-import minimum_versions
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import bashtest
+run_checks = bashtest.load_python_script(RUN_CHECKS_PATH, "clustermax_run_checks")
+minimum_versions = bashtest.load_python_script(AUDIT_SCRIPTS / "minimum_versions.py", "minimum_versions")
 
 
 class AuditCommonTests(unittest.TestCase):
@@ -60,38 +49,19 @@ class AuditCommonTests(unittest.TestCase):
             self.run_helper("json_bool_or_unknown", "unexpected"), '"unknown"'
         )
 
-    def test_sanitize_git_remote_url_removes_https_credentials(self) -> None:
-        remote = "https://token-user:secret-value@github.com/example/repo.git"
-        self.assertEqual(
-            self.run_helper("sanitize_git_remote_url", remote),
-            "https://github.com/example/repo.git",
-        )
+    def test_sanitize_git_remote_url_removes_credentials(self) -> None:
+        for remote, expected in (
+            ("https://token-user:secret-value@github.com/example/repo.git", "https://github.com/example/repo.git"),
+            ("https://github.com/example/repo.git?access_token=secret-value", "https://github.com/example/repo.git"),
+            ("ssh://token-user:secret-value@github.com/example/repo.git", "ssh://github.com/example/repo.git"),
+            ("git@github.com:example/repo.git", "github.com:example/repo.git"),
+        ):
+            with self.subTest(remote=remote):
+                self.assertEqual(self.run_helper("sanitize_git_remote_url", remote), expected)
 
-    def test_sanitize_git_remote_url_removes_query_credentials(self) -> None:
-        remote = "https://github.com/example/repo.git?access_token=secret-value"
-        self.assertEqual(
-            self.run_helper("sanitize_git_remote_url", remote),
-            "https://github.com/example/repo.git",
-        )
-
-    def test_sanitize_git_remote_url_removes_ssh_uri_credentials(self) -> None:
-        remote = "ssh://token-user:secret-value@github.com/example/repo.git"
-        self.assertEqual(
-            self.run_helper("sanitize_git_remote_url", remote),
-            "ssh://github.com/example/repo.git",
-        )
-
-    def test_sanitize_git_remote_url_removes_scp_user(self) -> None:
-        self.assertEqual(
-            self.run_helper(
-                "sanitize_git_remote_url", "git@github.com:example/repo.git"
-            ),
-            "github.com:example/repo.git",
-        )
-
-    def test_gpu_error_scan_reads_retained_kernel_journal(self) -> None:
+    def test_gpu_error_scan_prefers_journal_and_falls_back_to_dmesg(self) -> None:
         function = bashtest.extract_function(COMMON_PATH, "gpu_error_scan_script")
-        run = bashtest.run_bash(
+        journal = bashtest.run_bash(
             function + '\nbash -c "$(gpu_error_scan_script)"',
             stubs={
                 "journalctl": (
@@ -104,16 +74,13 @@ class AuditCommonTests(unittest.TestCase):
                 "hostname": "echo gpu-a",
             },
         )
+        self.assertEqual(journal.returncode, 0, journal.stderr)
+        self.assertEqual(journal.stdout.strip(), "GPU_ERROR\tgpu-a\tjournalctl\t2\t79\t0")
+        self.assertIn("7 days ago", journal.calls("journalctl")[0])
+        self.assertIn("_TRANSPORT=kernel", journal.calls("journalctl")[0])
+        self.assertEqual(journal.calls("dmesg"), [])
 
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(run.stdout.strip(), "GPU_ERROR\tgpu-a\tjournalctl\t2\t79\t0")
-        self.assertIn("7 days ago", run.calls("journalctl")[0])
-        self.assertIn("_TRANSPORT=kernel", run.calls("journalctl")[0])
-        self.assertEqual(run.calls("dmesg"), [])
-
-    def test_gpu_error_scan_falls_back_to_dmesg_when_journal_is_hidden(self) -> None:
-        function = bashtest.extract_function(COMMON_PATH, "gpu_error_scan_script")
-        run = bashtest.run_bash(
+        fallback = bashtest.run_bash(
             function + '\nbash -c "$(gpu_error_scan_script)"',
             stubs={
                 "journalctl": "echo 'not seeing messages from other users' >&2",
@@ -121,11 +88,10 @@ class AuditCommonTests(unittest.TestCase):
                 "hostname": "echo gpu-b",
             },
         )
+        self.assertEqual(fallback.returncode, 0, fallback.stderr)
+        self.assertEqual(fallback.stdout.strip(), "GPU_ERROR\tgpu-b\tdmesg\t1\t79\t0")
 
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(run.stdout.strip(), "GPU_ERROR\tgpu-b\tdmesg\t1\t79\t0")
-
-    def test_gpu_error_aggregation_sums_node_results(self) -> None:
+    def test_gpu_error_aggregation_sums_results_and_preserves_fallback(self) -> None:
         function = bashtest.extract_function(COMMON_PATH, "aggregate_gpu_error_history")
         rows = "GPU_ERROR\\tgpu-a\\tjournalctl\\t2\\t31\\t0\\nGPU_ERROR\\tgpu-b\\tdmesg\\t1\\t79\\t3"
         run = bashtest.run_bash(
@@ -133,20 +99,16 @@ class AuditCommonTests(unittest.TestCase):
             + f"\naggregate_gpu_error_history $'{rows}'"
             + '\nprintf "%s %s %s %s\\n" "$GPU_ERROR_NODES_CHECKED" "$DMESG_XIDS_COUNT" "$DMESG_XID_LAST" "$DMESG_AMDGPU_ERRORS_COUNT"',
         )
-
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(run.stdout.strip(), "2 3 79 3")
 
-    def test_failed_gpu_error_aggregation_preserves_fallback(self) -> None:
-        function = bashtest.extract_function(COMMON_PATH, "aggregate_gpu_error_history")
-        run = bashtest.run_bash(
+        empty = bashtest.run_bash(
             function
             + "\nGPU_ERROR_NODES_CHECKED=1; DMESG_XIDS_COUNT=4"
             + "\naggregate_gpu_error_history '' || true"
             + '\nprintf "%s %s\\n" "$GPU_ERROR_NODES_CHECKED" "$DMESG_XIDS_COUNT"',
         )
-
-        self.assertEqual(run.stdout.strip(), "1 4")
+        self.assertEqual(empty.stdout.strip(), "1 4")
 
     def test_gpu_error_scan_fans_out_to_every_slurm_node(self) -> None:
         block = bashtest.extract_block(
@@ -335,51 +297,45 @@ class AuditCommonTests(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(run.stdout.splitlines(), ["0", "false", "false", "false", "false"])
 
-    def test_k8s_gpu_operator_discovery_accepts_nvidia_namespace(self) -> None:
-        function = bashtest.extract_function(
-            self.K8S_SCRIPT, "find_gpu_operator_namespace"
+    def test_k8s_gpu_operator_and_gfd_namespace_discovery(self) -> None:
+        namespaces = json.dumps({"items": [
+            {"metadata": {"name": "default"}},
+            {"metadata": {"name": "example-nvidia-gpu-operator"}},
+        ]})
+        cases = (
+            (self.K8S_SCRIPT, "find_gpu_operator_namespace", '[[ "$*" == "get namespace nvidia" ]]', "nvidia"),
+            (
+                self.K8S_SCRIPT,
+                "find_gpu_operator_namespace",
+                f'if [[ "$*" == "get namespaces -o json" ]]; then cat <<\'JSON\'\n{namespaces}\nJSON\n'
+                'elif [[ "$*" == *example-nvidia-gpu-operator* ]]; then echo pod/x; else exit 1; fi',
+                "example-nvidia-gpu-operator",
+            ),
+            (
+                self.K8S_MONITORING_SCRIPT,
+                "find_gfd_namespace",
+                'if [[ "$*" == *"get pods -n nvidia "* ]]; then echo gpu-feature-discovery; fi',
+                "nvidia",
+            ),
+            (
+                self.K8S_MONITORING_SCRIPT,
+                "find_gfd_namespace",
+                'if [[ "$*" == *"--all-namespaces -l app=gpu-feature-discovery"* ]]; then printf \'example-nvidia-gpu-operator\'; fi',
+                "example-nvidia-gpu-operator",
+            ),
         )
-        run = bashtest.run_bash(
-            function + "find_gpu_operator_namespace",
-            stubs={"kubectl": '[[ "$*" == "get namespace nvidia" ]]'},
-        )
-
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(run.stdout.strip(), "nvidia")
-
-    def test_k8s_gfd_discovery_accepts_nvidia_namespace(self) -> None:
-        function = bashtest.extract_function(
-            self.K8S_MONITORING_SCRIPT, "find_gfd_namespace"
-        )
-        run = bashtest.run_bash(
-            function + "find_gfd_namespace",
-            stubs={
-                "kubectl": (
-                    'if [[ "$*" == *"get pods -n nvidia "* ]]; then '
-                    'echo gpu-feature-discovery; fi'
+        for script, fn, kubectl_stub, expected in cases:
+            with self.subTest(fn=fn, expected=expected):
+                run = bashtest.run_bash(
+                    bashtest.extract_function(script, fn) + fn,
+                    stubs={"kubectl": kubectl_stub},
                 )
-            },
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(run.stdout.strip(), expected)
+        self.assertEqual(
+            run_checks.select_gpu_operator_namespace(["default", "example-nvidia-gpu-operator", "kube-system"]),
+            "example-nvidia-gpu-operator",
         )
-
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(run.stdout.strip(), "nvidia")
-
-    def test_k8s_gfd_discovery_scans_branded_namespaces(self) -> None:
-        function = bashtest.extract_function(
-            self.K8S_MONITORING_SCRIPT, "find_gfd_namespace"
-        )
-        run = bashtest.run_bash(
-            function + "find_gfd_namespace",
-            stubs={
-                "kubectl": (
-                    'if [[ "$*" == *"--all-namespaces -l app=gpu-feature-discovery"* ]]; then '
-                    "printf 'example-nvidia-gpu-operator'; fi"
-                )
-            },
-        )
-
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(run.stdout.strip(), "example-nvidia-gpu-operator")
 
     def test_k8s_dcgm_discovery_scans_branded_namespaces(self) -> None:
         block = bashtest.extract_block(
@@ -447,118 +403,26 @@ class AuditCommonTests(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(run.stdout.strip(), "loki")
 
-    def test_k8s_aks_detection_requires_canonical_cluster_label(self) -> None:
-        function = bashtest.extract_function(self.K8S_SCRIPT, "is_aks_nodes_json")
-        labeled = json.dumps(
-            {
-                "items": [
-                    {
-                        "metadata": {
-                            "labels": {"kubernetes.azure.com/cluster": "MC_rg_cluster_region"}
-                        },
-                        "spec": {"providerID": "azure:///subscriptions/example"},
-                    }
-                ]
-            }
-        )
-        self_managed = json.dumps(
-            {
-                "items": [
-                    {
-                        "metadata": {"labels": {}},
-                        "spec": {"providerID": "azure:///subscriptions/example"},
-                    }
-                ]
-            }
-        )
-
-        detected = bashtest.run_bash(
-            function + 'is_aks_nodes_json "$NODES_JSON"', env={"NODES_JSON": labeled}
-        )
-        rejected = bashtest.run_bash(
-            function + 'is_aks_nodes_json "$NODES_JSON"',
-            env={"NODES_JSON": self_managed},
-        )
-
-        self.assertEqual(detected.returncode, 0, detected.stderr)
-        self.assertNotEqual(rejected.returncode, 0, rejected.stderr)
-
-    def test_k8s_coreweave_detection_uses_provider_label_domain(self) -> None:
-        function = bashtest.extract_function(
-            self.K8S_SCRIPT, "is_coreweave_nodes_json"
-        )
-        labeled = json.dumps(
-            {
-                "items": [
-                    {
-                        "metadata": {
-                            "labels": {
-                                "node.coreweave.cloud/class": "gpu",
-                                "topology.kubernetes.io/region": "US-WEST-04",
-                            }
-                        }
-                    }
-                ]
-            }
-        )
-        generic = json.dumps(
-            {
-                "items": [
-                    {
-                        "metadata": {
-                            "labels": {"node.kubernetes.io/instance-type": "gpu"}
-                        }
-                    }
-                ]
-            }
-        )
-
-        detected = bashtest.run_bash(
-            function + 'is_coreweave_nodes_json "$NODES_JSON"',
-            env={"NODES_JSON": labeled},
-        )
-        rejected = bashtest.run_bash(
-            function + 'is_coreweave_nodes_json "$NODES_JSON"',
-            env={"NODES_JSON": generic},
-        )
-
-        self.assertEqual(detected.returncode, 0, detected.stderr)
-        self.assertNotEqual(rejected.returncode, 0, rejected.stderr)
-
-    def test_k8s_gpu_operator_discovery_scans_branded_namespaces(self) -> None:
-        function = bashtest.extract_function(
-            self.K8S_SCRIPT, "find_gpu_operator_namespace"
-        )
-        namespaces = json.dumps(
-            {
-                "items": [
-                    {"metadata": {"name": "default"}},
-                    {"metadata": {"name": "example-nvidia-gpu-operator"}},
-                ]
-            }
-        )
-        run = bashtest.run_bash(
-            function + "find_gpu_operator_namespace",
-            stubs={
-                "kubectl": (
-                    'if [[ "$*" == "get namespaces -o json" ]]; then '
-                    f"cat <<'JSON'\n{namespaces}\nJSON\n"
-                    'elif [[ "$*" == *example-nvidia-gpu-operator* ]]; then echo pod/x; '
-                    "else exit 1; fi"
-                )
-            },
-        )
-
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(run.stdout.strip(), "example-nvidia-gpu-operator")
-
-    def test_supplemental_checks_select_branded_gpu_operator_namespace(self) -> None:
-        self.assertEqual(
-            run_checks.select_gpu_operator_namespace(
-                ["default", "example-nvidia-gpu-operator", "kube-system"]
+    def test_k8s_provider_node_label_detection(self) -> None:
+        cases = (
+            (
+                "is_aks_nodes_json",
+                {"items": [{"metadata": {"labels": {"kubernetes.azure.com/cluster": "MC_rg_cluster_region"}}, "spec": {"providerID": "azure:///subscriptions/example"}}]},
+                {"items": [{"metadata": {"labels": {}}, "spec": {"providerID": "azure:///subscriptions/example"}}]},
             ),
-            "example-nvidia-gpu-operator",
+            (
+                "is_coreweave_nodes_json",
+                {"items": [{"metadata": {"labels": {"node.coreweave.cloud/class": "gpu", "topology.kubernetes.io/region": "US-WEST-04"}}}]},
+                {"items": [{"metadata": {"labels": {"node.kubernetes.io/instance-type": "gpu"}}}]},
+            ),
         )
+        for fn, match, miss in cases:
+            with self.subTest(fn=fn):
+                function = bashtest.extract_function(self.K8S_SCRIPT, fn)
+                detected = bashtest.run_bash(function + f'{fn} "$NODES_JSON"', env={"NODES_JSON": json.dumps(match)})
+                rejected = bashtest.run_bash(function + f'{fn} "$NODES_JSON"', env={"NODES_JSON": json.dumps(miss)})
+                self.assertEqual(detected.returncode, 0, detected.stderr)
+                self.assertNotEqual(rejected.returncode, 0, rejected.stderr)
 
     def test_bmc_ipmi_summary_retains_per_node_coverage(self) -> None:
         function = bashtest.extract_function(
@@ -603,47 +467,25 @@ class AuditCommonTests(unittest.TestCase):
             },
         )
 
-    def test_select_gpu_partition_prefers_gpu_only_accelerator_partition(self) -> None:
-        rows = "\n".join(
-            [
-                "all      |cpu-1    |(null)",
-                "all      |gpu-1    |gpu:B300:8(S:0-1)",
-                "hpc-mid* |gpu-1    |gpu:B300:8(S:0-1)",
-                "b300     |gpu-1    |gpu:B300:8(S:0-1)",
-                "all      |gpu-2    |gpu:B300:8(S:0-1)",
-                "hpc-mid* |gpu-2    |gpu:B300:8(S:0-1)",
-                "b300     |gpu-2    |gpu:B300:8(S:0-1)",
-            ]
-        )
-
-        self.assertEqual(self.run_helper("select_gpu_partition", rows), "b300")
-
-    def test_select_gpu_partition_falls_back_to_mixed_partition_with_gpu_gres(self) -> None:
-        rows = "\n".join(
-            [
-                "all*|cpu-1|(null)",
-                "all*|gpu-1|gpu:H100:8",
-            ]
-        )
-
-        self.assertEqual(self.run_helper("select_gpu_partition", rows), "all")
+    def test_select_gpu_partition_prefers_gpu_only_and_falls_back_to_mixed(self) -> None:
+        gpu_only_rows = "\n".join([
+            "all      |cpu-1    |(null)",
+            "all      |gpu-1    |gpu:B300:8(S:0-1)",
+            "hpc-mid* |gpu-1    |gpu:B300:8(S:0-1)",
+            "b300     |gpu-1    |gpu:B300:8(S:0-1)",
+            "all      |gpu-2    |gpu:B300:8(S:0-1)",
+            "hpc-mid* |gpu-2    |gpu:B300:8(S:0-1)",
+            "b300     |gpu-2    |gpu:B300:8(S:0-1)",
+        ])
+        mixed_rows = "all*|cpu-1|(null)\nall*|gpu-1|gpu:H100:8"
+        self.assertEqual(self.run_helper("select_gpu_partition", gpu_only_rows), "b300")
+        self.assertEqual(self.run_helper("select_gpu_partition", mixed_rows), "all")
 
     def test_amd_gpu_presence_uses_count_when_model_is_unknown(self) -> None:
         function = bashtest.extract_function(COMMON_PATH, "amd_gpu_check_present")
-
-        counted = bashtest.run_bash(
-            function + "\namd_gpu_check_present 8 unknown"
-        )
-        absent = bashtest.run_bash(
-            function + "\namd_gpu_check_present 0 unknown"
-        )
-        modeled = bashtest.run_bash(
-            function + "\namd_gpu_check_present 0 'AMD Instinct MI355X'"
-        )
-
-        self.assertEqual(counted.returncode, 0, counted.stderr)
-        self.assertNotEqual(absent.returncode, 0, absent.stderr)
-        self.assertEqual(modeled.returncode, 0, modeled.stderr)
+        for args, ok in (("8 unknown", True), ("0 unknown", False), ("0 'AMD Instinct MI355X'", True)):
+            run = bashtest.run_bash(f"{function}\namd_gpu_check_present {args}")
+            self.assertEqual(run.returncode == 0, ok, run.stderr)
 
     def run_ufm_profile_helper(self, rdma_type: str) -> dict:
         command = (
@@ -659,51 +501,32 @@ class AuditCommonTests(unittest.TestCase):
         )
         return json.loads(result.stdout)
 
-    def test_ufm_secured_profile_requires_manual_verification_for_infiniband(self) -> None:
-        profile = self.run_ufm_profile_helper("infiniband")
+    def test_ufm_secured_profile_by_fabric_type(self) -> None:
+        ib = self.run_ufm_profile_helper("infiniband")
+        self.assertEqual((ib["applicable"], ib["status"], ib["profile"], len(ib["requiredControls"])), (True, "provider_attestation_required", "Secured Bare Metal Cloud", 7))
+        self.assertTrue(any("allowed_guid_list" in item for item in ib["requiredControls"]))
+        self.assertTrue(any("service_key" in item for item in ib["requiredControls"]))
 
-        self.assertTrue(profile["applicable"])
-        self.assertEqual(profile["status"], "provider_attestation_required")
-        self.assertEqual(profile["profile"], "Secured Bare Metal Cloud")
-        self.assertEqual(len(profile["requiredControls"]), 7)
-        self.assertTrue(
-            any("allowed_guid_list" in item for item in profile["requiredControls"])
-        )
-        self.assertTrue(
-            any("service_key" in item for item in profile["requiredControls"])
-        )
+        roce = self.run_ufm_profile_helper("roce")
+        self.assertEqual((roce["applicable"], roce["status"]), (False, "not_applicable"))
 
-    def test_ufm_secured_profile_is_not_applicable_without_infiniband(self) -> None:
-        profile = self.run_ufm_profile_helper("roce")
+        rdma = self.run_ufm_profile_helper("rdma")
+        self.assertEqual((rdma["applicable"], rdma["status"]), (None, "unknown"))
 
-        self.assertFalse(profile["applicable"])
-        self.assertEqual(profile["status"], "not_applicable")
-
-    def test_ufm_secured_profile_is_unknown_for_generic_rdma(self) -> None:
-        profile = self.run_ufm_profile_helper("rdma")
-
-        self.assertIsNone(profile["applicable"])
-        self.assertEqual(profile["status"], "unknown")
-
-    def test_k8s_quantity_parser_accepts_canonical_si_suffixes(self) -> None:
-        self.assertEqual(self.run_helper("k8s_quantity_to_number", "1k"), "1000")
-        self.assertEqual(self.run_helper("k8s_quantity_to_number", "250m"), "0.25")
-
-    def test_k8s_quantity_parser_accepts_binary_and_exponent_suffixes(self) -> None:
-        self.assertEqual(self.run_helper("k8s_quantity_to_number", "2Ki"), "2048")
-        self.assertEqual(self.run_helper("k8s_quantity_to_number", "3e3"), "3000")
-        self.assertEqual(
-            self.run_helper("format_k8s_memory", "2786696428Ki"), "2657.6 GB"
-        )
-        self.assertEqual(self.run_helper("format_k8s_memory", "512Mi"), "512 MB")
-
-    def test_k8s_quantity_sum_handles_vessl_shared_rdma_capacity(self) -> None:
-        command = 'source "$1"; printf "1k\\n1k\\n1k\\n1k\\n" | sum_k8s_quantities'
+    def test_k8s_quantity_parsing_formatting_and_summing(self) -> None:
+        for fn, value, expected in (
+            ("k8s_quantity_to_number", "1k", "1000"),
+            ("k8s_quantity_to_number", "250m", "0.25"),
+            ("k8s_quantity_to_number", "2Ki", "2048"),
+            ("k8s_quantity_to_number", "3e3", "3000"),
+            ("format_k8s_memory", "2786696428Ki", "2657.6 GB"),
+            ("format_k8s_memory", "512Mi", "512 MB"),
+        ):
+            with self.subTest(fn=fn, value=value):
+                self.assertEqual(self.run_helper(fn, value), expected)
         result = subprocess.run(
-            ["bash", "-c", command, "bash", str(COMMON_PATH)],
-            check=True,
-            capture_output=True,
-            text=True,
+            ["bash", "-c", 'source "$1"; printf "1k\\n1k\\n1k\\n1k\\n" | sum_k8s_quantities', "bash", str(COMMON_PATH)],
+            check=True, capture_output=True, text=True,
         )
         self.assertEqual(result.stdout.strip(), "4000")
 
@@ -974,12 +797,8 @@ class CollectorSafetyTests(unittest.TestCase):
             ]
         }
         for host, node, gpu_nodes, expected in (
-            # The host read is the evidence when it found a version.
             ("2.1.4", "gpu-1", "gpu-1 gpu-2", "2.1.4"),
-            # K3s keeps containerd outside PATH. The kubelet report of the
-            # node that the host check read is the evidence.
             ("not-installed", "gpu-2", "gpu-1 gpu-2", "2.2.10"),
-            # No host check ran. The first GPU node stands in for it.
             ("unknown", "", "gpu-1 gpu-2", "1.7.27-k3s1"),
             ("not-installed", "crio-1", "crio-1", "not-installed"),
             ("unknown", "", "", "unknown"),
@@ -1242,11 +1061,9 @@ class ContainerWorkerCheckTests(unittest.TestCase):
                     nested["WORKER_CONTAINER_SECURITY_CONTAINERD_VERSION"], "unknown"
                 )
 
-    def test_containerd_reaches_the_grader_as_the_ninth_argument(self) -> None:
+    def test_containerd_reaches_the_grader_and_fallback_handles_missing_args(self) -> None:
         ladder = minimum_versions.get("components.containerd.ladder")
         branches = sorted(ladder, key=lambda item: tuple(int(part) for part in item.split(".")))
-        # The newest branch minimum clears every advisory. The first release of
-        # the oldest branch is below a minimum that a refresh cannot lower.
         for containerd, expected in (
             (ladder[branches[-1]], "pass"),
             (f"{branches[0]}.0", "fail"),
@@ -1261,14 +1078,9 @@ class ContainerWorkerCheckTests(unittest.TestCase):
                 )
                 self.assertEqual(run.returncode, 0, run.stderr)
                 security = json.loads(run.stdout)
-                self.assertEqual(security["containerd"]["status"], expected)
-                self.assertEqual(security["containerd"]["version"], containerd)
+                self.assertEqual((security["containerd"]["status"], security["containerd"]["version"]), (expected, containerd))
 
-    def test_an_omitted_containerd_argument_is_unknown(self) -> None:
-        security = self.security_policy("")
-        self.assertEqual(security["containerd"]["status"], "unknown")
-
-    def test_the_fallback_payload_carries_containerd_when_the_grader_fails(self) -> None:
+        self.assertEqual(self.security_policy("")["containerd"]["status"], "unknown")
         for workload in ("/nonexistent", ""):
             with self.subTest(workload=workload):
                 run = bashtest.run_bash(
@@ -1277,9 +1089,7 @@ class ContainerWorkerCheckTests(unittest.TestCase):
                     env={"MISSING": workload},
                 )
                 self.assertEqual(run.returncode, 0, run.stderr)
-                self.assertEqual(
-                    json.loads(run.stdout)["containerd"], {"status": "unknown"}
-                )
+                self.assertEqual(json.loads(run.stdout)["containerd"], {"status": "unknown"})
 
     def test_kubelet_containerd_version_reads_only_a_containerd_runtime(self) -> None:
         nodes = {
@@ -1528,13 +1338,10 @@ class ContainerWorkerCheckTests(unittest.TestCase):
 class NvidiaDriverFloorsTests(unittest.TestCase):
     def floors(self, reader: str) -> bashtest.BashRun:
         return bashtest.run_bash(
-            f'source "{COMMON_PATH}"; MINIMUM_VERSIONS_READER="{reader}"; '
-            "nvidia_driver_floors"
+            f'source "{COMMON_PATH}"; MINIMUM_VERSIONS_READER="{reader}"; nvidia_driver_floors'
         )
 
     def test_floors_match_the_published_table(self) -> None:
-        # The formatted policy must be exactly what the table publishes, so a
-        # refreshed NVIDIA bulletin reaches the checks without shell edits.
         run = bashtest.run_bash(f'source "{COMMON_PATH}"; nvidia_driver_floors')
         self.assertEqual(run.returncode, 0, run.stderr)
         branches = minimum_versions.get("components.nvidiaDriver.branches")
@@ -1543,28 +1350,22 @@ class NvidiaDriverFloorsTests(unittest.TestCase):
         )
         self.assertEqual(run.stdout.strip(), expected)
 
-    def test_a_missing_reader_prints_nothing(self) -> None:
+    def test_missing_or_malformed_reader_prints_nothing(self) -> None:
         run = self.floors("/nonexistent/minimum_versions.py")
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(run.stdout.strip(), "")
-
-    def test_a_malformed_table_prints_nothing(self) -> None:
-        # The policy is all or nothing: any malformed row fails the whole read
-        # instead of grading the valid rows and silently dropping the rest.
+        self.assertEqual((run.returncode, run.stdout.strip()), (0, ""))
         with tempfile.TemporaryDirectory() as tmp:
             reader = Path(tmp) / "reader.py"
             for body in (
                 "print('not json')",
-                "print('[\"580.178.04\"]')",
-                "print('{\"580\": \"178.04\"}')",
-                "print('{\"580x\": \"580.178.04\"}')",
-                "print('{\"580\": \"580.178.04\", \"615\": \"bad\"}')",
+                'print(\'["580.178.04"]\')',
+                'print(\'{"580": "178.04"}\')',
+                'print(\'{"580x": "580.178.04"}\')',
+                'print(\'{"580": "580.178.04", "615": "bad"}\')',
             ):
                 with self.subTest(body=body):
                     reader.write_text("import sys\n" + body + "\n")
                     run = self.floors(str(reader))
-                    self.assertEqual(run.returncode, 0, run.stderr)
-                    self.assertEqual(run.stdout.strip(), "")
+                    self.assertEqual((run.returncode, run.stdout.strip()), (0, ""))
 
 
 class HostCheckNicInventoryTests(unittest.TestCase):
@@ -1634,44 +1435,25 @@ class HostCheckNicInventoryTests(unittest.TestCase):
                 self.assertIn(f"WORKER_SECURITY_NIC_INVENTORY_COMPLETE={expected}", run.stdout)
                 self.assertNotIn("WORKER_SECURITY_NIC_FW_VER_", run.stdout)
 
-    def test_empty_rdma_tree_without_a_pci_listing_is_incomplete(self) -> None:
-        for label, kwargs in (
-            ("lspci fails", {"lspci": "exit 1"}),
-            ("lspci is absent", {"empty_path": True}),
-        ):
-            with self.subTest(label):
-                run = self.run_inventory(self.empty_tree_root(), **kwargs)
-                self.assertIn(
-                    "WORKER_SECURITY_NIC_INVENTORY_COMPLETE=false", run.stdout
-                )
-
-    def test_unreadable_pci_listing_is_incomplete(self) -> None:
-        root = self.sysfs_root()
-        run = self.run_inventory(root, lspci="exit 1")
-        self.assertIn("WORKER_SECURITY_NIC_INVENTORY_COMPLETE=false", run.stdout)
-
-    def test_absent_lspci_is_incomplete(self) -> None:
-        root = self.sysfs_root()
-        run = self.run_inventory(root, empty_path=True)
-        self.assertIn("WORKER_SECURITY_NIC_INVENTORY_COMPLETE=false", run.stdout)
-
-    def test_corroborated_empty_pci_listing_completes(self) -> None:
-        root = self.sysfs_root()
-        (root / "sys" / "bus" / "pci" / "devices").mkdir(parents=True)
-        run = self.run_inventory(root, lspci="exit 0")
-        self.assertIn("WORKER_SECURITY_NIC_INVENTORY_COMPLETE=true", run.stdout)
-
-    def test_uncorroborated_empty_pci_listing_stays_incomplete(self) -> None:
-        root = self.sysfs_root()
-        run = self.run_inventory(root, lspci="exit 0")
-        self.assertIn("WORKER_SECURITY_NIC_INVENTORY_COMPLETE=false", run.stdout)
-
-    def test_a_populated_sysfs_bus_contradicts_an_empty_listing(self) -> None:
-        root = self.sysfs_root()
-        device = root / "sys" / "bus" / "pci" / "devices" / "0000:03:00.0"
-        device.mkdir(parents=True)
-        run = self.run_inventory(root, lspci="exit 0")
-        self.assertIn("WORKER_SECURITY_NIC_INVENTORY_COMPLETE=false", run.stdout)
+    def test_pci_listing_corroboration_and_failure_modes(self) -> None:
+        cases = (
+            ("empty-tree-lspci-fails", "empty", None, {"lspci": "exit 1"}, "false"),
+            ("empty-tree-lspci-absent", "empty", None, {"empty_path": True}, "false"),
+            ("absent-tree-lspci-fails", "absent", None, {"lspci": "exit 1"}, "false"),
+            ("absent-tree-lspci-absent", "absent", None, {"empty_path": True}, "false"),
+            ("corroborated-empty-pci", "absent", "empty_bus", {"lspci": "exit 0"}, "true"),
+            ("uncorroborated-empty-pci", "absent", None, {"lspci": "exit 0"}, "false"),
+            ("populated-sysfs-contradicts-empty", "absent", "populated_bus", {"lspci": "exit 0"}, "false"),
+        )
+        for label, tree, bus_state, kwargs, expected in cases:
+            with self.subTest(case=label):
+                root = self.empty_tree_root() if tree == "empty" else self.sysfs_root()
+                if bus_state == "empty_bus":
+                    (root / "sys" / "bus" / "pci" / "devices").mkdir(parents=True)
+                elif bus_state == "populated_bus":
+                    (root / "sys" / "bus" / "pci" / "devices" / "0000:03:00.0").mkdir(parents=True)
+                run = self.run_inventory(root, **kwargs)
+                self.assertIn(f"WORKER_SECURITY_NIC_INVENTORY_COMPLETE={expected}", run.stdout)
 
     @unittest.skipIf(os.geteuid() == 0, "root can list any directory")
     def test_an_unreadable_sysfs_bus_does_not_corroborate(self) -> None:
@@ -1683,76 +1465,36 @@ class HostCheckNicInventoryTests(unittest.TestCase):
         run = self.run_inventory(root, lspci="exit 0")
         self.assertIn("WORKER_SECURITY_NIC_INVENTORY_COMPLETE=false", run.stdout)
 
-    def test_pyxis_cli_check_accepts_the_registered_srun_options(self) -> None:
-        script = COMMON_PATH.parent / "cluster-audit-slurm.sh"
-        function = bashtest.extract_function(script, "pyxis_cli_is_available")
-        run = bashtest.run_bash(
+    def test_pyxis_cli_check_matches_only_registered_pyxis_options(self) -> None:
+        function = bashtest.extract_function(COMMON_PATH.parent / "cluster-audit-slurm.sh", "pyxis_cli_is_available")
+        good = bashtest.run_bash(
             function + "\npyxis_cli_is_available",
-            stubs={
-                "srun": """cat <<'EOF'
-  --container-image=IMAGE
-                          [pyxis] the image to use for the container
-EOF""",
-            },
+            stubs={"srun": "cat <<'EOF'\n  --container-image=IMAGE\n                          [pyxis] the image to use for the container\nEOF"},
         )
+        self.assertEqual(good.returncode, 0, good.stderr)
+        self.assertEqual(good.calls("srun"), [["--help"]])
 
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(run.calls("srun"), [["--help"]])
-
-    def test_pyxis_cli_check_rejects_generic_container_help(self) -> None:
-        script = COMMON_PATH.parent / "cluster-audit-slurm.sh"
-        function = bashtest.extract_function(script, "pyxis_cli_is_available")
-        run = bashtest.run_bash(
+        generic = bashtest.run_bash(
             function + "\npyxis_cli_is_available",
             stubs={"srun": "echo 'container support from another plugin'"},
         )
+        self.assertNotEqual(generic.returncode, 0)
 
-        self.assertNotEqual(run.returncode, 0)
-
-    def test_pyxis_version_uses_debian_package_metadata(self) -> None:
-        script = COMMON_PATH.parent / "cluster-audit-slurm.sh"
-        function = bashtest.extract_function(script, "detect_pyxis_version")
-        run = bashtest.run_bash(
-            function + "\ndetect_pyxis_version",
-            stubs={"dpkg-query": "printf '0.24.0-1'", "rpm": "exit 1"},
+    def test_pyxis_version_reads_deb_then_rpm_then_unknown(self) -> None:
+        function = bashtest.extract_function(COMMON_PATH.parent / "cluster-audit-slurm.sh", "detect_pyxis_version")
+        cases = (
+            ("deb", {"dpkg-query": "printf '0.24.0-1'", "rpm": "exit 1"}, "0.24.0-1", [["-W", "-f=${Version}", "nvslurm-plugin-pyxis"]], []),
+            ("rpm", {"dpkg-query": "exit 1", "rpm": "printf '0.23.0-2.el9'"}, "0.23.0-2.el9", None, [["-q", "--qf", "%{VERSION}-%{RELEASE}", "nvslurm-plugin-pyxis"]]),
+            ("none", {"dpkg-query": "exit 1", "rpm": "printf 'package nvslurm-plugin-pyxis is not installed'; exit 1"}, "unknown", None, None),
         )
-
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(run.stdout.strip(), "0.24.0-1")
-        self.assertEqual(
-            run.calls("dpkg-query"),
-            [["-W", "-f=${Version}", "nvslurm-plugin-pyxis"]],
-        )
-        self.assertEqual(run.calls("rpm"), [])
-
-    def test_pyxis_version_falls_back_to_rpm_package_metadata(self) -> None:
-        script = COMMON_PATH.parent / "cluster-audit-slurm.sh"
-        function = bashtest.extract_function(script, "detect_pyxis_version")
-        run = bashtest.run_bash(
-            function + "\ndetect_pyxis_version",
-            stubs={"dpkg-query": "exit 1", "rpm": "printf '0.23.0-2.el9'"},
-        )
-
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(run.stdout.strip(), "0.23.0-2.el9")
-        self.assertEqual(
-            run.calls("rpm"),
-            [["-q", "--qf", "%{VERSION}-%{RELEASE}", "nvslurm-plugin-pyxis"]],
-        )
-
-    def test_pyxis_version_is_unknown_without_package_metadata(self) -> None:
-        script = COMMON_PATH.parent / "cluster-audit-slurm.sh"
-        function = bashtest.extract_function(script, "detect_pyxis_version")
-        run = bashtest.run_bash(
-            function + "\ndetect_pyxis_version",
-            stubs={
-                "dpkg-query": "exit 1",
-                "rpm": "printf 'package nvslurm-plugin-pyxis is not installed'; exit 1",
-            },
-        )
-
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(run.stdout.strip(), "unknown")
+        for label, stubs, expected, dpkg_calls, rpm_calls in cases:
+            with self.subTest(source=label):
+                run = bashtest.run_bash(function + "\ndetect_pyxis_version", stubs=stubs)
+                self.assertEqual((run.returncode, run.stdout.strip()), (0, expected))
+                if dpkg_calls is not None:
+                    self.assertEqual(run.calls("dpkg-query"), dpkg_calls)
+                if rpm_calls is not None:
+                    self.assertEqual(run.calls("rpm"), rpm_calls)
 
     def test_k8s_missing_volcano_config_is_nonfatal(self) -> None:
         line = bashtest.extract_block(
@@ -1792,30 +1534,29 @@ class SlurmJobGpusPerNodeTests(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         return run.stdout.strip()
 
-    def test_exclusive_allocation_requests_every_gpu(self) -> None:
-        job = (
+    def test_slurm_job_gpus_per_node_counts_and_fallbacks(self) -> None:
+        exclusive = (
             "   JOB_GRES=gpu:h100:8\n"
             "     Nodes=gpu-a CPU_IDs=0-127 Mem=2027520 GRES=gpu:h100:8(IDX:0-7)\n"
         )
-        self.assertEqual(self.gpus(job), "8")
-        self.assertEqual(self.gpus(job, "gpu-a"), "8")
-
-    def test_per_node_and_smallest_counts(self) -> None:
-        job = (
+        mixed = (
             "     Nodes=gpu-[a-b] CPU_IDs=0-63 Mem=1 GRES=gpu:8(IDX:0-7)\n"
             "     Nodes=gpu-c CPU_IDs=0-63 Mem=1 GRES=gpu:a:2(IDX:0-1),gpu:b:2(IDX:2-3)\n"
         )
-        self.assertEqual(self.gpus(job), "4")
-        self.assertEqual(self.gpus(job, "gpu-b"), "8")
-        self.assertEqual(self.gpus(job, "gpu-c"), "4")
-
-    def test_falls_back_to_one_gpu(self) -> None:
         gpu_job = "     Nodes=gpu-a CPU_IDs=0-3 Mem=1 GRES=gpu:8(IDX:0-7)\n"
-        self.assertEqual(self.gpus(gpu_job, job_id=None), "1")  # no allocation
-        self.assertEqual(self.gpus(""), "1")  # scontrol gave nothing
-        self.assertEqual(self.gpus("     Nodes=cpu-a CPU_IDs=0-3 Mem=1\n"), "1")
-        self.assertEqual(self.gpus(gpu_job + "     Nodes=cpu-a CPU_IDs=0-3 Mem=1\n"), "1")
-        self.assertEqual(self.gpus(gpu_job, "gpu-z"), "1")  # node not in the job
+        for job, args, job_id, expected in (
+            (exclusive, (), "7", "8"),
+            (exclusive, ("gpu-a",), "7", "8"),
+            (mixed, (), "7", "4"),
+            (mixed, ("gpu-b",), "7", "8"),
+            (mixed, ("gpu-c",), "7", "4"),
+            (gpu_job, (), None, "1"),
+            ("", (), "7", "1"),
+            ("     Nodes=cpu-a CPU_IDs=0-3 Mem=1\n", (), "7", "1"),
+            (gpu_job + "     Nodes=cpu-a CPU_IDs=0-3 Mem=1\n", (), "7", "1"),
+            (gpu_job, ("gpu-z",), "7", "1"),
+        ):
+            self.assertEqual(self.gpus(job, *args, job_id=job_id), expected)
 
 
 class SecurityBulletinIntegrationTests(unittest.TestCase):
@@ -1851,63 +1592,32 @@ class SecurityBulletinIntegrationTests(unittest.TestCase):
             if line.startswith(("WORKER_NVLINK_", "WORKER_NVIDIA_MAY_2026_PATCHED"))
         )
 
-    def test_driver_patch_fact_follows_the_injected_branch_floors(self) -> None:
-        # The host check grades the driver against the branch floors the
-        # collector injects from the table: below the floor is false, at or
-        # above it is true, and no policy leaves an unknown instead of a
-        # guessed verdict. The stub reports 580.159.03.
-        probe = self.run_nvlink_probe("exit 1")
-        self.assertEqual(probe["WORKER_NVIDIA_MAY_2026_PATCHED"], "false")
-        probe = self.run_nvlink_probe("exit 1", floors="580=580.159.03")
-        self.assertEqual(probe["WORKER_NVIDIA_MAY_2026_PATCHED"], "true")
-        probe = self.run_nvlink_probe("exit 1", floors="")
-        self.assertEqual(probe["WORKER_NVIDIA_MAY_2026_PATCHED"], "unknown")
+    def test_driver_patch_fact_follows_injected_floors_and_version_parsing(self) -> None:
+        for driver, floors, expected in (
+            ("580.159.03", "580=580.178.04", "false"),
+            ("580.159.03", "580=580.159.03", "true"),
+            ("580.159.03", "", "unknown"),
+            ("580.178.04-rc1", "580=580.178.04", "true"),
+            ("580.not-a-version", "580=580.178.04", "false"),
+            ("not-a-version", "580=580.178.04", "unknown"),
+            ("580.159.03", "580=580.178.04.0", "false"),
+            ("580.159.03", "580=580.159.03.0", "true"),
+            ("580.178.4", "580=580.178.04", "true"),
+        ):
+            with self.subTest(driver=driver, floors=floors):
+                probe = self.run_nvlink_probe("exit 1", floors=floors, driver=driver)
+                self.assertEqual(probe["WORKER_NVIDIA_MAY_2026_PATCHED"], expected)
 
-    def test_driver_patch_fact_parses_versions_like_the_report_grader(self) -> None:
-        # A release candidate compares on its numeric prefix, a reading whose
-        # numeric prefix is below the floor fails, and a reading with no
-        # numeric version stays unknown - the same handling the report-side
-        # grader's version parser applies. Both sides compare as normalized
-        # numeric tuples, so a floor published with more components and a
-        # reading without the zero padding still compare equal.
-        probe = self.run_nvlink_probe("exit 1", driver="580.178.04-rc1")
-        self.assertEqual(probe["WORKER_NVIDIA_MAY_2026_PATCHED"], "true")
-        probe = self.run_nvlink_probe("exit 1", driver="580.not-a-version")
-        self.assertEqual(probe["WORKER_NVIDIA_MAY_2026_PATCHED"], "false")
-        probe = self.run_nvlink_probe("exit 1", driver="not-a-version")
-        self.assertEqual(probe["WORKER_NVIDIA_MAY_2026_PATCHED"], "unknown")
-        probe = self.run_nvlink_probe("exit 1", floors="580=580.178.04.0")
-        self.assertEqual(probe["WORKER_NVIDIA_MAY_2026_PATCHED"], "false")
-        probe = self.run_nvlink_probe("exit 1", floors="580=580.159.03.0")
-        self.assertEqual(probe["WORKER_NVIDIA_MAY_2026_PATCHED"], "true")
-        probe = self.run_nvlink_probe("exit 1", driver="580.178.4")
-        self.assertEqual(probe["WORKER_NVIDIA_MAY_2026_PATCHED"], "true")
-
-    def test_nvlink_probe_distinguishes_absence_from_a_failed_read(self) -> None:
-        failed = self.run_nvlink_probe("exit 1")
-        self.assertEqual(failed["WORKER_NVLINK_EXPOSED"], "unknown")
-        self.assertEqual(failed["WORKER_NVLINK_TOPOLOGY_CHECKED"], "false")
-
-        absent = self.run_nvlink_probe(
-            "printf 'GPU0\\tGPU1\\nGPU0\\tX\\tPHB\\nGPU1\\tPHB\\tX\\n'"
-        )
-        self.assertEqual(absent["WORKER_NVLINK_EXPOSED"], "false")
-        self.assertEqual(absent["WORKER_NVLINK_TOPOLOGY_CHECKED"], "true")
-
-    def test_nvlink_probe_without_a_visible_gpu_is_not_checked(self) -> None:
-        # A Slurm step that requested no GPU prints only the NIC matrix.
-        nics_only = self.run_nvlink_probe(
-            "printf '\\t\\033[4mNIC0\\tNIC1\\033[0m\\nNIC0\\t X \\tPIX\\nNIC1\\tPIX\\t X \\n'"
-        )
-        self.assertEqual(nics_only["WORKER_NVLINK_EXPOSED"], "unknown")
-        self.assertEqual(nics_only["WORKER_NVLINK_TOPOLOGY_CHECKED"], "false")
-
-    def test_nvlink_probe_detects_an_sxm_link(self) -> None:
-        present = self.run_nvlink_probe(
-            "printf 'GPU0\\tGPU1\\nGPU0\\tX\\tNV18\\nGPU1\\tNV18\\tX\\n'"
-        )
-        self.assertEqual(present["WORKER_NVLINK_EXPOSED"], "true")
-        self.assertEqual(present["WORKER_NVLINK_TOPOLOGY_CHECKED"], "true")
+    def test_nvlink_probe_classifies_topology_outputs(self) -> None:
+        for label, body, exposed, checked in (
+            ("failed", "exit 1", "unknown", "false"),
+            ("phb-only", "printf 'GPU0\\tGPU1\\nGPU0\\tX\\tPHB\\nGPU1\\tPHB\\tX\\n'", "false", "true"),
+            ("nics-only", "printf '\\t\\033[4mNIC0\\tNIC1\\033[0m\\nNIC0\\t X \\tPIX\\nNIC1\\tPIX\\t X \\n'", "unknown", "false"),
+            ("sxm-nvlink", "printf 'GPU0\\tGPU1\\nGPU0\\tX\\tNV18\\nGPU1\\tNV18\\tX\\n'", "true", "true"),
+        ):
+            with self.subTest(case=label):
+                probe = self.run_nvlink_probe(body)
+                self.assertEqual((probe["WORKER_NVLINK_EXPOSED"], probe["WORKER_NVLINK_TOPOLOGY_CHECKED"]), (exposed, checked))
 
     def collector_januscape_exposed(self, collector: str, check_value: str):
         workload = COMMON_PATH.parent
@@ -2245,75 +1955,34 @@ class HostCheckVirtualizationTests(unittest.TestCase):
             line.split("=", 1) for line in run.stdout.splitlines() if "=" in line
         )
 
-    def test_absent_detect_virt_leaves_virtualization_unknown(self) -> None:
-        facts = self.run_virt(self.make_root())
-        self.assertEqual(facts["WORKER_VIRT_TYPE"], "unknown")
-        self.assertEqual(facts["WORKER_VIRT_GUEST"], "unknown")
-        self.assertEqual(facts["WORKER_VIRT_DETECTION"], "none")
-
-    def test_detect_virt_naming_kvm_is_unchanged(self) -> None:
-        facts = self.run_virt(self.make_root(), detect_virt="printf 'kvm\\n'")
-        self.assertEqual(facts["WORKER_VIRT_TYPE"], "kvm")
-        self.assertEqual(facts["WORKER_VIRT_GUEST"], "true")
-        self.assertEqual(facts["WORKER_VIRT_DETECTION"], "systemd-detect-virt")
-
-    def test_detect_virt_reporting_bare_metal_is_unchanged(self) -> None:
-        facts = self.run_virt(
-            self.make_root(), detect_virt="printf 'none\\n'\nexit 1"
+    def test_virtualization_detection_sources(self) -> None:
+        cases = (
+            ("absent", None, None, {"WORKER_VIRT_TYPE": "unknown", "WORKER_VIRT_GUEST": "unknown", "WORKER_VIRT_DETECTION": "none"}),
+            ("kvm", None, "printf 'kvm\\n'", {"WORKER_VIRT_TYPE": "kvm", "WORKER_VIRT_GUEST": "true", "WORKER_VIRT_DETECTION": "systemd-detect-virt"}),
+            ("bare-metal", None, "printf 'none\\n'\nexit 1", {"WORKER_VIRT_TYPE": "none", "WORKER_VIRT_GUEST": "false"}),
+            ("detect-error", None, "exit 2", {"WORKER_VIRT_TYPE": "unknown", "WORKER_VIRT_GUEST": "unknown"}),
+            ("cpuinfo-hypervisor", "flags\t: fpu vme hypervisor lm\n", None, {"WORKER_VIRT_TYPE": "unknown", "WORKER_VIRT_GUEST": "true", "WORKER_VIRT_DETECTION": "cpuinfo-hypervisor"}),
+            ("cpuinfo-plain", "flags\t: fpu vme lm\n", None, {"WORKER_VIRT_TYPE": "unknown", "WORKER_VIRT_GUEST": "unknown", "WORKER_VIRT_DETECTION": "none"}),
         )
-        self.assertEqual(facts["WORKER_VIRT_TYPE"], "none")
-        self.assertEqual(facts["WORKER_VIRT_GUEST"], "false")
+        for label, cpuinfo, detect_virt, expected in cases:
+            with self.subTest(case=label):
+                facts = self.run_virt(self.make_root(cpuinfo=cpuinfo), detect_virt=detect_virt)
+                for key, val in expected.items():
+                    self.assertEqual(facts[key], val, key)
 
-    def test_detect_virt_failing_otherwise_is_not_bare_metal(self) -> None:
-        facts = self.run_virt(self.make_root(), detect_virt="exit 2")
-        self.assertEqual(facts["WORKER_VIRT_TYPE"], "unknown")
-        self.assertEqual(facts["WORKER_VIRT_GUEST"], "unknown")
-
-    def test_cpuinfo_fallback_concludes_only_in_the_positive_direction(self) -> None:
-        guest = self.run_virt(
-            self.make_root(cpuinfo="flags\t: fpu vme hypervisor lm\n")
-        )
-        self.assertEqual(guest["WORKER_VIRT_GUEST"], "true")
-        self.assertEqual(guest["WORKER_VIRT_DETECTION"], "cpuinfo-hypervisor")
-        self.assertEqual(guest["WORKER_VIRT_TYPE"], "unknown")
-
-        silent = self.run_virt(self.make_root(cpuinfo="flags\t: fpu vme lm\n"))
-        self.assertEqual(silent["WORKER_VIRT_GUEST"], "unknown")
-        self.assertEqual(silent["WORKER_VIRT_TYPE"], "unknown")
-        self.assertEqual(silent["WORKER_VIRT_DETECTION"], "none")
-
-    def test_unclassified_platform_does_not_conclude_januscape_is_clean(self) -> None:
-        root = self.make_root(
-            cpuinfo="flags\t: fpu vme vmx lm\n", kvm_device=True, nested="1"
-        )
-        facts = self.run_virt(root)
-        self.assertEqual(facts["WORKER_JANUSCAPE_EXPOSED"], "unknown")
-        self.assertEqual(facts["WORKER_JANUSCAPE_STATUS"], "unknown")
-
-    def test_januscape_verdicts_on_a_classified_platform_are_unchanged(self) -> None:
-        root = self.make_root(
-            cpuinfo="flags\t: fpu vme vmx lm\n", kvm_device=True, nested="1"
-        )
-        exposed = self.run_virt(root, detect_virt="printf 'kvm\\n'")
-        self.assertEqual(exposed["WORKER_JANUSCAPE_EXPOSED"], "true")
-        self.assertEqual(exposed["WORKER_JANUSCAPE_STATUS"], "host-patch-required")
-
-        bare = self.run_virt(root, detect_virt="printf 'none\\n'\nexit 1")
-        self.assertEqual(bare["WORKER_JANUSCAPE_EXPOSED"], "false")
-        self.assertEqual(bare["WORKER_JANUSCAPE_STATUS"], "not-exposed")
-
-    def test_nested_kvm_reported_off_stays_a_confident_not_exposed(self) -> None:
-        root = self.make_root(
-            cpuinfo="flags\t: fpu vme vmx lm\n", kvm_device=True, nested="0"
-        )
-        facts = self.run_virt(root)
-        self.assertEqual(facts["WORKER_NESTED_ENABLED"], "false")
-        self.assertEqual(facts["WORKER_JANUSCAPE_EXPOSED"], "false")
-
-    def test_kvm_guest_with_a_virtio_serial_port_needs_the_host_version(self) -> None:
-        facts = self.run_virt(self.make_root(virtio_serial=True), detect_virt="printf 'kvm\\n'")
-        self.assertEqual(facts["WORKER_VIRTIO_SERIAL"], "true")
-        self.assertEqual(facts["WORKER_QEMU_CVE_2024_3446_STATUS"], "host-version-required")
+    def test_januscape_and_virtio_serial_verdicts(self) -> None:
+        nested_on = self.make_root(cpuinfo="flags\t: fpu vme vmx lm\n", kvm_device=True, nested="1")
+        for label, root, detect_virt, expected in (
+            ("unclassified", nested_on, None, {"WORKER_JANUSCAPE_EXPOSED": "unknown", "WORKER_JANUSCAPE_STATUS": "unknown"}),
+            ("kvm-nested", nested_on, "printf 'kvm\\n'", {"WORKER_JANUSCAPE_EXPOSED": "true", "WORKER_JANUSCAPE_STATUS": "host-patch-required"}),
+            ("bare-nested", nested_on, "printf 'none\\n'\nexit 1", {"WORKER_JANUSCAPE_EXPOSED": "false", "WORKER_JANUSCAPE_STATUS": "not-exposed"}),
+            ("nested-off", self.make_root(cpuinfo="flags\t: fpu vme vmx lm\n", kvm_device=True, nested="0"), None, {"WORKER_NESTED_ENABLED": "false", "WORKER_JANUSCAPE_EXPOSED": "false"}),
+            ("virtio-serial", self.make_root(virtio_serial=True), "printf 'kvm\\n'", {"WORKER_VIRTIO_SERIAL": "true", "WORKER_QEMU_CVE_2024_3446_STATUS": "host-version-required"}),
+        ):
+            with self.subTest(case=label):
+                facts = self.run_virt(root, detect_virt=detect_virt)
+                for key, val in expected.items():
+                    self.assertEqual(facts[key], val, key)
 
     def test_pcie_scan_counts_vfio_devices_and_unsafe_groups(self) -> None:
         for shared, unsafe in ((False, "0"), (True, "1")):
@@ -2372,19 +2041,20 @@ class HostCheckGpuInventoryTests(unittest.TestCase):
         )
 
     def test_gpu_inventory_preserves_present_absent_and_unknown(self) -> None:
-        for label, empty_bus, listing, complete, present in (
-            ("nvidia", False, "0000:00:1f.0 0601: 8086:a1c1\n0000:07:00.0 0302: 10de:2901\n", "true", "true"),
-            ("no-nvidia", False, "0000:00:1f.0 0601: 8086:a1c1\n0000:02:00.0 0200: 1af4:1041\n", "true", "false"),
-            ("empty-confirmed", True, "", "true", "false"),
-            ("empty-unconfirmed", False, "", "false", "unknown"),
+        for label, empty_bus, kwargs, complete, present in (
+            ("nvidia", False, {"lspci": "printf '%s' '0000:00:1f.0 0601: 8086:a1c1\n0000:07:00.0 0302: 10de:2901\n'"}, "true", "true"),
+            ("no-nvidia", False, {"lspci": "printf '%s' '0000:00:1f.0 0601: 8086:a1c1\n0000:02:00.0 0200: 1af4:1041\n'"}, "true", "false"),
+            ("empty-confirmed", True, {"lspci": "printf ''"}, "true", "false"),
+            ("empty-unconfirmed", False, {"lspci": "printf ''"}, "false", "unknown"),
+            ("lspci-fails", True, {"lspci": "exit 1"}, "false", "unknown"),
+            ("lspci-absent", True, {"empty_path": True}, "false", "unknown"),
         ):
             with self.subTest(evidence=label):
-                facts = self.facts(self.run_inventory(
-                    self.make_root(empty_pci_bus=empty_bus),
-                    lspci=f"printf '%s' '{listing}'",
-                ))
-                self.assertEqual(facts["WORKER_SECURITY_GPU_INVENTORY_COMPLETE"], complete)
-                self.assertEqual(facts["WORKER_SECURITY_NVIDIA_GPU_PRESENT"], present)
+                facts = self.facts(self.run_inventory(self.make_root(empty_pci_bus=empty_bus), **kwargs))
+                self.assertEqual(
+                    (facts["WORKER_SECURITY_GPU_INVENTORY_COMPLETE"], facts["WORKER_SECURITY_NVIDIA_GPU_PRESENT"]),
+                    (complete, present),
+                )
 
     @unittest.skipIf(os.geteuid() == 0, "root can list any directory")
     def test_an_unreadable_sysfs_bus_stays_unknown(self) -> None:
@@ -2393,88 +2063,36 @@ class HostCheckGpuInventoryTests(unittest.TestCase):
         bus.chmod(0o000)
         self.addCleanup(bus.chmod, 0o755)
         facts = self.facts(self.run_inventory(root, lspci="exit 0"))
-        self.assertEqual(facts["WORKER_SECURITY_GPU_INVENTORY_COMPLETE"], "false")
-        self.assertEqual(facts["WORKER_SECURITY_NVIDIA_GPU_PRESENT"], "unknown")
-
-    def test_a_failed_or_missing_lspci_stays_unknown(self) -> None:
-        for label, kwargs in (
-            ("lspci fails", {"lspci": "exit 1"}),
-            ("lspci is absent", {"empty_path": True}),
-        ):
-            with self.subTest(label):
-                facts = self.facts(
-                    self.run_inventory(
-                        self.make_root(empty_pci_bus=True), **kwargs
-                    )
-                )
-                self.assertEqual(
-                    facts["WORKER_SECURITY_GPU_INVENTORY_COMPLETE"], "false"
-                )
-                self.assertEqual(
-                    facts["WORKER_SECURITY_NVIDIA_GPU_PRESENT"], "unknown"
-                )
+        self.assertEqual(
+            (facts["WORKER_SECURITY_GPU_INVENTORY_COMPLETE"], facts["WORKER_SECURITY_NVIDIA_GPU_PRESENT"]),
+            ("false", "unknown"),
+        )
 
 
 class BuildSecurityAuditGpuAbsenceTests(unittest.TestCase):
     def build_security(self, check: str) -> dict:
-        command = (
-            'source "$1"; WORKLOAD_DIR="$2"; '
-            'build_security_version_audit "$3" unknown unknown unknown unknown'
+        run = bashtest.run_bash(
+            f'source "{COMMON_PATH}"; WORKLOAD_DIR="{COMMON_PATH.parent}"; '
+            'build_security_version_audit "$CHECK" unknown unknown unknown unknown',
+            env={"CHECK": check},
         )
-        result = subprocess.run(
-            [
-                "bash",
-                "-c",
-                command,
-                "bash",
-                str(COMMON_PATH),
-                str(COMMON_PATH.parent),
-                check,
-            ],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        return json.loads(result.stdout)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return json.loads(run.stdout)
 
-    def test_unanimous_absence_grades_the_driver_not_applicable(self) -> None:
-        check = "\n".join(
-            [
-                "WORKER_SECURITY_GPU_INVENTORY_COMPLETE=true",
-                "WORKER_SECURITY_NVIDIA_GPU_PRESENT=false",
-            ]
+    def test_driver_absence_grading_requires_unanimous_complete_absence(self) -> None:
+        base_absent = "WORKER_SECURITY_GPU_INVENTORY_COMPLETE=true\nWORKER_SECURITY_NVIDIA_GPU_PRESENT=false"
+        cases = (
+            ("unanimous-absent", base_absent, "not_applicable"),
+            ("any-incomplete", base_absent + "\nWORKER_SECURITY_GPU_INVENTORY_COMPLETE=false\nWORKER_SECURITY_NVIDIA_GPU_PRESENT=unknown", "unknown"),
+            ("any-present", base_absent + "\nWORKER_SECURITY_GPU_INVENTORY_COMPLETE=true\nWORKER_SECURITY_NVIDIA_GPU_PRESENT=true", "unknown"),
+            ("missing-keys", "WORKER_SECURITY_NIC_INVENTORY_COMPLETE=true", "unknown"),
         )
-        security = self.build_security(check)
-        self.assertEqual(security["nvidiaDriver"]["status"], "not_applicable")
-        self.assertIn("No NVIDIA GPU is present", security["nvidiaDriver"]["detail"])
-
-    def test_any_incomplete_host_keeps_the_driver_unknown(self) -> None:
-        check = "\n".join(
-            [
-                "WORKER_SECURITY_GPU_INVENTORY_COMPLETE=true",
-                "WORKER_SECURITY_NVIDIA_GPU_PRESENT=false",
-                "WORKER_SECURITY_GPU_INVENTORY_COMPLETE=false",
-                "WORKER_SECURITY_NVIDIA_GPU_PRESENT=unknown",
-            ]
-        )
-        security = self.build_security(check)
-        self.assertEqual(security["nvidiaDriver"]["status"], "unknown")
-
-    def test_any_present_host_keeps_the_driver_unknown(self) -> None:
-        check = "\n".join(
-            [
-                "WORKER_SECURITY_GPU_INVENTORY_COMPLETE=true",
-                "WORKER_SECURITY_NVIDIA_GPU_PRESENT=false",
-                "WORKER_SECURITY_GPU_INVENTORY_COMPLETE=true",
-                "WORKER_SECURITY_NVIDIA_GPU_PRESENT=true",
-            ]
-        )
-        security = self.build_security(check)
-        self.assertEqual(security["nvidiaDriver"]["status"], "unknown")
-
-    def test_a_check_without_the_keys_keeps_the_driver_unknown(self) -> None:
-        security = self.build_security("WORKER_SECURITY_NIC_INVENTORY_COMPLETE=true")
-        self.assertEqual(security["nvidiaDriver"]["status"], "unknown")
+        for label, check, expected in cases:
+            with self.subTest(case=label):
+                driver = self.build_security(check)["nvidiaDriver"]
+                self.assertEqual(driver["status"], expected)
+                if expected == "not_applicable":
+                    self.assertIn("No NVIDIA GPU is present", driver["detail"])
 
 
 def source_common(script: str, **kwargs) -> bashtest.BashRun:
@@ -2655,7 +2273,3 @@ def test_slurm_on_kubernetes_needs_a_pod_for_the_worker():
 )
 def test_nvsentinel_needs_a_node_monitor_and_live_quarantine(pods, nvsentinel):
     assert _worker_dcgm(pods)[2] == nvsentinel
-
-
-if __name__ == "__main__":
-    unittest.main()

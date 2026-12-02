@@ -2,39 +2,30 @@
 
 from __future__ import annotations
 
+import shlex
 import shutil
-import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bashtest
 
-TEST_DIR = Path(__file__).resolve().parent
-
-WORKLOAD_DIR = TEST_DIR.parents[1] / "cmax" / "scripts" / "1-audit"
-
+WORKLOAD_DIR = Path(__file__).resolve().parents[2] / "cmax" / "scripts" / "1-audit"
 HOST_CHECK = WORKLOAD_DIR / "host-check.sh"
-
 SLURM_AUDIT = WORKLOAD_DIR / "cluster-audit-slurm.sh"
-
 AUDIT_COMMON = WORKLOAD_DIR / "audit-common.sh"
 
-# NVIDIA HPC SDK collection and grading
 COLLECTOR = bashtest.extract_block(
     HOST_CHECK,
     "# --- NVIDIA HPC SDK ---",
     "# --- HPC-X install tree under /opt",
 )
-
 GRADER = bashtest.extract_block(
     SLURM_AUDIT,
     'print_section "NVIDIA HPC SDK (on compute node)"',
     "# Head-vs-worker consistency",
 )
-
 VERSION_GE = bashtest.extract_function(AUDIT_COMMON, "version_ge")
 
 class NvhpcCollectorTests(unittest.TestCase):
@@ -95,16 +86,16 @@ class NvhpcCollectorTests(unittest.TestCase):
         )
 
     def test_collects_matching_compilers_and_complete_bundle(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp) / "hpc_sdk"
-            self._sdk_tree(root)
-            run = self._collect(root)
-
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertIn("WORKER_NVHPC_VERSION=26.5", run.stdout)
-        self.assertIn("WORKER_NVHPC_COMPILERS_OK=true", run.stdout)
-        self.assertIn("WORKER_NVHPC_COMPONENTS_OK=true", run.stdout)
-        self.assertIn("WORKER_NVHPC_COMPONENTS_MISSING=none", run.stdout)
+        for machine in ("x86_64", "aarch64"):
+            with self.subTest(machine=machine), TemporaryDirectory() as tmp:
+                root = Path(tmp) / "hpc_sdk"
+                self._sdk_tree(root, machine=machine)
+                run = self._collect(root, machine=machine)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertIn("WORKER_NVHPC_VERSION=26.5", run.stdout)
+                self.assertIn("WORKER_NVHPC_COMPILERS_OK=true", run.stdout)
+                self.assertIn("WORKER_NVHPC_COMPONENTS_OK=true", run.stdout)
+                self.assertIn("WORKER_NVHPC_COMPONENTS_MISSING=none", run.stdout)
 
     def test_names_a_missing_hpcx_payload(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -116,16 +107,6 @@ class NvhpcCollectorTests(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn("WORKER_NVHPC_COMPONENTS_OK=false", run.stdout)
         self.assertIn("WORKER_NVHPC_COMPONENTS_MISSING=hpcx", run.stdout)
-
-    def test_aarch64_bundle_with_nvpl_and_no_openblas_is_complete(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp) / "hpc_sdk"
-            self._sdk_tree(root, machine="aarch64")
-            run = self._collect(root, machine="aarch64")
-
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertIn("WORKER_NVHPC_COMPONENTS_OK=true", run.stdout)
-        self.assertIn("WORKER_NVHPC_COMPONENTS_MISSING=none", run.stdout)
 
 @pytest.mark.parametrize(
     "machine,pattern,missing",
@@ -188,25 +169,17 @@ minimum_version() {{
                 self.assertEqual(run.returncode, 0, run.stderr)
                 self.assertIn(f"RESULT={result}", run.stdout)
 
-    def test_compiler_mismatch_or_missing_component_fails(self) -> None:
-        compiler_run = self._grade(compilers_ok="false")
-        component_run = self._grade(components_ok="false", missing="hpcx")
+    def test_incomplete_bundle_fails(self) -> None:
+        for kwargs in (
+            {"compilers_ok": "false"},
+            {"components_ok": "false", "missing": "hpcx"},
+            {"minimum": "unknown", "current": "unknown", "components_ok": "false", "missing": "hpcx"},
+        ):
+            with self.subTest(**kwargs):
+                run = self._grade(**kwargs)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertIn("RESULT=fail", run.stdout)
 
-        self.assertIn("RESULT=fail", compiler_run.stdout)
-        self.assertIn("RESULT=fail", component_run.stdout)
-
-    def test_unknown_release_window_does_not_hide_incomplete_payload(self) -> None:
-        run = self._grade(
-            minimum="unknown",
-            current="unknown",
-            components_ok="false",
-            missing="hpcx",
-        )
-
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertIn("RESULT=fail", run.stdout)
-
-# MPI MCA detection
 DETECT_CHAIN = bashtest.extract_block(
     WORKLOAD_DIR / "host-check.sh",
     "MPI_VER=$(mpirun --version",
@@ -234,7 +207,7 @@ def detect(mpirun_path: str, mpi_version_line: str, ompi_info_out: str) -> str:
             'if [ "$1" = "--version" ]; then\n'
             f'  printf "%s\\n" "{mpi_version_line}"\n'
             "else\n"
-            f'  printf %s {shquote(ompi_info_out)}\n'
+            f'  printf %s {shlex.quote(ompi_info_out)}\n'
             "fi"
         ),
     }
@@ -245,9 +218,6 @@ def detect(mpirun_path: str, mpi_version_line: str, ompi_info_out: str) -> str:
         if line.startswith("WORKER_HPCX_DETECTED="):
             return line.split("=", 1)[1]
     raise AssertionError(f"no WORKER_HPCX_DETECTED in output: {run.stdout!r}")
-
-def shquote(value: str) -> str:
-    return "'" + value.replace("'", "'\\''") + "'"
 
 @pytest.mark.parametrize(
     "path,version,components,expected",
@@ -328,30 +298,25 @@ def run_detect(rdma_core_version: str, env: dict[str, str] | None = None) -> dic
             out[key] = val
     return out
 
-def test_doca_ofed_rdma_core_is_detected() -> None:
-    out = run_detect("2507mlnx58-1.2507097")
-    assert out["WORKER_MOFED_FLAVOR"] == "doca-ofed"
-    assert "DOCA-OFED rdma-core 2507mlnx58-1.2507097" == out["WORKER_MOFED_VERSION"]
-
-def test_plain_rdma_core_without_mellanox_is_not_claimed_as_mofed() -> None:
-
-    out = run_detect("50.0-2ubuntu1")
-    assert out["WORKER_MOFED_FLAVOR"] == "none"
-    assert out["WORKER_MOFED_VERSION"] == "none"
-
-def test_doca_ofed_via_opt_mellanox_and_driver_version(tmp_path) -> None:
-
-    mlx5 = tmp_path / "version"
-    mlx5.write_text("25.07-0.9.7\n")
-    opt = tmp_path / "mellanox"
-    opt.mkdir()
-    out = run_detect(
-        "50.0-2ubuntu1",
-        env={
-            "CLUSTERMAX_MLX5_VERSION_PATH": str(mlx5),
-            "CLUSTERMAX_OPT_MELLANOX_DIR": str(opt),
-        },
-    )
-    assert out["WORKER_MOFED_FLAVOR"] == "doca-ofed"
-    assert out["WORKER_MLX5_DRIVER_VERSION"] == "25.07-0.9.7"
-    assert "DOCA-OFED mlx5_core 25.07-0.9.7" == out["WORKER_MOFED_VERSION"]
+@pytest.mark.parametrize(
+    ("rdma_core", "mlx5_ver", "flavor", "mofed_ver"),
+    [
+        ("2507mlnx58-1.2507097", None, "doca-ofed", "DOCA-OFED rdma-core 2507mlnx58-1.2507097"),
+        ("50.0-2ubuntu1", None, "none", "none"),
+        ("50.0-2ubuntu1", "25.07-0.9.7", "doca-ofed", "DOCA-OFED mlx5_core 25.07-0.9.7"),
+    ],
+    ids=("doca-rdma-core", "plain-rdma-core", "opt-mellanox-driver"),
+)
+def test_mofed_and_doca_detection(tmp_path, rdma_core, mlx5_ver, flavor, mofed_ver) -> None:
+    env: dict[str, str] = {}
+    if mlx5_ver is not None:
+        mlx5 = tmp_path / "version"
+        mlx5.write_text(mlx5_ver + "\n")
+        opt = tmp_path / "mellanox"
+        opt.mkdir()
+        env = {"CLUSTERMAX_MLX5_VERSION_PATH": str(mlx5), "CLUSTERMAX_OPT_MELLANOX_DIR": str(opt)}
+    out = run_detect(rdma_core, env=env)
+    assert out["WORKER_MOFED_FLAVOR"] == flavor
+    assert out["WORKER_MOFED_VERSION"] == mofed_ver
+    if mlx5_ver is not None:
+        assert out["WORKER_MLX5_DRIVER_VERSION"] == mlx5_ver

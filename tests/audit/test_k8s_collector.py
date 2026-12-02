@@ -3,39 +3,30 @@
 from __future__ import annotations
 
 import json
-import sys
+import re
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-import pytest
-import re
-import importlib.util
-import subprocess
 from unittest import mock
+
+import pytest
 import yaml
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bashtest
 
 WORKLOAD = Path(__file__).resolve().parents[2] / "cmax" / "scripts" / "1-audit"
 SCRIPT = WORKLOAD / "cluster-audit-k8s.sh"
+AUDIT_COMMON = WORKLOAD / "audit-common.sh"
 
-# JSON collection
 KUBECTL_FUNCTION = bashtest.extract_function(SCRIPT, "kubectl")
-
 NODE_CACHE_BLOCK = bashtest.extract_block(
     SCRIPT,
     "NODES_JSON=$(kubectl get nodes -o json 2>/dev/null)",
     "# SECTION 1: Kubernetes Version & Cluster Identity",
 )
-
-TOOLKIT_READY_FUNCTION = bashtest.extract_function(
-    SCRIPT, "k8s_toolkit_daemonset_ready"
-)
-
-TOOLKIT_IMAGE_FUNCTION = bashtest.extract_function(
-    SCRIPT, "k8s_toolkit_daemonset_image"
-)
+TOOLKIT_READY_FUNCTION = bashtest.extract_function(SCRIPT, "k8s_toolkit_daemonset_ready")
+TOOLKIT_IMAGE_FUNCTION = bashtest.extract_function(SCRIPT, "k8s_toolkit_daemonset_image")
 
 class KubernetesJsonCollectionTests(unittest.TestCase):
     def run_get(self, stub: str, *, env: dict[str, str] | None = None):
@@ -73,14 +64,17 @@ class KubernetesJsonCollectionTests(unittest.TestCase):
         )
         self.assertEqual(len(run.calls("kubectl")), 3)
 
-    def test_persistent_api_failure_does_not_become_an_empty_list(self) -> None:
-        run = self.run_get(
-            'echo "dial tcp: lookup api.example: no such host" >&2\nexit 1\n'
-        )
-
-        self.assertNotEqual(run.returncode, 0)
-        self.assertNotIn('{"items":[]}', run.stdout)
-        self.assertIn("failed after 3 attempts", run.stderr)
+    def test_persistent_and_not_found_errors_do_not_become_empty_lists(self) -> None:
+        for label, stderr in (
+            ("dns_error", "dial tcp: lookup api.example: no such host"),
+            ("named_not_found", 'Error from server (NotFound): nodes "gpu-1" not found'),
+        ):
+            with self.subTest(error=label):
+                run = self.run_get(f"printf '%s\\n' {stderr!r} >&2\nexit 1\n")
+                self.assertNotEqual(run.returncode, 0)
+                self.assertNotIn('{"items":[]}', run.stdout)
+                self.assertIn("failed after 3 attempts", run.stderr)
+                self.assertEqual(len(run.calls("kubectl")), 3)
 
     def test_missing_optional_resource_becomes_an_empty_list(self) -> None:
         run = self.run_get(
@@ -92,67 +86,30 @@ class KubernetesJsonCollectionTests(unittest.TestCase):
         self.assertEqual(json.loads(run.stdout), {"items": []})
         self.assertEqual(len(run.calls("kubectl")), 1)
 
-    def test_large_toolkit_daemonset_json_uses_pipe_based_parsers(self) -> None:
-        payload = json.dumps(
-            {
-                "status": {"numberReady": 4},
-                "spec": {
-                    "template": {
-                        "spec": {
-                            "containers": [
-                                {
-                                    "image": (
-                                        "nvcr.io/nvidia/k8s/container-toolkit:v1.20.0"
-                                    )
-                                }
-                            ]
-                        }
-                    }
-                },
-                "metadata": {"annotations": {"large": "x" * 100_000}},
-            }
-        )
+    def test_toolkit_daemonset_parsers_handle_large_and_invalid_json(self) -> None:
+        payload = json.dumps({
+            "status": {"numberReady": 4},
+            "spec": {"template": {"spec": {"containers": [{"image": "nvcr.io/nvidia/k8s/container-toolkit:v1.20.0"}]}}},
+            "metadata": {"annotations": {"large": "x" * 100_000}},
+        })
         run = bashtest.run_bash(
             "set -euo pipefail\n"
-            + TOOLKIT_READY_FUNCTION
-            + TOOLKIT_IMAGE_FUNCTION
+            + TOOLKIT_READY_FUNCTION + TOOLKIT_IMAGE_FUNCTION
             + "\npayload=$(kubectl)\n"
             + 'k8s_toolkit_daemonset_ready "$payload"\n'
             + 'k8s_toolkit_daemonset_image "$payload"\n',
             stubs={"kubectl": f"printf '%s\\n' {payload!r}"},
         )
-
         self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(
-            run.stdout.splitlines(),
-            [
-                "4",
-                "nvcr.io/nvidia/k8s/container-toolkit:v1.20.0",
-            ],
-        )
+        self.assertEqual(run.stdout.splitlines(), ["4", "nvcr.io/nvidia/k8s/container-toolkit:v1.20.0"])
 
-    def test_invalid_toolkit_daemonset_json_uses_safe_defaults(self) -> None:
-        run = bashtest.run_bash(
+        invalid = bashtest.run_bash(
             "set -euo pipefail\n"
-            + TOOLKIT_READY_FUNCTION
-            + TOOLKIT_IMAGE_FUNCTION
-            + "\nk8s_toolkit_daemonset_ready 'not-json'\n"
-            + "k8s_toolkit_daemonset_image 'not-json'\n",
+            + TOOLKIT_READY_FUNCTION + TOOLKIT_IMAGE_FUNCTION
+            + "\nk8s_toolkit_daemonset_ready 'not-json'\nk8s_toolkit_daemonset_image 'not-json'\n"
         )
-
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(run.stdout.splitlines(), ["0"])
-
-    def test_named_object_not_found_remains_a_collection_failure(self) -> None:
-        run = self.run_get(
-            'echo \'Error from server (NotFound): nodes "gpu-1" not found\' >&2\n'
-            "exit 1\n"
-        )
-
-        self.assertNotEqual(run.returncode, 0)
-        self.assertNotIn('{"items":[]}', run.stdout)
-        self.assertIn("failed after 3 attempts", run.stderr)
-        self.assertEqual(len(run.calls("kubectl")), 3)
+        self.assertEqual(invalid.returncode, 0, invalid.stderr)
+        self.assertEqual(invalid.stdout.splitlines(), ["0"])
 
     def test_caller_stderr_suppression_does_not_hide_final_error(self) -> None:
         run = bashtest.run_bash(
@@ -205,9 +162,6 @@ class KubernetesJsonCollectionTests(unittest.TestCase):
         self.assertIn("resourceslices is forbidden", run.stderr)
         self.assertEqual(len(run.calls("kubectl")), 2)
 
-AUDIT_COMMON = WORKLOAD / "audit-common.sh"
-
-# RDMA and EFA resources
 FUNCTION_STUBS = {
     "print_section": "",
     "print_info": "",
@@ -292,20 +246,12 @@ def test_resource_key_selects_fabric_type(
     run = run_detection(resources)
     assert run.returncode == 0, run.stderr
     assert f"TYPE={expected_type}" in run.stdout
-    assert expected_info in info_lines(run)
-
-    assert run.calls("audit_ufm_secured_profile") == [[expected_type]]
-
-def test_generic_rdma_resource_reports_devices_and_names() -> None:
-
-    run = run_detection({"rdma/rdma_nic": "8"})
-    assert run.returncode == 0, run.stderr
-    assert "TYPE=rdma" in run.stdout
     lines = info_lines(run)
-    assert "Type: RDMA (generic extended resource)" in lines
-    assert "RDMA devices: 8" in lines
-    details = [call[0] for call in run.calls("print_detail")]
-    assert "Resource(s): rdma/rdma_nic" in details
+    assert expected_info in lines
+    if expected_type == "rdma":
+        assert "RDMA devices: 8" in lines
+        assert "Resource(s): rdma/rdma_nic" in [call[0] for call in run.calls("print_detail")]
+    assert run.calls("audit_ufm_secured_profile") == [[expected_type]]
 
 def test_no_rdma_resources_reports_none() -> None:
     run = run_detection({})
@@ -376,72 +322,61 @@ def merge(driver_out: str, host_out: str) -> dict[str, str]:
         facts[key] = value
     return facts
 
-def test_host_root_supplies_host_installed_tools():
+def test_driver_pod_and_host_root_fact_merge() -> None:
     facts = merge(DRIVER_POD_OUT, HOST_ROOT_OUT)
-    assert facts["WORKER_PERF_PATH"] == "/usr/bin/perf"
-    assert facts["WORKER_PERF_STAT_ACCESS"] == "granted"
-
-def test_host_sentinels_do_not_replace_driver_pod_gpu_facts():
-    facts = merge(DRIVER_POD_OUT, HOST_ROOT_OUT)
-    assert facts["WORKER_DRIVER_VERSION"] == "580.173.02"
-    assert facts["WORKER_GPU_COUNT"] == "4"
-    assert facts["WORKER_GPU_MODEL"] == "NVIDIA GB300"
-    assert facts["WORKER_CUDA_VERSION"] == "13.0"
-    assert facts["WORKER_HOSTNAME"] == "nvidia-driver-daemonset-2hhjv"
-
-def test_host_root_is_authoritative_for_whole_tool_families():
-    facts = merge(DRIVER_POD_OUT, HOST_ROOT_OUT)
-    assert facts["WORKER_NCU_PATH"] == "/usr/local/cuda/bin/ncu"
-    assert facts["WORKER_NCU_COUNTER_ACCESS"] == "granted"
-    assert facts["WORKER_IPMI_USER_ACCESS"] == "blocked"
-    assert facts["WORKER_NCCL_VERSION"] == "2.30.7"
-
-    assert facts["WORKER_NVHPC_INSTALLED"] == "true"
-    assert facts["WORKER_NVHPC_COMPONENTS_MISSING"] == "none"
-
-def test_host_tool_sentinels_also_come_from_the_host_root():
-    facts = merge("WORKER_PERF_PATH=/opt/perf", "WORKER_PERF_PATH=")
-    assert facts["WORKER_PERF_PATH"] == ""
-
-def test_empty_on_both_sides_stays_empty():
-    facts = merge(DRIVER_POD_OUT, HOST_ROOT_OUT)
-    assert facts["WORKER_IPMITOOL_PATH"] == ""
-
-def test_only_allowlisted_host_only_facts_are_added():
-    facts = merge(DRIVER_POD_OUT, HOST_ROOT_OUT)
-    assert facts["WORKER_NETUTIL_LSPCI_PATH"] == "/usr/bin/lspci"
+    expected = {
+        "WORKER_PERF_PATH": "/usr/bin/perf",
+        "WORKER_PERF_STAT_ACCESS": "granted",
+        "WORKER_DRIVER_VERSION": "580.173.02",
+        "WORKER_GPU_COUNT": "4",
+        "WORKER_GPU_MODEL": "NVIDIA GB300",
+        "WORKER_CUDA_VERSION": "13.0",
+        "WORKER_HOSTNAME": "nvidia-driver-daemonset-2hhjv",
+        "WORKER_NCU_PATH": "/usr/local/cuda/bin/ncu",
+        "WORKER_NCU_COUNTER_ACCESS": "granted",
+        "WORKER_IPMITOOL_PATH": "",
+        "WORKER_IPMI_USER_ACCESS": "blocked",
+        "WORKER_NCCL_VERSION": "2.30.7",
+        "WORKER_NVHPC_INSTALLED": "true",
+        "WORKER_NVHPC_COMPONENTS_MISSING": "none",
+        "WORKER_NETUTIL_LSPCI_PATH": "/usr/bin/lspci",
+    }
+    for key, val in expected.items():
+        assert facts[key] == val, key
     assert "WORKER_SOMETHING_HOST_ONLY" not in facts
 
-def test_no_host_root_output_leaves_driver_facts_unchanged():
-    facts = merge(DRIVER_POD_OUT, "")
-    assert facts == dict(line.split("=", 1) for line in DRIVER_POD_OUT.splitlines())
 
-def test_values_containing_equals_signs_survive():
-    facts = merge("WORKER_PERF_PATH=a=b", "WORKER_NCU_PATH=c=d")
-    assert facts == {"WORKER_PERF_PATH": "a=b", "WORKER_NCU_PATH": "c=d"}
+@pytest.mark.parametrize(
+    ("driver_out", "host_out", "expected"),
+    [
+        ("WORKER_PERF_PATH=/opt/perf", "WORKER_PERF_PATH=", {"WORKER_PERF_PATH": ""}),
+        (DRIVER_POD_OUT, "", dict(line.split("=", 1) for line in DRIVER_POD_OUT.splitlines())),
+        ("WORKER_PERF_PATH=a=b", "WORKER_NCU_PATH=c=d", {"WORKER_PERF_PATH": "a=b", "WORKER_NCU_PATH": "c=d"}),
+    ],
+    ids=("host-empty-overrides", "no-host-output", "values-with-equals"),
+)
+def test_host_root_merge_edge_cases(driver_out: str, host_out: str, expected: dict[str, str]) -> None:
+    assert merge(driver_out, host_out) == expected
 
-# Utility pod images
+
 CURL_IMAGE = (
     "curlimages/curl:8.21.0@"
     "sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13"
 )
-
 UBUNTU_IMAGE = (
     "ubuntu:24.04@"
     "sha256:561618e2c15bf2397621dd04f96926663a3b5616c189cf7e38db7e82f5c538ea"
 )
-
 PYTHON_IMAGE = (
     "python:3.12-alpine@"
     "sha256:c4634f578a412db396771b61b064c6e546c9d6414c7fb5b1b05d5871f1885f7b"
 )
 
+
 @pytest.mark.parametrize("check_path", ["platform_config.py", "system/hbm_memory_exposure.py"])
 @pytest.mark.parametrize("override", [None, "registry.example/python@" + PYTHON_IMAGE.split("@")[1]])
 def test_python_host_checks_use_pinned_default_and_preserve_override(check_path, override):
-    spec = importlib.util.spec_from_file_location("host_check", SCRIPT.parent / "checks" / check_path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    module = bashtest.load_python_script(SCRIPT.parent / "checks" / check_path, "host_check")
     node = {"name": "gpu-0"}
     fanout = mock.Mock()
     fanout.k8s_nodes_json.return_value = ({}, "")
@@ -463,9 +398,9 @@ def test_python_host_checks_use_pinned_default_and_preserve_override(check_path,
     manifest = module.pod_manifest(namespace, selected_node, image, "test-pod")
     assert manifest["spec"]["containers"][0]["image"] == (override or PYTHON_IMAGE)
 
+
 def _applied_manifest(function_name: str, setup: str) -> dict:
-    function = bashtest.extract_function(SCRIPT, function_name)
-    function = bashtest.extract_function(SCRIPT, "audit_node_is_live_check_target") + "\n" + function
+    function = bashtest.extract_function(SCRIPT, "audit_node_is_live_check_target") + "\n" + bashtest.extract_function(SCRIPT, function_name)
     with tempfile.TemporaryDirectory() as temp_dir:
         applied = Path(temp_dir) / "applied.yaml"
         run = bashtest.run_bash(
@@ -476,42 +411,35 @@ def _applied_manifest(function_name: str, setup: str) -> dict:
         assert run.returncode == 0, run.stderr
         return yaml.safe_load(applied.read_text())
 
-def test_geolocation_pod_uses_reviewed_image_and_no_service_account_token():
-    manifest = _applied_manifest(
-        "apply_geolocation_check_pod",
-        "GEO_POD=cmax-audit-geo-test\napply_geolocation_check_pod",
-    )
 
+@pytest.mark.parametrize(
+    ("fn", "setup", "image", "privileged"),
+    [
+        ("apply_geolocation_check_pod", "GEO_POD=cmax-audit-geo-test\napply_geolocation_check_pod", CURL_IMAGE, False),
+        (
+            "apply_privileged_host_check_pod",
+            "ensure_audit_check_namespace() { return 0; }\ncheck_log() { return 0; }\n"
+            "audit_check_wait_ready() { return 0; }\ncleanup_audit_check_pod() { return 0; }\n"
+            "K8S_AUDIT_CHECK_NS=test-ns\napply_privileged_host_check_pod gpu-1\n",
+            UBUNTU_IMAGE,
+            True,
+        ),
+    ],
+    ids=("geolocation", "privileged-host"),
+)
+def test_utility_pods_use_reviewed_images_without_service_account_tokens(fn, setup, image, privileged):
+    manifest = _applied_manifest(fn, setup)
     assert manifest["kind"] == "Pod"
     assert manifest["spec"]["automountServiceAccountToken"] is False
-    assert manifest["spec"]["containers"][0]["image"] == CURL_IMAGE
+    assert manifest["spec"]["containers"][0]["image"] == image
+    if privileged:
+        assert manifest["spec"]["hostPID"] is True
+        assert manifest["spec"]["hostNetwork"] is True
+        assert manifest["spec"]["containers"][0]["securityContext"]["privileged"] is True
 
-def test_privileged_host_pod_uses_reviewed_image_and_no_service_account_token():
-    manifest = _applied_manifest(
-        "apply_privileged_host_check_pod",
-        """
-ensure_audit_check_namespace() { return 0; }
-check_log() { return 0; }
-audit_check_wait_ready() { return 0; }
-cleanup_audit_check_pod() { return 0; }
-K8S_AUDIT_CHECK_NS=test-ns
-apply_privileged_host_check_pod gpu-1
-""",
-    )
-
-    assert manifest["kind"] == "Pod"
-    assert manifest["spec"]["automountServiceAccountToken"] is False
-    assert manifest["spec"]["hostPID"] is True
-    assert manifest["spec"]["hostNetwork"] is True
-    assert manifest["spec"]["containers"][0]["image"] == UBUNTU_IMAGE
-    assert manifest["spec"]["containers"][0]["securityContext"]["privileged"] is True
 
 def test_check_deadline_fallback_does_not_hold_command_substitution_open():
-    source = SCRIPT.read_text(encoding="utf-8")
-    start = source.index("check_deadline() {")
-    end = source.index("\n}", start) + len("\n}")
-    function = source[start:end]
-
+    function = bashtest.extract_function(SCRIPT, "check_deadline")
     script = f"""
 command() {{
     if [[ "$1" == "-v" && "${{2:-}}" == "timeout" ]]; then
@@ -523,7 +451,6 @@ command() {{
 result="$(check_deadline 5 bash -c 'printf complete')"
 [[ "$result" == "complete" ]]
 """
-
     subprocess.run(["bash", "-c", script], check=True, timeout=2)
 
 
@@ -669,16 +596,19 @@ def test_gpu_consuming_probes_require_both_ready_and_free_capacity() -> None:
     assert _selection_outputs(run)["FREE"] == ["ready-free"]
 
 
-def test_secondary_pool_cannot_supply_primary_profile_facts() -> None:
+@pytest.mark.parametrize(
+    ("secondary", "primary_model"),
+    [
+        (_selection_gpu_node("secondary-ready", ready="True", allocatable="1", capacity="1", labels={"nvidia.com/gpu.product": "NVIDIA-A10G"}), "NVIDIA-H100-80GB-HBM3"),
+        (_selection_gpu_node("secondary-ready", ready="True", allocatable="8"), "unknown"),
+    ],
+    ids=("mismatched-secondary", "unknown-primary-model"),
+)
+def test_unrelated_secondary_pool_never_supplies_primary_profile_facts(secondary, primary_model) -> None:
     run = _run_check_node_selection(
-        [
-            _selection_gpu_node("primary-down", ready="False", allocatable="8"),
-            _selection_gpu_node(
-                "secondary-ready", ready="True", allocatable="1", capacity="1",
-                labels={"nvidia.com/gpu.product": "NVIDIA-A10G"},
-            ),
-        ],
+        [_selection_gpu_node("primary-down", ready="False", allocatable="8"), secondary],
         primary_names=["primary-down"],
+        primary_model=primary_model,
     )
     assert run.returncode == 0, run.stderr
     assert _selection_outputs(run)["CHECK"] == []
@@ -709,40 +639,6 @@ def test_label_fallback_requires_primary_model_and_density() -> None:
     assert _selection_outputs(run)["CHECK"] == ["matching-labels"]
 
 
-def test_unknown_primary_model_does_not_allow_an_unrelated_fallback() -> None:
-    run = _run_check_node_selection(
-        [
-            _selection_gpu_node("primary-down", ready="False", allocatable="8"),
-            _selection_gpu_node("secondary-ready", ready="True", allocatable="8"),
-        ],
-        primary_names=["primary-down"],
-        primary_model="unknown",
-    )
-    assert run.returncode == 0, run.stderr
-    assert _selection_outputs(run)["CHECK"] == []
-
-
-def _run_configured_rdma_detection(
-    resources: dict[str, str], sriov_config: dict, namespace: str = ""
-) -> bashtest.BashRun:
-    node = {
-        "status": {"capacity": resources, "allocatable": resources},
-        "metadata": {"labels": {}},
-    }
-    return bashtest.run_bash(
-        detection_snippet(),
-        stubs={
-            **FUNCTION_STUBS,
-            "kubectl": 'printf "%s\\n" "$CMAX_SRIOV_CONFIG"',
-        },
-        env={
-            "NODES_JSON": json.dumps({"items": [node]}),
-            "CMAX_SRIOV_CONFIG": json.dumps(sriov_config),
-            "NETWORK_NS": namespace,
-        },
-    )
-
-
 @pytest.mark.parametrize(
     ("selector", "namespace", "expected_type"),
     [
@@ -766,7 +662,7 @@ def test_sriov_hostdev_resource_requires_an_rdma_selector(
             }
         ]
     }
-    run = _run_configured_rdma_detection({"nvidia.com/hostdev": "10"}, config, namespace)
+    run = run_detection({"nvidia.com/hostdev": "10"}, config, namespace)
     assert run.returncode == 0, run.stderr
     assert f"TYPE={expected_type}" in run.stdout
     if expected_type == "rdma":
