@@ -356,7 +356,7 @@ jobs:
 
           path = os.environ["MINIMUMS_PATH"]
           temp = os.environ["RUNNER_TEMP"]
-          sys.path.insert(0, os.path.dirname(os.path.abspath(path)))
+          sys.path.insert(0, "cmax/scripts/1-audit")
           from minimum_versions import expand
 
           def load(name):

@@ -2699,8 +2699,14 @@ class PullRequestBodyTest(unittest.TestCase):
             with mock.patch.dict("os.environ", env, clear=False):
                 if found is None:
                     __import__("os").environ.pop("NEW_BULLETINS", None)
-                with redirect_stdout(io.StringIO()):
-                    exec(compile(self.script, "pr-body", "exec"), {"__name__": "__main__"})
+                # The step runs from the repository root, as in Actions.
+                cwd = os.getcwd()
+                os.chdir(Path(__file__).resolve().parents[2])
+                try:
+                    with redirect_stdout(io.StringIO()):
+                        exec(compile(self.script, "pr-body", "exec"), {"__name__": "__main__"})
+                finally:
+                    os.chdir(cwd)
             if summary is not None and (Path(temp) / "summary.md").exists():
                 summary.append((Path(temp) / "summary.md").read_text())
             return (Path(temp) / "pr-body.md").read_text()
