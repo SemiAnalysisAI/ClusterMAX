@@ -4151,7 +4151,8 @@ JSON_OUTPUT=$(cat <<EOF
       "rebootRequired": ${HP_GUEST_REBOOT_REQUIRED:-false},
       "ubuntuCveStatus": "${UBUNTU_KERNEL_CVE_STATUS:-unknown}",
       "ubuntuVulnerableCves": ${UBUNTU_KERNEL_VULNERABLE_CVES_JSON:-[]},
-      "ubuntuCveGracePeriods": ${UBUNTU_KERNEL_CVE_GRACE_PERIODS_JSON:-[]}
+      "ubuntuCveGracePeriods": ${UBUNTU_KERNEL_CVE_GRACE_PERIODS_JSON:-[]},
+      "ubuntuUnfixedCves": ${UBUNTU_KERNEL_UNFIXED_CVES_JSON:-[]}
     },
 ${SECURITY_ADVISORY_JSON}
     "nvidiaMay2026": {

@@ -231,8 +231,8 @@ print(" ".join(f"{branch}={floors[branch]}" for branch in sorted(floors)))
 # flavor match the running release string, so GA, HWE, cloud, NVIDIA,
 # lowlatency, FIPS, and realtime kernels each use their own source package row.
 # The fixed ABI always comes from the table. A tracker status of needed,
-# pending, deferred, or ignored is vulnerable because Ubuntu has not released a
-# fix for that kernel. A released status compares the running ABI with the
+# pending, or deferred passes and is listed as unfixed, because no update can
+# fix it. An ignored (end of life) kernel is vulnerable. A released status compares the running ABI with the
 # generated fixed ABI. A running kernel with no matching table row (custom,
 # mainline, or newer than the table), a missing GA row, a missing reader, an
 # unreadable release string, or an ambiguous row match is unknown.
@@ -242,6 +242,7 @@ grade_ubuntu_kernel_cves() {
     UBUNTU_KERNEL_CVE_STATUS="not-applicable"
     UBUNTU_KERNEL_VULNERABLE_CVES_JSON="[]"
     UBUNTU_KERNEL_CVE_GRACE_PERIODS_JSON="[]"
+    UBUNTU_KERNEL_UNFIXED_CVES_JSON="[]"
 
     [[ "$os_id" == ubuntu ]] || return 0
     case "$release" in
@@ -255,6 +256,7 @@ grade_ubuntu_kernel_cves() {
         IFS= read -r UBUNTU_KERNEL_CVE_STATUS
         IFS= read -r UBUNTU_KERNEL_VULNERABLE_CVES_JSON
         IFS= read -r UBUNTU_KERNEL_CVE_GRACE_PERIODS_JSON
+        IFS= read -r UBUNTU_KERNEL_UNFIXED_CVES_JSON
     } <<<"$output"
     case "$UBUNTU_KERNEL_CVE_STATUS" in
         pass|fail|unknown|not-applicable) ;;
@@ -262,6 +264,7 @@ grade_ubuntu_kernel_cves() {
             UBUNTU_KERNEL_CVE_STATUS="unknown"
             UBUNTU_KERNEL_VULNERABLE_CVES_JSON="[]"
             UBUNTU_KERNEL_CVE_GRACE_PERIODS_JSON="[]"
+            UBUNTU_KERNEL_UNFIXED_CVES_JSON="[]"
             ;;
     esac
 }
@@ -2026,7 +2029,8 @@ build_audit_json() {
       "rebootRequired": ${WORKER_GUEST_REBOOT_REQUIRED:-false},
       "ubuntuCveStatus": "${UBUNTU_KERNEL_CVE_STATUS:-unknown}",
       "ubuntuVulnerableCves": ${UBUNTU_KERNEL_VULNERABLE_CVES_JSON:-[]},
-      "ubuntuCveGracePeriods": ${UBUNTU_KERNEL_CVE_GRACE_PERIODS_JSON:-[]}
+      "ubuntuCveGracePeriods": ${UBUNTU_KERNEL_CVE_GRACE_PERIODS_JSON:-[]},
+      "ubuntuUnfixedCves": ${UBUNTU_KERNEL_UNFIXED_CVES_JSON:-[]}
     },
 ${security_advisory_json}
     "nvidiaMay2026": {

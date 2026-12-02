@@ -677,6 +677,9 @@ def _guest_kernel(audit: dict[str, Any]) -> tuple[str, str, str]:
         ]
         if grace_cves:
             observed += "; policy grace active for " + ", ".join(grace_cves)
+    unfixed = kernel.get("ubuntuUnfixedCves")
+    if isinstance(unfixed, list) and unfixed:
+        observed += "; no Ubuntu fix yet for " + ", ".join(map(str, unfixed))
     if ubuntu_cve_status == "fail":
         return (
             CRITICAL,

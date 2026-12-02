@@ -299,8 +299,8 @@ UBUNTU_PACKAGES: tuple[dict[str, Any], ...] = (
 
 # Container-relevant GA kernel CVEs that the audit grades per CVE on Ubuntu
 # 22.04 (5.15) and 24.04 (6.8). Ubuntu can track any of these CVEs as `needed`
-# or `pending` before it releases a fix. That state is a vulnerability finding, so
-# `allowUnfixed` lets the entry publish without a fixed version.
+# or `pending` before it releases a fix. The audit reports that state as unfixed,
+# so `allowUnfixed` lets the entry publish without a fixed version.
 UBUNTU_KERNEL_CVE_PACKAGES: tuple[dict[str, Any], ...] = (
     {
         "key": "linuxOpenvswitchNestedActions",
@@ -2665,8 +2665,8 @@ def ubuntu_kernel_cve_rows(
     The tracker is the only source that names every kernel package and its
     state on a release. A `released` row carries the fixed ABI. `needed`,
     `pending`, `deferred`, and `ignored` rows carry no fixed version: Ubuntu
-    has not shipped a fix, or never will for an end-of-life kernel, so the
-    audit grades them vulnerable. The tracker text for such rows is kept as
+    has not shipped a fix, or never will for an end-of-life kernel. The audit
+    passes the unfixed states and fails `ignored`. The tracker text for such rows is kept as
     `trackerNote`. The GA `linux` row is required.
     """
     cve = spec["cve"]
