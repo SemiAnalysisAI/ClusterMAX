@@ -2479,7 +2479,7 @@ HEAD_BOOT_DEV=""
 HEAD_BOOT_FSTYPE=""
 HEAD_BOOT_SIZE=""
 
-_root_df=$(df -hT / 2>/dev/null | tail -1)
+_root_df=$(df -PTh / 2>/dev/null | tail -1)
 read -r _df_dev _df_fstype _df_size _ <<< "$_root_df"
 if command -v findmnt &>/dev/null; then
     HEAD_BOOT_DEV=$(findmnt -n -o SOURCE / 2>/dev/null || echo "unknown")
@@ -2558,7 +2558,7 @@ if command -v findmnt &>/dev/null; then
     while read -r target source fstype opts; do
         [[ -z "$target" ]] && continue
         SHARED_FS+=("${target}:${fstype}")
-        read -r _ df_size df_used df_avail _ < <(df -h "$target" 2>/dev/null | tail -1)
+        read -r _ df_size df_used df_avail _ < <(df -Ph "$target" 2>/dev/null | tail -1)
         print_info "${target}: ${fstype} (${df_size})"
         print_detail "Source: ${source}"
         [[ "$HEAD_SMNT_FIRST" == "true" ]] && HEAD_SMNT_FIRST="false" || HEAD_SHARED_MOUNTS_JSON+=","
@@ -2576,7 +2576,7 @@ done
 for mnt in /home /scratch /data /shared /work /projects /lustre /gpfs /weka /beegfs; do
     [[ -n "${HEAD_SEEN_MOUNTS[$mnt]:-}" ]] && continue
     if [[ -d "$mnt" ]] && mountpoint -q "$mnt" 2>/dev/null; then
-        read -r source_dev fstype df_size df_used df_avail _ < <(df -hT "$mnt" 2>/dev/null | tail -1)
+        read -r source_dev fstype df_size df_used df_avail _ < <(df -PTh "$mnt" 2>/dev/null | tail -1)
         case "$fstype" in
             nfs|nfs4|lustre|gpfs|wekafs|cephfs|glusterfs|beegfs|panfs|fuse.weka|fuse.lustre|fuse.ceph)
                 opts=""

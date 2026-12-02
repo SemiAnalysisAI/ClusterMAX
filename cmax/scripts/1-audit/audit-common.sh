@@ -222,7 +222,7 @@ apply_k8s_nodeinfo_kernel_fallback() {
             IFS= read -r node_kernel
             IFS= read -r node_os_id
             IFS= read -r node_os_version
-        } <<< "$parsed"
+        } <<< "$parsed" || true
     fi
 
     if [[ -z "${HP_GUEST_KERNEL_RUNNING:-}" || "${HP_GUEST_KERNEL_RUNNING:-unknown}" == unknown ]]; then

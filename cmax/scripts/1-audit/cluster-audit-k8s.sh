@@ -412,7 +412,14 @@ fi
 print_header "1. KUBERNETES VERSION & CLUSTER IDENTITY"
 
 K8S_VERSION_JSON=$(kubectl version -o json 2>/dev/null || echo '{}')
-mapfile -t _k8s_ver < <(jq -r '
+{
+    IFS= read -r K8S_VERSION
+    IFS= read -r K8S_MAJOR
+    IFS= read -r K8S_MINOR
+    IFS= read -r K8S_PLATFORM
+    IFS= read -r K8S_BUILD_DATE
+    IFS= read -r K8S_GIT_COMMIT
+} < <(jq -r '
     (.serverVersion // {}) |
     (.gitVersion // "unknown"),
     (.major // "0"),
@@ -420,13 +427,13 @@ mapfile -t _k8s_ver < <(jq -r '
     (.platform // "unknown"),
     (.buildDate // "unknown"),
     ((.gitCommit // "unknown")[0:12])
-' <<< "$K8S_VERSION_JSON")
-K8S_VERSION="${_k8s_ver[0]:-unknown}"
-K8S_MAJOR="${_k8s_ver[1]:-0}"
-K8S_MINOR="${_k8s_ver[2]:-0}"
-K8S_PLATFORM="${_k8s_ver[3]:-unknown}"
-K8S_BUILD_DATE="${_k8s_ver[4]:-unknown}"
-K8S_GIT_COMMIT="${_k8s_ver[5]:-unknown}"
+' <<< "$K8S_VERSION_JSON" 2>/dev/null) || true
+K8S_VERSION="${K8S_VERSION:-unknown}"
+K8S_MAJOR="${K8S_MAJOR:-0}"
+K8S_MINOR="${K8S_MINOR:-0}"
+K8S_PLATFORM="${K8S_PLATFORM:-unknown}"
+K8S_BUILD_DATE="${K8S_BUILD_DATE:-unknown}"
+K8S_GIT_COMMIT="${K8S_GIT_COMMIT:-unknown}"
 
 print_section "Kubernetes Version"
 print_info "Version: ${K8S_VERSION}"
@@ -435,16 +442,19 @@ print_info "Build: ${K8S_BUILD_DATE} (${K8S_GIT_COMMIT})"
 
 CURRENT_CONTEXT=$(kubectl config current-context 2>/dev/null || echo "unknown")
 KUBECONFIG_MIN_JSON=$(kubectl config view --minify -o json 2>/dev/null || echo '{}')
-mapfile -t _kc_fields < <(jq -r '
+{
+    IFS= read -r CLUSTER_NAME
+    IFS= read -r CLUSTER_SERVER
+    IFS= read -r KUBECONFIG_AUTH_PROVIDER
+    IFS= read -r KUBECONFIG_EXEC
+} < <(jq -r '
     (.clusters[0].name // "unknown"),
     (.clusters[0].cluster.server // "unknown"),
     (.users[0].user["auth-provider"].name // ""),
     (if .users[0].user.exec then ([.users[0].user.exec.command // ""] + (.users[0].user.exec.args // [])) | join(" ") else "" end)
-' <<< "$KUBECONFIG_MIN_JSON" 2>/dev/null || true)
-CLUSTER_NAME="${_kc_fields[0]:-unknown}"
-CLUSTER_SERVER="${_kc_fields[1]:-unknown}"
-KUBECONFIG_AUTH_PROVIDER="${_kc_fields[2]:-}"
-KUBECONFIG_EXEC="${_kc_fields[3]:-}"
+' <<< "$KUBECONFIG_MIN_JSON" 2>/dev/null) || true
+CLUSTER_NAME="${CLUSTER_NAME:-unknown}"
+CLUSTER_SERVER="${CLUSTER_SERVER:-unknown}"
 
 print_section "Cluster Context"
 print_info "Context: ${CURRENT_CONTEXT}"
@@ -612,14 +622,16 @@ if ! jq -e '.ip' &>/dev/null <<< "$GEO_JSON"; then
     GEO_JSON=$(curl -sf --max-time 10 "https://ipinfo.io/json" 2>/dev/null || echo "{}")
 fi
 if jq -e '.ip' &>/dev/null <<< "$GEO_JSON"; then
-    mapfile -t _geo_fields < <(jq -r '(.ip // ""), (.city // ""), (.country // ""), (.org // ""), (.loc // ""), (.region // "")' <<< "$GEO_JSON")
-    GEO_IP="${_geo_fields[0]:-}"
-    GEO_CITY="${_geo_fields[1]:-}"
-    GEO_COUNTRY="${_geo_fields[2]:-}"
-    GEO_ORG="${_geo_fields[3]:-}"
-    GEO_LOC="${_geo_fields[4]:-}"
+    {
+        IFS= read -r GEO_IP
+        IFS= read -r GEO_CITY
+        IFS= read -r GEO_COUNTRY
+        IFS= read -r GEO_ORG
+        IFS= read -r GEO_LOC
+        IFS= read -r _geo_region
+    } < <(jq -r '(.ip // ""), (.city // ""), (.country // ""), (.org // ""), (.loc // ""), (.region // "")' <<< "$GEO_JSON" 2>/dev/null) || true
     if [[ "$_geo_source" == "in-cluster" || -z "$GEO_REGION" ]]; then
-        GEO_REGION="${_geo_fields[5]:-}"
+        GEO_REGION="${_geo_region:-}"
     fi
     print_info "External IP (${_geo_source}): ${GEO_IP}"
     print_info "Location: ${GEO_CITY}, ${GEO_REGION}, ${GEO_COUNTRY}"
@@ -942,7 +954,10 @@ read -r TOTAL_NODES READY_NODES CONTROL_PLANE < <(jq -r '[
     (.items | length),
     ([.items[] | select(.status.conditions[]? | select(.type=="Ready" and .status=="True"))] | length),
     ([.items[] | select(.metadata.labels["node-role.kubernetes.io/control-plane"] or .metadata.labels["node-role.kubernetes.io/master"])] | length)
-] | @tsv' <<< "$NODES_JSON")
+] | @tsv' <<< "$NODES_JSON" 2>/dev/null) || true
+TOTAL_NODES="${TOTAL_NODES:-0}"
+READY_NODES="${READY_NODES:-0}"
+CONTROL_PLANE="${CONTROL_PLANE:-0}"
 WORKER_NODES=$((TOTAL_NODES - CONTROL_PLANE))
 
 print_section "Node Summary"
@@ -964,15 +979,19 @@ done
 print_section "Node Resources (Sample)"
 SAMPLE_NODE_JSON=$(echo "$NODES_JSON" | jq -e 'first(.items[] | select(.metadata.labels["node-role.kubernetes.io/control-plane"] == null and .metadata.labels["node-role.kubernetes.io/master"] == null))' 2>/dev/null || echo "$NODES_JSON" | jq '.items[0]')
 if [[ -n "$SAMPLE_NODE_JSON" ]] && [[ "$SAMPLE_NODE_JSON" != "null" ]]; then
-    mapfile -t _sample_node < <(jq -r '
+    {
+        IFS= read -r NODE_CPU
+        IFS= read -r NODE_MEM
+        IFS= read -r NODE_INSTANCE
+    } < <(jq -r '
         (.status.capacity.cpu // "N/A"),
         (.status.capacity.memory // "N/A"),
         (.metadata.labels["node.kubernetes.io/instance-type"] // .metadata.labels["beta.kubernetes.io/instance-type"] // "N/A")
-    ' <<< "$SAMPLE_NODE_JSON")
-    NODE_CPU="${_sample_node[0]:-N/A}"
-    NODE_MEM="${_sample_node[1]:-N/A}"
+    ' <<< "$SAMPLE_NODE_JSON" 2>/dev/null) || true
+    NODE_CPU="${NODE_CPU:-N/A}"
+    NODE_MEM="${NODE_MEM:-N/A}"
     NODE_MEM_DISPLAY=$(format_k8s_memory "$NODE_MEM")
-    NODE_INSTANCE="${_sample_node[2]:-N/A}"
+    NODE_INSTANCE="${NODE_INSTANCE:-N/A}"
     print_info "CPU: ${NODE_CPU}"
     print_info "Memory: ${NODE_MEM_DISPLAY}"
     print_info "Instance Type: ${NODE_INSTANCE}"
@@ -1049,7 +1068,10 @@ read -r NV_GPU_CAPACITY AMD_GPU_CAPACITY NVIDIA_GPU_NODE_COUNT < <(jq -r '[
     ([.items[].status.capacity["nvidia.com/gpu"] // "0" | tonumber] | add // 0),
     ([.items[].status.capacity["amd.com/gpu"] // "0" | tonumber] | add // 0),
     ([.items[] | select((.status.capacity["nvidia.com/gpu"] // "0" | tonumber) > 0)] | length)
-] | @tsv' <<< "$NODES_JSON")
+] | @tsv' <<< "$NODES_JSON" 2>/dev/null) || true
+NV_GPU_CAPACITY="${NV_GPU_CAPACITY:-0}"
+AMD_GPU_CAPACITY="${AMD_GPU_CAPACITY:-0}"
+NVIDIA_GPU_NODE_COUNT="${NVIDIA_GPU_NODE_COUNT:-0}"
 
 AMD_GPUS_PRESENT="false"
 ROCM_SMI_AVAILABLE=false
@@ -1065,7 +1087,9 @@ fi
 read -r TOTAL_GPUS ALLOCATABLE_GPUS < <(jq -r --arg key "$GPU_RESOURCE_KEY" '[
     ([.items[].status.capacity[$key] // "0" | tonumber] | add // 0),
     ([.items[].status.allocatable[$key] // "0" | tonumber] | add // 0)
-] | @tsv' <<< "$NODES_JSON")
+] | @tsv' <<< "$NODES_JSON" 2>/dev/null) || true
+TOTAL_GPUS="${TOTAL_GPUS:-0}"
+ALLOCATABLE_GPUS="${ALLOCATABLE_GPUS:-0}"
 if ! GPU_PROFILE_INVENTORY=$(printf '%s\n' "$NODES_JSON" | python3 "$WORKLOAD_DIR/gpu_profiles.py" \
     --resource-key "$GPU_RESOURCE_KEY" --vendor "$GPU_VENDOR"); then
     print_error "GPU profile inventory failed; refusing to promote unscoped GPU metadata"
@@ -2543,7 +2567,11 @@ if [[ -z "$WORKER_NODE_NAMES" ]]; then
 else
     # Storage check script (runs inside a pod on the target node)
     STORAGE_CHECK_SCRIPT='
-read -r _df_dev _df_fs _df_sz _ < <(df -hT / 2>/dev/null | tail -1)
+read -r _df_dev _df_fs _df_sz _ < <(df -PTh / 2>/dev/null | tail -1)
+if [ -z "$_df_sz" ]; then
+    read -r _df_dev _df_sz _ < <(df -Ph / 2>/dev/null | tail -1)
+    _df_fs=""
+fi
 BOOT_DEV=$(findmnt -n -o SOURCE / 2>/dev/null || echo "$_df_dev")
 BOOT_FS=$(findmnt -n -o FSTYPE / 2>/dev/null || echo "$_df_fs")
 echo "BOOT_DEVICE=${BOOT_DEV:-unknown}"
@@ -2575,7 +2603,7 @@ if command -v findmnt >/dev/null 2>&1; then
         -n -o TARGET,SOURCE,FSTYPE,OPTIONS 2>/dev/null | while read -r tgt src fst opts; do
         [ -z "$tgt" ] && continue
         SAFE=$(echo "$tgt" | tr "/" "_" | sed "s/^_//")
-        read -r _ DF_SZ DF_US DF_AV _ < <(df -h "$tgt" 2>/dev/null | tail -1)
+        read -r _ DF_SZ DF_US DF_AV _ < <(df -Ph "$tgt" 2>/dev/null | tail -1)
         echo "SHARED_${SAFE}=${src}|${fst}|${DF_SZ}|${DF_US}|${DF_AV}|${opts}"
     done
 fi
@@ -3533,7 +3561,9 @@ else
         BMC_HOSTS_JSONL+="${BMC_HOST_JSON}"$'\n'
     done
     BMC_IPMI_JSON=$(printf '%s' "$BMC_HOSTS_JSONL" | summarize_bmc_ipmi_nodes)
-    read -r BMC_EXPOSED_COUNT BMC_CHECKED_COUNT < <(jq -r '[(.exposedNodes | length), .nodesChecked] | @tsv' <<< "$BMC_IPMI_JSON")
+    read -r BMC_EXPOSED_COUNT BMC_CHECKED_COUNT < <(jq -r '[(.exposedNodes | length), .nodesChecked] | @tsv' <<< "$BMC_IPMI_JSON" 2>/dev/null) || true
+    BMC_EXPOSED_COUNT="${BMC_EXPOSED_COUNT:-0}"
+    BMC_CHECKED_COUNT="${BMC_CHECKED_COUNT:-0}"
     if [[ "$BMC_EXPOSED_COUNT" -gt 0 ]]; then
         print_error "BMC and IPMI: local management access succeeded on ${BMC_EXPOSED_COUNT}/${#BMC_NODE_NAMES[@]} worker nodes through administrative privileged host-root pods"
     elif [[ "$BMC_CHECKED_COUNT" -eq "${#BMC_NODE_NAMES[@]}" ]]; then
@@ -3622,12 +3652,15 @@ if [[ "${GPU_VENDOR:-nvidia}" == "nvidia" ]]; then
 fi
 [[ -n "$NVIDIA_MAY_2026_DRIVER_VERSION" ]] || NVIDIA_MAY_2026_DRIVER_VERSION="unknown"
 
-mapfile -t _dcgm_mon < <(jq -r '
+DCGM_EXPORTER_IMAGE=""
+DCGM_EXPORTER_PRESENT="unknown"
+{
+    IFS= read -r DCGM_EXPORTER_IMAGE
+    IFS= read -r DCGM_EXPORTER_PRESENT
+} < <(jq -r '
     (if (.dcgm.version // "unknown") == "unknown" then "" else .dcgm.version end),
     (if .dcgm.installed == true then "true" elif .dcgm.installed == false then "false" else "unknown" end)
-' <<< "$MONITORING_JSON" 2>/dev/null || true)
-DCGM_EXPORTER_IMAGE="${_dcgm_mon[0]:-}"
-DCGM_EXPORTER_PRESENT="${_dcgm_mon[1]:-unknown}"
+' <<< "$MONITORING_JSON" 2>/dev/null) || true
 [[ -n "$DCGM_EXPORTER_PRESENT" ]] || DCGM_EXPORTER_PRESENT="unknown"
 
 # The kubelet reports the containerd release of each node. Use that report

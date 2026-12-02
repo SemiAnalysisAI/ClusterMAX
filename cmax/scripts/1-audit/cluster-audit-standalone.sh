@@ -94,9 +94,14 @@ GEO_LOC=""
 GEO_JSON=$(curl -sf --max-time 10 "https://ipinfo.io/json" 2>/dev/null || echo "{}")
 
 if echo "$GEO_JSON" | jq -e '.ip' &>/dev/null; then
-    IFS=$'\t' read -r GEO_IP GEO_CITY GEO_COUNTRY GEO_REGION GEO_ORG GEO_LOC < <(
-        printf '%s\n' "$GEO_JSON" | jq -r '[.ip // "", .city // "", .country // "", .region // "", .org // "", .loc // ""] | @tsv'
-    )
+    {
+        IFS= read -r GEO_IP
+        IFS= read -r GEO_CITY
+        IFS= read -r GEO_COUNTRY
+        IFS= read -r GEO_REGION
+        IFS= read -r GEO_ORG
+        IFS= read -r GEO_LOC
+    } < <(jq -r '(.ip // ""), (.city // ""), (.country // ""), (.region // ""), (.org // ""), (.loc // "")' <<< "$GEO_JSON" 2>/dev/null) || true
     print_info "External IP: ${GEO_IP}"
     print_info "Location: ${GEO_CITY}, ${GEO_REGION}, ${GEO_COUNTRY}"
     print_info "ISP/Org: ${GEO_ORG}"
