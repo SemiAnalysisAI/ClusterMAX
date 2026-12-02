@@ -1,35 +1,10 @@
 name: minimum-versions-refresh
 
-# Daily refresh of the audit minimum version table
-# (cmax/scripts/1-audit/minimum-versions.json). A "minimum" is the lowest
-# version of a component that has no known applicable vulnerability. The audit
-# grades an observed version against its minimum.
-#
-# Why this runs in CI and not at audit time:
-#   - Clusters under audit frequently have no outbound network. A fetch during
-#     the audit would fail on those clusters, or give a different verdict on
-#     each cluster.
-#   - Audit output is evidence. The verdict must stay reproducible from the
-#     committed table, so the minimums must be a committed input.
-#   - A minimum or fix availability change can change a provider from pass to
-#     fail. That result needs human review, so this job opens a pull request and
-#     never pushes to the base branch.
-#   - Upstream advisory text changes over time. A parser break must show here as
-#     a red job, not as a wrong verdict on a live cluster.
-#
-# The generator is stdlib only, plus git for one shallow clone. It needs
-# outbound HTTPS to raw.githubusercontent.com, api.github.com, api.osv.dev,
-# ubuntu.com, usn.ubuntu.com, git.launchpad.net, and www.amd.com.
+# Daily CI refresh of cmax/scripts/1-audit/minimum-versions.json via PR (never direct push).
 
 on:
   schedule:
-    # 07:17 UTC each day.
-    #   - Off-peak: GitHub queues many scheduled jobs at the top of the hour,
-    #     so an odd minute starts sooner.
-    #   - 07:17 UTC is 00:17 US Pacific. The upstream vendors publish during
-    #     their working day, so an overnight run collects the full previous day,
-    #     and a minimum change waits for review at the start of the next workday.
-    # GitHub notifies the last person to edit this cron line of failed runs.
+    # 07:17 UTC (off-peak overnight US Pacific). GitHub notifies the last editor of this line on failure.
     - cron: '17 7 * * 0-6'
   workflow_dispatch:
 
@@ -46,24 +21,13 @@ concurrency:
 env:
   MINIMUMS_PATH: cmax/scripts/1-audit/minimum-versions.json
   BRANCH: automation/minimum-versions
-  # The branch the refresh reads from and opens pull requests against. A
-  # manual dispatch works on the ref the operator picked, so this branch's
-  # copy of the job cannot refresh another branch with a job definition that
-  # branch does not carry. A scheduled run works on the repository default
-  # branch, which is the ref it starts from. One place to change if the
-  # table ever moves off the default branch.
+  # Manual dispatch targets the dispatched branch; scheduled runs target the default branch.
   BASE_BRANCH: ${{ github.event_name == 'workflow_dispatch' && github.ref_name || github.event.repository.default_branch || github.ref_name }}
 
 jobs:
   refresh:
     runs-on: ubuntu-latest
-    # A backstop only. Every slow step carries its own, smaller timeout-minutes,
-    # and their sum stays under this limit. A step timeout fails the step, so a
-    # slow upstream turns the run red ("failure"). A job timeout instead ends
-    # the run as "cancelled", which GitHub does not report as a failed
-    # scheduled run; that is how the refresh timed out unnoticed on every run
-    # from 2026-11-17, when the 20-minute refresh step sat inside a 15-minute
-    # job.
+    # Must exceed the sum of step timeouts so slow upstreams fail the step (red) rather than cancelling the job.
     timeout-minutes: 60
     permissions:
       # The job pushes one branch, opens or updates one pull request, and
@@ -104,17 +68,7 @@ jobs:
         run: cp "$MINIMUMS_PATH" "$RUNNER_TEMP/minimums-before.json"
 
       - name: Refresh the minimum table
-        # The Ubuntu kernel CVE discovery clones the ubuntu-cve-tracker
-        # repository (about 250 MB, up to 2 minutes per attempt) and reads one
-        # tracker record per discovered CVE. ubuntu.com answers some records in
-        # 20 to 120 seconds, so the USNs come from one usn.ubuntu.com database
-        # download and only the CVE records are read from ubuntu.com. Each
-        # attempt gets `attempt_minutes`, so a hung attempt is retried instead of
-        # using the whole step. Successful reads persist in
-        # CMAX_REFRESH_CACHE, so a retry resumes instead of re-reading every
-        # slow record. The step limit is three attempts plus the
-        # retry sleeps, and it stays under the job limit so that a timeout
-        # fails this step and the run is red.
+        # Three 11m attempts + sleeps (< job timeout); CMAX_REFRESH_CACHE lets retries resume slow ubuntu.com reads.
         timeout-minutes: 36
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -164,14 +118,7 @@ jobs:
           if not components:
               sys.exit(f"::error::{path} has no components. Refuse to commit it.")
 
-          # Each kind keeps its minimums under its own key: minimum, branches,
-          # trains, ladder, packages, lines. Name the metadata keys instead and
-          # treat everything else as a minimum value, so a new kind with a new
-          # value key needs no edit here. `cves` stays metadata because a
-          # component can carry a minimum with no CVE list. `advisoryRanges` is
-          # applicability evidence for advisories already reflected in the
-          # ladder, not a minimum: without it here, a runc block with an empty
-          # ladder but populated ranges would pass this gate.
+          # Exclude metadata keys so any component kind with no minimum value fails the gate.
           metadata_keys = {
               "advisory", "advisories", "advisoryRanges", "branchSources",
               "cves", "floorSources", "fixAvailability", "floorAvailability",
@@ -274,20 +221,9 @@ jobs:
       - name: Detect new upstream bulletins
         id: bulletins
         timeout-minutes: 5
-        # This is a separate, informational scan of upstream for bulletins the
-        # table does not track. It must never gate the pull request. The minimum
-        # steps above have already refreshed, completeness-checked, compared and
-        # policy-tested the table, and every pull request step below carries an
-        # implicit success(), so an exit 1 here skipped them: a transient network
-        # failure in this scan stranded the refreshed minimums on the runner and
-        # left the base branch on the old table, while the staleness clock this job exists
-        # to hold back kept running. `continue-on-error` keeps the pipeline
-        # moving; the terminal gate at the end of the job still turns the run red
-        # for the same failure, after the minimums have reached a pull request.
+        # Non-blocking so PR creation still runs on transient errors; final step fails the job on outcome=='failure'.
         continue-on-error: true
-        # Exit 3 means the generator found a relevant bulletin that the table
-        # does not track. Retry only the other non-zero codes, which are
-        # transient network or upstream errors.
+        # Exit 3 = untracked bulletin found; retry only other non-zero exit codes.
         run: |
           set -uo pipefail
           report="$RUNNER_TEMP/new-bulletins.txt"
@@ -317,15 +253,7 @@ jobs:
           fi
 
       - name: Add the bulletin scan to the job summary
-        # The generator prints the deferred bulletins and their written reasons
-        # on every run, exit 0 included. This step puts that report in the job
-        # summary on every run, quiet days included, so a recorded decision stays
-        # in front of a reader who does not open the log.
-        #
-        # The step reads one file that this job wrote, and it always exits 0, so
-        # it cannot fail the run on its own. `always()` makes it run after a
-        # failed detection step as well. It never hides that failure: the job
-        # result still comes from the failed step.
+        # Always append the bulletin report (including deferred reasons) to GITHUB_STEP_SUMMARY.
         if: always()
         run: |
           report="${RUNNER_TEMP}/new-bulletins.txt"
@@ -561,15 +489,7 @@ jobs:
                   report = handle.read().strip()
 
           if os.environ.get("NEW_BULLETINS", "") == "":
-              # The scan failed on every attempt. `found=` is written only on the
-              # exit 0 and exit 3 paths, so an empty value is the one state the
-              # two success paths cannot produce, and `continue-on-error` is what
-              # lets this step run at all after that failure. The report holds the
-              # error text: the generator raises during the fetch, before it
-              # prints the deferred list, so no other branch here can recognise
-              # this state. Without its own branch it fell through to "found no
-              # new relevant bulletin", which claimed a clean scan the run never
-              # made, in the body a human reads before approving minimum changes.
+              # Empty output means the scan failed on all attempts (success paths write "true" or "false").
               bulletin_text = (
                   "The upstream bulletin scan failed on every attempt, so this "
                   "run did not check for bulletins the table does not track. The "
@@ -781,25 +701,7 @@ jobs:
           gh workflow run python-tests.yml --ref "$BRANCH"
 
       - name: Report untracked upstream bulletins
-        # This step runs only for a bulletin that neither list covers. The
-        # generator exits 3 only when at least one bulletin is new. A bulletin
-        # that DEFERRED_BULLETINS records keeps exit 0, and the generator prints
-        # it with its written reason on every run. A recorded decision therefore
-        # keeps a quiet day green, and the decision stays visible in the job log
-        # and in the job summary above.
-        #
-        # The refresh adds every matching NVIDIA CSAF bulletin and every new
-        # Docker Engine major on its own, so a bulletin still reported here is
-        # one the generator could not parse. When a pull request is open, the
-        # description carries the list. When there is no diff, this step fails
-        # the run instead.
-        #
-        # Why a failed run and not a new issue: an issue needs `issues: write`,
-        # which this job does not need for anything else, and it adds duplicate
-        # bookkeeping across days. A person can also close an issue while the
-        # condition continues. A failed scheduled run stays red every day until
-        # someone tracks the bulletin or records the reason to defer it, and it
-        # needs no extra permission.
+        # Fail the scheduled run (no extra issues:write permission) when untracked bulletins exist and no PR was opened.
         if: steps.bulletins.outputs.found == 'true' && steps.compare.outputs.changed != 'true'
         run: |
           set -euo pipefail
@@ -808,15 +710,7 @@ jobs:
           exit 1
 
       - name: Fail the run when the bulletin scan could not complete
-        # The terminal half of the `continue-on-error` on the detection step.
-        # That flag stops a failed scan from skipping the pull request steps; it
-        # must not also make the failure disappear, because a scan that never
-        # ran is a day nobody looked upstream for an untracked bulletin. So the
-        # failure is reported here, after the minimums have reached a pull
-        # request, and it still turns the scheduled run red.
-        #
-        # `outcome`, not `conclusion`: `continue-on-error` rewrites the
-        # conclusion to success and leaves the real result in the outcome.
+        # Check `outcome` (not `conclusion`, which continue-on-error rewrites to success) after PR steps finish.
         if: '!cancelled() && steps.bulletins.outcome == ''failure'''
         run: |
           set -euo pipefail
