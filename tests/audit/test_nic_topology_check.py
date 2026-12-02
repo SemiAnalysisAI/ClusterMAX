@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import importlib.util
 import io
 import json
 import os
@@ -11,36 +10,26 @@ import subprocess
 import unittest
 from pathlib import Path
 from typing import Any
+
+import bashtest
 import pytest
 
-CHECK_PATH = (
-    Path(__file__).resolve().parents[2]
-    / "cmax"
-    / "scripts"
-    / "1-audit"
-    / "checks"
-    / "fabric"
-    / "nic-topology-check.py"
-)
+CHECK_PATH = Path(__file__).resolve().parents[2] / "cmax" / "scripts" / "1-audit" / "checks" / "fabric" / "nic-topology-check.py"
+nic = bashtest.load_python_script(CHECK_PATH, "nic_topology_check_under_test")
 
-def load_check_module():
-    spec = importlib.util.spec_from_file_location("nic_topology_check_under_test", CHECK_PATH)
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-nic = load_check_module()
 
 @pytest.fixture(params=["nic", "vboost"])
 def fanout_check(request):
     if request.param == "nic":
         return nic
-    path = CHECK_PATH.parents[1] / "gpu" / "vboost.py"
-    spec = importlib.util.spec_from_file_location("vboost_fanout_contract", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return bashtest.load_python_script(
+        CHECK_PATH.parents[1] / "gpu" / "vboost.py", "vboost_fanout_contract"
+    )
+
+
+def completed(command: list[str], *, returncode: int = 0, stdout: str = "", stderr: str = "") -> subprocess.CompletedProcess:
+    return subprocess.CompletedProcess(command, returncode, stdout=stdout, stderr=stderr)
+
 
 @pytest.mark.parametrize(
     "env,available,expected",
@@ -62,15 +51,13 @@ def test_shared_gpu_namespace_policy(fanout_check, env, available, expected):
     if "CLUSTERMAX_GPU_OPERATOR_NAMESPACE" in env:
         assert calls == []
 
+
 @pytest.mark.parametrize("driver_present", [False, True], ids=["discovery-fallback", "driver-preferred"])
 def test_shared_driver_pod_preference(fanout_check, driver_present):
     names = ["gpu-feature-discovery-abcde", "nvidia-dcgm-exporter-abcde"]
     if driver_present:
         names.append("nvidia-driver-abcde")
-    pods = {"items": [
-        {"metadata": {"name": name}, "status": {"phase": "Running"}}
-        for name in names
-    ]}
+    pods = {"items": [{"metadata": {"name": name}, "status": {"phase": "Running"}} for name in names]}
 
     def runner(command, **kwargs):
         return completed(command, stdout=json.dumps(pods))
@@ -82,29 +69,24 @@ def test_shared_driver_pod_preference(fanout_check, driver_present):
     else:
         assert selected == expected
 
-def completed(command: list[str], *, returncode: int = 0, stdout: str = "", stderr: str = "") -> subprocess.CompletedProcess:
-    return subprocess.CompletedProcess(command, returncode, stdout=stdout, stderr=stderr)
 
 def k8s_collector_output() -> str:
-    topo = "\n".join(
-        [
-            "\tGPU0\tNIC0\tCPU Affinity",
-            "GPU0\t X \tPIX\t0-55",
-            "NIC0\tPIX\t X ",
-            "",
-            "NIC Legend:",
-            "",
-            "  NIC0: mlx5_0",
-        ]
-    )
-    return "\n".join(
-        [
-            "@@TOPO_BEGIN@@",
-            topo,
-            "@@TOPO_END@@",
-            "@@HCA@@\tmlx5_0\t400 Gb/sec (4X NDR)\tEthernet\t4: ACTIVE",
-        ]
-    ) + "\n"
+    topo = "\n".join([
+        "\tGPU0\tNIC0\tCPU Affinity",
+        "GPU0\t X \tPIX\t0-55",
+        "NIC0\tPIX\t X ",
+        "",
+        "NIC Legend:",
+        "",
+        "  NIC0: mlx5_0",
+    ])
+    return "\n".join([
+        "@@TOPO_BEGIN@@",
+        topo,
+        "@@TOPO_END@@",
+        "@@HCA@@\tmlx5_0\t400 Gb/sec (4X NDR)\tEthernet\t4: ACTIVE",
+    ]) + "\n"
+
 
 class HelperTests(unittest.TestCase):
     def test_aggregate_keys_by_host(self) -> None:
@@ -119,53 +101,42 @@ class HelperTests(unittest.TestCase):
         )
 
     def test_parse_topo_strips_ansi_formatting_from_header(self) -> None:
-        topo = "\n".join(
-            [
-                "\x1b[4mGPU0\tNIC0\tNIC1\x1b[0m",
-                "GPU0\t X \tPIX\tSYS",
-                "NIC0\tPIX\t X \tSYS",
-                "NIC1\tSYS\tSYS\t X ",
-                "NIC Legend:",
-                "  NIC0: mlx5_5",
-                "  NIC1: mlx5_0",
-            ]
-        )
-
+        topo = "\n".join([
+            "\x1b[4mGPU0\tNIC0\tNIC1\x1b[0m",
+            "GPU0\t X \tPIX\tSYS",
+            "NIC0\tPIX\t X \tSYS",
+            "NIC1\tSYS\tSYS\t X ",
+            "NIC Legend:",
+            "  NIC0: mlx5_5",
+            "  NIC1: mlx5_0",
+        ])
         affinity, names = nic.parse_topo(topo)
-
         self.assertEqual(affinity["NIC0"], "close")
         self.assertEqual(affinity["NIC1"], "far")
         self.assertEqual(names["NIC0"], "mlx5_5")
 
     def test_phb_affinity_marks_hgx_compute_hca_as_fabric(self) -> None:
-        topo = "\n".join(
-            [
-                "\tGPU0\tGPU1\tNIC0\tNIC1",
-                "GPU0\t X \tNV18\tNODE\tPHB",
-                "GPU1\tNV18\t X \tSYS\tPHB",
-                "NIC0\tNODE\tSYS\t X \tSYS",
-                "NIC1\tPHB\tPHB\tSYS\t X ",
-                "NIC Legend:",
-                "  NIC0: mlx5_0",
-                "  NIC1: mlx5_5",
-            ]
-        )
-
+        topo = "\n".join([
+            "\tGPU0\tGPU1\tNIC0\tNIC1",
+            "GPU0\t X \tNV18\tNODE\tPHB",
+            "GPU1\tNV18\t X \tSYS\tPHB",
+            "NIC0\tNODE\tSYS\t X \tSYS",
+            "NIC1\tPHB\tPHB\tSYS\t X ",
+            "NIC Legend:",
+            "  NIC0: mlx5_0",
+            "  NIC1: mlx5_5",
+        ])
         classified = nic.classify_nics(
             topo,
-            [
-                ("mlx5_0", 100.0, "InfiniBand", "ACTIVE"),
-                ("mlx5_5", 800.0, "InfiniBand", "ACTIVE"),
-            ],
+            [("mlx5_0", 100.0, "InfiniBand", "ACTIVE"), ("mlx5_5", 800.0, "InfiniBand", "ACTIVE")],
             [],
         )
-
         self.assertEqual(classified[0]["role"], "storage")
         self.assertEqual(classified[1]["role"], "fabric")
         self.assertIn("PHB", classified[1]["reason"])
 
-class TopoCollectionFailureTests(unittest.TestCase):
 
+class TopoCollectionFailureTests(unittest.TestCase):
     def test_collect_topo_executes_nvidia_smi_without_a_shell(self) -> None:
         calls = []
 
@@ -178,44 +149,40 @@ class TopoCollectionFailureTests(unittest.TestCase):
         self.assertEqual(calls[0][1]["stderr"], subprocess.DEVNULL)
         self.assertNotIn("shell", calls[0][1])
 
-    def test_gather_flags_topo_timeout_and_still_classifies(self) -> None:
-        def runner(command: Any, **_: Any) -> subprocess.CompletedProcess:
+    def test_collect_topo_failure_reasons(self) -> None:
+        for outcome, expected in (
+            (OSError("nvidia-smi exploded"), ("", "OSError")),
+            (completed(["nvidia-smi"], returncode=127, stdout=""), ("", "no output (exit 127)")),
+        ):
+            def runner(command: Any, _outcome=outcome, **_: Any) -> subprocess.CompletedProcess:
+                if isinstance(_outcome, Exception):
+                    raise _outcome
+                return _outcome
+
+            with self.subTest(expected=expected[1]):
+                self.assertEqual(nic.collect_topo(runner=runner), expected)
+
+    def test_gather_records_topo_collection_status(self) -> None:
+        def fail_runner(command: Any, **_: Any) -> subprocess.CompletedProcess:
             raise subprocess.TimeoutExpired(cmd=command, timeout=10)
 
-        record = nic.gather(runner=runner)
+        failed = nic.gather(runner=fail_runner)
+        self.assertIs(failed["topo_collected"], False)
+        self.assertEqual(failed["topo_error"], "timeout")
+        self.assertIsInstance(failed["nics"], list)
 
-        self.assertIs(record["topo_collected"], False)
-        self.assertEqual(record["topo_error"], "timeout")
-
-        self.assertIsInstance(record["nics"], list)
-
-    def test_gather_healthy_host_records_topo_collected_true(self) -> None:
-        def runner(command: Any, **_: Any) -> subprocess.CompletedProcess:
+        def ok_runner(command: Any, **_: Any) -> subprocess.CompletedProcess:
             return completed([str(command)], stdout="\tGPU0\tNIC0\nGPU0\t X \tPIX\nNIC0\tPIX\t X \n")
 
-        record = nic.gather(runner=runner)
-
-        self.assertIs(record["topo_collected"], True)
-        self.assertNotIn("topo_error", record)
-
-    def test_collect_topo_records_exception_class(self) -> None:
-        def runner(command: Any, **_: Any) -> subprocess.CompletedProcess:
-            raise OSError("nvidia-smi exploded")
-
-        self.assertEqual(nic.collect_topo(runner=runner), ("", "OSError"))
-
-    def test_collect_topo_records_empty_output_with_exit_code(self) -> None:
-        def runner(command: Any, **_: Any) -> subprocess.CompletedProcess:
-            return completed([str(command)], returncode=127, stdout="")
-
-        self.assertEqual(nic.collect_topo(runner=runner), ("", "no output (exit 127)"))
+        healthy = nic.gather(runner=ok_runner)
+        self.assertIs(healthy["topo_collected"], True)
+        self.assertNotIn("topo_error", healthy)
 
     def test_empty_topo_classifies_rdma_hca_via_storage_fallback(self) -> None:
-
         classified = nic.classify_nics("", [("mlx5_0", 400.0, "InfiniBand", "ACTIVE")], [])
-
         self.assertEqual(classified[0]["role"], "storage")
         self.assertEqual(classified[0]["reason"], "high-rate RDMA, no close-GPU affinity")
+
 
 class SlurmDispatchTests(unittest.TestCase):
     def test_slurm_aggregates_per_node_lines(self) -> None:
@@ -223,8 +190,7 @@ class SlurmDispatchTests(unittest.TestCase):
 
         def runner(command: list[str], **_: Any) -> subprocess.CompletedProcess:
             if command[:3] == ["scontrol", "show", "job"]:
-                # Both nodes hold 8 GPUs, so the step must request them:
-                # a step without --gres sees no GPU in nvidia-smi topo -m.
+                # Both nodes hold 8 GPUs; srun needs --gres so nvidia-smi topo sees them.
                 return completed(command, stdout=(
                     "   JOB_GRES=gpu:h100:16\n"
                     "     Nodes=gpu-[a-b] CPU_IDs=0-127 Mem=1024 GRES=gpu:h100:8(IDX:0-7)\n"
@@ -232,13 +198,11 @@ class SlurmDispatchTests(unittest.TestCase):
             self.assertIn("--gres=gpu:8", command)
             self.assertIn("srun", command)
             self.assertIn("--collect-host", command)
-            stdout = "\n".join(
-                [
-                    '{"host":"gpu-a","nics":[{"name":"mlx5_0","role":"fabric"}]}',
-                    "srun: diagnostic noise",
-                    '{"host":"gpu-b","nics":[{"name":"mlx5_1","role":"storage"}]}',
-                ]
-            )
+            stdout = "\n".join([
+                '{"host":"gpu-a","nics":[{"name":"mlx5_0","role":"fabric"}]}',
+                "srun: diagnostic noise",
+                '{"host":"gpu-b","nics":[{"name":"mlx5_1","role":"storage"}]}',
+            ])
             return completed(command, stdout=stdout)
 
         payload = nic.build_check_payload(harness="slurm", env=env, runner=runner)
@@ -246,42 +210,27 @@ class SlurmDispatchTests(unittest.TestCase):
         self.assertEqual(set(topo), {"gpu-a", "gpu-b"})
         self.assertEqual(topo["gpu-a"][0]["role"], "fabric")
 
-    def test_slurm_topo_failure_surfaces_per_host_status(self) -> None:
+    def test_slurm_topo_status_surfaces_failures_and_omits_healthy(self) -> None:
         env = {"SLURM_JOB_ID": "42", "SLURM_NNODES": "2"}
 
-        def runner(command: list[str], **_: Any) -> subprocess.CompletedProcess:
-            stdout = "\n".join(
-                [
-                    '{"host":"gpu-a","nics":[{"name":"mlx5_0","role":"storage"}],"topo_collected":false,"topo_error":"timeout"}',
-                    '{"host":"gpu-b","nics":[{"name":"mlx5_0","role":"fabric"}],"topo_collected":true}',
-                ]
-            )
-            return completed(command, stdout=stdout)
+        def fail_runner(command: list[str], **_: Any) -> subprocess.CompletedProcess:
+            return completed(command, stdout="\n".join([
+                '{"host":"gpu-a","nics":[{"name":"mlx5_0","role":"storage"}],"topo_collected":false,"topo_error":"timeout"}',
+                '{"host":"gpu-b","nics":[{"name":"mlx5_0","role":"fabric"}],"topo_collected":true}',
+            ]))
 
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
-            payload = nic.build_check_payload(harness="slurm", env=env, runner=runner)
-
-        self.assertEqual(payload["nic_topology"]["gpu-a"][0]["role"], "storage")
-
-        self.assertEqual(
-            payload["nic_topology_status"],
-            {"gpu-a": {"topo_collected": False, "topo_error": "timeout"}},
-        )
+            failed = nic.build_check_payload(harness="slurm", env=env, runner=fail_runner)
+        self.assertEqual(failed["nic_topology"]["gpu-a"][0]["role"], "storage")
+        self.assertEqual(failed["nic_topology_status"], {"gpu-a": {"topo_collected": False, "topo_error": "timeout"}})
         self.assertIn("gpu-a (timeout)", stderr.getvalue())
 
-    def test_slurm_healthy_hosts_omit_status_key(self) -> None:
-        env = {"SLURM_JOB_ID": "42", "SLURM_NNODES": "1"}
+        def ok_runner(command: list[str], **_: Any) -> subprocess.CompletedProcess:
+            return completed(command, stdout='{"host":"gpu-a","nics":[{"name":"mlx5_0","role":"fabric"}],"topo_collected":true}')
 
-        def runner(command: list[str], **_: Any) -> subprocess.CompletedProcess:
-            return completed(
-                command,
-                stdout='{"host":"gpu-a","nics":[{"name":"mlx5_0","role":"fabric"}],"topo_collected":true}',
-            )
-
-        payload = nic.build_check_payload(harness="slurm", env=env, runner=runner)
-
-        self.assertNotIn("nic_topology_status", payload)
+        healthy = nic.build_check_payload(harness="slurm", env={"SLURM_JOB_ID": "42", "SLURM_NNODES": "1"}, runner=ok_runner)
+        self.assertNotIn("nic_topology_status", healthy)
 
     def test_slurm_without_job_id_does_not_substitute_local_evidence(self) -> None:
         def runner(_command: list[str], **_: Any) -> subprocess.CompletedProcess:
@@ -290,24 +239,17 @@ class SlurmDispatchTests(unittest.TestCase):
         payload = nic.build_check_payload(harness="slurm", env={}, runner=runner)
         self.assertEqual(payload["nic_topology"], {})
 
+
 class K8sDispatchTests(unittest.TestCase):
-    def _fake_kubectl(self, exec_host: str = "driver-pod-xyz") -> Any:
-        nodes_json = json.dumps(
-            {
-                "items": [
-                    {"metadata": {"name": "gpu-1"}, "status": {"capacity": {"nvidia.com/gpu": "8"}}},
-                    {"metadata": {"name": "gpu-2"}, "status": {"capacity": {"nvidia.com/gpu": "8"}}},
-                    {"metadata": {"name": "cpu-1"}, "status": {"capacity": {}}},
-                ]
-            }
-        )
-        pods_json = json.dumps(
-            {
-                "items": [
-                    {"metadata": {"name": "nvidia-driver-daemonset-abcde"}, "status": {"phase": "Running"}},
-                ]
-            }
-        )
+    def _fake_kubectl(self) -> Any:
+        nodes_json = json.dumps({"items": [
+            {"metadata": {"name": "gpu-1"}, "status": {"capacity": {"nvidia.com/gpu": "8"}}},
+            {"metadata": {"name": "gpu-2"}, "status": {"capacity": {"nvidia.com/gpu": "8"}}},
+            {"metadata": {"name": "cpu-1"}, "status": {"capacity": {}}},
+        ]})
+        pods_json = json.dumps({"items": [
+            {"metadata": {"name": "nvidia-driver-daemonset-abcde"}, "status": {"phase": "Running"}},
+        ]})
 
         def runner(command: list[str], **_: Any) -> subprocess.CompletedProcess:
             self.assertEqual(command[0], "kubectl")
@@ -321,29 +263,26 @@ class K8sDispatchTests(unittest.TestCase):
             if args[:2] == ["get", "pods"]:
                 return completed(command, stdout=pods_json)
             if args[0] == "exec":
-
                 self.assertIn("sh", args)
                 return completed(command, stdout=k8s_collector_output())
             raise AssertionError(f"unexpected kubectl call: {args}")
 
         return runner
 
-    def test_k8s_checks_each_gpu_node_via_driver_pod(self) -> None:
-        payload = nic.build_check_payload(harness="k8s", env={}, runner=self._fake_kubectl())
-        topo = payload["nic_topology"]
-
-        self.assertEqual(set(topo), {"gpu-1", "gpu-2"})
-        self.assertEqual(topo["gpu-1"][0]["role"], "fabric")
+    def test_k8s_checks_each_gpu_node_and_omits_healthy_status(self) -> None:
+        for env in ({}, {"CLUSTERMAX_AUDIT_K8S_NAMESPACE": "default"}):
+            with self.subTest(env=env):
+                payload = nic.build_check_payload(harness="k8s", env=env, runner=self._fake_kubectl())
+                self.assertEqual(set(payload["nic_topology"]), {"gpu-1", "gpu-2"})
+                self.assertEqual(payload["nic_topology"]["gpu-1"][0]["role"], "fabric")
+                self.assertNotIn("nic_topology_status", payload)
 
     def test_k8s_empty_topo_block_flags_host_and_keeps_fallback_roles(self) -> None:
-
-        no_topo = "\n".join(
-            [
-                "@@TOPO_BEGIN@@",
-                "@@TOPO_END@@",
-                "@@HCA@@\tmlx5_0\t400 Gb/sec (4X NDR)\tInfiniBand\t4: ACTIVE",
-            ]
-        ) + "\n"
+        no_topo = "\n".join([
+            "@@TOPO_BEGIN@@",
+            "@@TOPO_END@@",
+            "@@HCA@@\tmlx5_0\t400 Gb/sec (4X NDR)\tInfiniBand\t4: ACTIVE",
+        ]) + "\n"
 
         def runner(command: list[str], **_: Any) -> subprocess.CompletedProcess:
             args = command[1:]
@@ -370,32 +309,19 @@ class K8sDispatchTests(unittest.TestCase):
         )
         self.assertIn("gpu-1 (no output)", stderr.getvalue())
 
-    def test_k8s_healthy_topo_omits_status_key(self) -> None:
-        payload = nic.build_check_payload(harness="k8s", env={}, runner=self._fake_kubectl())
-
-        self.assertNotIn("nic_topology_status", payload)
-
     def test_k8s_uses_privileged_device_plugin_with_host_root(self) -> None:
-        pods = {
-            "items": [
-                {
-                    "metadata": {"name": "nvidia-device-plugin-daemonset-abcde"},
-                    "status": {"phase": "Running"},
-                    "spec": {
-                        "volumes": [{"name": "host-root", "hostPath": {"path": "/"}}],
-                        "containers": [
-                            {
-                                "name": "nvidia-device-plugin",
-                                "securityContext": {"privileged": True},
-                                "volumeMounts": [
-                                    {"name": "host-root", "mountPath": "/host"}
-                                ],
-                            }
-                        ],
-                    },
-                }
-            ]
-        }
+        pods = {"items": [{
+            "metadata": {"name": "nvidia-device-plugin-daemonset-abcde"},
+            "status": {"phase": "Running"},
+            "spec": {
+                "volumes": [{"name": "host-root", "hostPath": {"path": "/"}}],
+                "containers": [{
+                    "name": "nvidia-device-plugin",
+                    "securityContext": {"privileged": True},
+                    "volumeMounts": [{"name": "host-root", "mountPath": "/host"}],
+                }],
+            },
+        }]}
         commands: list[list[str]] = []
 
         def runner(command: list[str], **_: Any) -> subprocess.CompletedProcess:
@@ -404,10 +330,7 @@ class K8sDispatchTests(unittest.TestCase):
                 return completed(command, stdout=json.dumps(pods))
             return completed(command, stdout=k8s_collector_output())
 
-        record, error = nic.run_k8s_node_check(
-            "example-nvidia-gpu-operator", "gpu-1", runner=runner
-        )
-
+        record, error = nic.run_k8s_node_check("example-nvidia-gpu-operator", "gpu-1", runner=runner)
         self.assertIsNone(error)
         self.assertEqual(record["host"], "gpu-1")
         exec_command = commands[-1]
@@ -442,32 +365,29 @@ class K8sDispatchTests(unittest.TestCase):
         payload = nic.build_check_payload(harness="k8s", env=env, runner=runner)
         self.assertEqual(set(payload["nic_topology"]), {"gpu-1"})
 
-    def test_k8s_gpu_operator_namespace_is_independent_of_audit_check_namespace(self) -> None:
-        env = {"CLUSTERMAX_AUDIT_K8S_NAMESPACE": "default"}
-        payload = nic.build_check_payload(harness="k8s", env=env, runner=self._fake_kubectl())
-        self.assertEqual(set(payload["nic_topology"]), {"gpu-1", "gpu-2"})
-
-
-
 
 SYNTHETIC_TOPO_LABELS = ["GPU0", "GPU1", "NIC0", "NIC1", "NIC2"]
 SYNTHETIC_NODE_TOPO = "\n".join(
     ["\t" + "\t".join(SYNTHETIC_TOPO_LABELS)]
-    + [
-        row + "\t" + "\t".join("X" if row == col else "SYS" for col in SYNTHETIC_TOPO_LABELS)
-        for row in SYNTHETIC_TOPO_LABELS
-    ]
+    + [row + "\t" + "\t".join("X" if row == col else "SYS" for col in SYNTHETIC_TOPO_LABELS) for row in SYNTHETIC_TOPO_LABELS]
     + ["NIC Legend:"]
     + [f"  NIC{i}: mlx5_{i}" for i in range(3)]
 )
+HGX_CLOSE_TOPO = "\n".join([
+    "\tGPU0\tNIC0\tNIC1",
+    "GPU0\t X \tPIX\tSYS",
+    "NIC0\tPIX\t X \tSYS",
+    "NIC1\tSYS\tSYS\t X ",
+    "NIC Legend:",
+    "  NIC0: mlx5_0",
+    "  NIC1: mlx5_9",
+])
 
-class FabricAffinityFallbackTests(unittest.TestCase):
 
-    def roles(self, classified: list) -> dict:
-        return {n["name"]: n["role"] for n in classified}
-
-    def test_synthetic_ib_promotes_top_rate_group(self) -> None:
-        classified = nic.classify_nics(
+@pytest.mark.parametrize(
+    ("topo", "hcas", "expected_roles", "reason_checks"),
+    [
+        (
             SYNTHETIC_NODE_TOPO,
             [
                 ("mlx5_0", 200.0, "InfiniBand", "ACTIVE"),
@@ -475,20 +395,10 @@ class FabricAffinityFallbackTests(unittest.TestCase):
                 ("mlx5_2", 200.0, "InfiniBand", "ACTIVE"),
                 ("mlx5_bond_0", 100.0, "Ethernet", "ACTIVE"),
             ],
-            [],
-        )
-
-        roles = self.roles(classified)
-        self.assertEqual(
-            {roles[f"mlx5_{i}"] for i in range(3)}, {"fabric"}
-        )
-        self.assertEqual(roles["mlx5_bond_0"], "storage")
-        by_name = {n["name"]: n for n in classified}
-        self.assertIn("no GPU-affinity signal", by_name["mlx5_0"]["reason"])
-        self.assertIn("200 Gb/s", by_name["mlx5_0"]["reason"])
-
-    def test_rail_named_roce_vfs_promote_and_storage_stays(self) -> None:
-        classified = nic.classify_nics(
+            {"mlx5_0": "fabric", "mlx5_1": "fabric", "mlx5_2": "fabric", "mlx5_bond_0": "storage"},
+            {"mlx5_0": ["no GPU-affinity signal", "200 Gb/s"]},
+        ),
+        (
             SYNTHETIC_NODE_TOPO,
             [
                 ("synthetic_rail0", 200.0, "Ethernet", "ACTIVE"),
@@ -496,88 +406,48 @@ class FabricAffinityFallbackTests(unittest.TestCase):
                 ("mlx5_8", 200.0, "Ethernet", "ACTIVE"),
                 ("mlx5_bond_0", 200.0, "Ethernet", "ACTIVE"),
             ],
-            [],
-        )
-
-        roles = self.roles(classified)
-        self.assertEqual(
-            {roles[f"synthetic_rail{i}"] for i in range(2)}, {"fabric"}
-        )
-        self.assertEqual(roles["mlx5_8"], "storage")
-        self.assertEqual(roles["mlx5_bond_0"], "storage")
-
-    def test_down_rail_pfs_stay_unpromoted_behind_active_vfs(self) -> None:
-        classified = nic.classify_nics(
+            {"synthetic_rail0": "fabric", "synthetic_rail1": "fabric", "mlx5_8": "storage", "mlx5_bond_0": "storage"},
+            {},
+        ),
+        (
             SYNTHETIC_NODE_TOPO,
-            [
-                ("synthetic_rail0", 100.0, "Ethernet", "DOWN"),
-                ("synthetic_vf_rail0", 100.0, "Ethernet", "ACTIVE"),
-            ],
-            [],
-        )
-
-        roles = self.roles(classified)
-        self.assertEqual(roles["synthetic_vf_rail0"], "fabric")
-        self.assertEqual(roles["synthetic_rail0"], "storage")
-
-    def test_single_ib_hca_never_promotes(self) -> None:
-
-        classified = nic.classify_nics(
+            [("synthetic_rail0", 100.0, "Ethernet", "DOWN"), ("synthetic_vf_rail0", 100.0, "Ethernet", "ACTIVE")],
+            {"synthetic_vf_rail0": "fabric", "synthetic_rail0": "storage"},
+            {},
+        ),
+        (SYNTHETIC_NODE_TOPO, [("mlx5_0", 400.0, "InfiniBand", "ACTIVE")], {"mlx5_0": "storage"}, {}),
+        (
             SYNTHETIC_NODE_TOPO,
-            [("mlx5_0", 400.0, "InfiniBand", "ACTIVE")],
-            [],
-        )
-        self.assertEqual(classified[0]["role"], "storage")
-
-    def test_low_rate_rdma_ethernet_never_promotes(self) -> None:
-        classified = nic.classify_nics(
-            SYNTHETIC_NODE_TOPO,
-            [
-                ("synthetic_eth0", 100.0, "Ethernet", "ACTIVE"),
-                ("synthetic_eth1", 100.0, "Ethernet", "ACTIVE"),
-            ],
-            [],
-        )
-        self.assertEqual({n["role"] for n in classified}, {"storage"})
-
-    def test_hgx_close_affinity_disables_fallback(self) -> None:
-
-        topo = "\n".join(
-            [
-                "\tGPU0\tNIC0\tNIC1",
-                "GPU0\t X \tPIX\tSYS",
-                "NIC0\tPIX\t X \tSYS",
-                "NIC1\tSYS\tSYS\t X ",
-                "NIC Legend:",
-                "  NIC0: mlx5_0",
-                "  NIC1: mlx5_9",
-            ]
-        )
-        classified = nic.classify_nics(
-            topo,
-            [
-                ("mlx5_0", 800.0, "InfiniBand", "ACTIVE"),
-                ("mlx5_9", 800.0, "InfiniBand", "ACTIVE"),
-            ],
-            [],
-        )
-        roles = self.roles(classified)
-        self.assertEqual(roles["mlx5_0"], "fabric")
-        self.assertEqual(roles["mlx5_9"], "storage")
-        by_name = {n["name"]: n for n in classified}
-        self.assertEqual(by_name["mlx5_0"]["reason"], "PIX, PXB, or PHB to >=1 GPU")
-
-    def test_topo_failure_still_recovers_fabric_roles(self) -> None:
-
-        classified = nic.classify_nics(
+            [("synthetic_eth0", 100.0, "Ethernet", "ACTIVE"), ("synthetic_eth1", 100.0, "Ethernet", "ACTIVE")],
+            {"synthetic_eth0": "storage", "synthetic_eth1": "storage"},
+            {},
+        ),
+        (
+            HGX_CLOSE_TOPO,
+            [("mlx5_0", 800.0, "InfiniBand", "ACTIVE"), ("mlx5_9", 800.0, "InfiniBand", "ACTIVE")],
+            {"mlx5_0": "fabric", "mlx5_9": "storage"},
+            {"mlx5_0": ["PIX, PXB, or PHB to >=1 GPU"]},
+        ),
+        (
             "",
-            [
-                ("mlx5_0", 800.0, "InfiniBand", "ACTIVE"),
-                ("mlx5_1", 800.0, "InfiniBand", "ACTIVE"),
-            ],
-            [],
-        )
-        self.assertEqual({n["role"] for n in classified}, {"fabric"})
+            [("mlx5_0", 800.0, "InfiniBand", "ACTIVE"), ("mlx5_1", 800.0, "InfiniBand", "ACTIVE")],
+            {"mlx5_0": "fabric", "mlx5_1": "fabric"},
+            {},
+        ),
+    ],
+    ids=[
+        "ib-top-rate-group", "rail-named-roce-vfs", "down-pf-behind-active-vf",
+        "single-ib-hca", "low-rate-roce", "close-affinity-disables-fallback", "empty-topo-recovers-ib",
+    ],
+)
+def test_fabric_affinity_fallback(topo, hcas, expected_roles, reason_checks):
+    classified = nic.classify_nics(topo, hcas, [])
+    by_name = {n["name"]: n for n in classified}
+    assert {name: n["role"] for name, n in by_name.items()} == expected_roles
+    for name, substrings in reason_checks.items():
+        for substring in substrings:
+            assert substring in by_name[name]["reason"]
+
 
 class PeerRecoveryTests(unittest.TestCase):
     def test_down_infiniBand_rail_keeps_fabric_role_from_peer_workers(self) -> None:
@@ -589,9 +459,7 @@ class PeerRecoveryTests(unittest.TestCase):
             {"host": "p3", "nics": [active]},
             {"host": "p4", "nics": [active]},
         ]
-
         result = nic.aggregate(records)
-
         self.assertEqual(result["p1"][0]["role"], "fabric")
         self.assertEqual(result["p1"][0]["state"], "DOWN")
         self.assertIn("3 peer GPU workers", result["p1"][0]["reason"])
@@ -601,14 +469,10 @@ class PeerRecoveryTests(unittest.TestCase):
         down = {"name": "mlx5_8", "layer": "InfiniBand", "state": "DOWN", "role": "frontend"}
         active = {"name": "mlx5_8", "layer": "InfiniBand", "state": "ACTIVE", "role": "fabric"}
         ethernet = {"name": "mlx5_8", "layer": "Ethernet", "state": "DOWN", "role": "frontend"}
-        records = [
-            {"host": "p1", "nics": [down, ethernet]},
-            {"host": "p2", "nics": [active]},
-        ]
-
+        records = [{"host": "p1", "nics": [down, ethernet]}, {"host": "p2", "nics": [active]}]
         result = nic.aggregate(records)
-
         self.assertEqual([item["role"] for item in result["p1"]], ["frontend", "frontend"])
+
 
 def test_slurm_ships_source_without_requiring_the_controller_path():
     calls = []
@@ -629,35 +493,20 @@ def test_slurm_ships_source_without_requiring_the_controller_path():
 
 class K8sAmdInventoryTests(unittest.TestCase):
     def test_k8s_uses_amd_device_plugin_for_ionic_inventory(self) -> None:
-        nodes = {
-            "items": [
-                {
-                    "metadata": {
-                        "name": "mi355-worker",
-                        "labels": {
-                            "amd.com/gpu.product-name": "AMD_Instinct_MI355_OAM"
-                        },
-                    },
-                    "status": {"capacity": {"amd.com/gpu": "8"}},
-                }
-            ]
-        }
-        pods = {
-            "items": [
-                {
-                    "metadata": {"name": "amd-device-plugin-abcde"},
-                    "spec": {"containers": [{"name": "device-plugin", "securityContext": {"privileged": True}}]},
-                    "status": {"phase": "Running"},
-                }
-            ]
-        }
-        collector = "\n".join(
-            [
-                "@@TOPO_BEGIN@@",
-                "@@TOPO_END@@",
-                "@@HCA@@\trdma0\t400 Gb/sec (4X NDR)\tEthernet\t4: ACTIVE",
-            ]
-        )
+        nodes = {"items": [{
+            "metadata": {"name": "mi355-worker", "labels": {"amd.com/gpu.product-name": "AMD_Instinct_MI355_OAM"}},
+            "status": {"capacity": {"amd.com/gpu": "8"}},
+        }]}
+        pods = {"items": [{
+            "metadata": {"name": "amd-device-plugin-abcde"},
+            "spec": {"containers": [{"name": "device-plugin", "securityContext": {"privileged": True}}]},
+            "status": {"phase": "Running"},
+        }]}
+        collector = "\n".join([
+            "@@TOPO_BEGIN@@",
+            "@@TOPO_END@@",
+            "@@HCA@@\trdma0\t400 Gb/sec (4X NDR)\tEthernet\t4: ACTIVE",
+        ])
 
         def runner(command: list[str], **_: Any) -> subprocess.CompletedProcess:
             args = command[1:]
@@ -666,9 +515,7 @@ class K8sAmdInventoryTests(unittest.TestCase):
             if args[:2] == ["get", "namespaces"]:
                 return completed(command, returncode=1)
             if args[:2] == ["get", "namespace"]:
-                return completed(
-                    command, returncode=0 if args[2] == "kube-amd-gpu" else 1
-                )
+                return completed(command, returncode=0 if args[2] == "kube-amd-gpu" else 1)
             if args[:2] == ["get", "pods"]:
                 return completed(command, stdout=json.dumps(pods))
             if args[0] == "exec":
@@ -678,15 +525,13 @@ class K8sAmdInventoryTests(unittest.TestCase):
             raise AssertionError(f"unexpected kubectl call: {args}")
 
         payload = nic.build_check_payload(harness="k8s", env={}, runner=runner)
-
         self.assertEqual(payload["nic_topology"]["mi355-worker"][0]["name"], "rdma0")
         self.assertEqual(payload["nic_topology"]["mi355-worker"][0]["role"], "storage")
 
 
 def vendor_completed(command, *, data=None, code=0, text=""):
-    return subprocess.CompletedProcess(
-        command, code, stdout=json.dumps(data) if data is not None else text, stderr=""
-    )
+    return completed(command, returncode=code, stdout=json.dumps(data) if data is not None else text)
+
 
 @pytest.mark.parametrize("namespace", ["amd-gpu-operator", "synthetic-gpu-operator", "synthetic-nvidia-gpu"])
 def test_namespace_discovery_reaches_standard_and_custom_operator_names(namespace):
@@ -705,6 +550,7 @@ def test_namespace_discovery_reaches_standard_and_custom_operator_names(namespac
     if namespace.startswith("synthetic-"):
         assert ["get", "namespaces", "-o", "json"] in calls
 
+
 @pytest.mark.parametrize("reply", ["not-json", "[]", '{"items":null}', '{"items":[null,{}]}'])
 def test_unusable_namespace_inventory_retains_generic_fallback(reply):
     def runner(command, **kwargs):
@@ -713,6 +559,7 @@ def test_unusable_namespace_inventory_retains_generic_fallback(reply):
         return vendor_completed(command, code=0 if command[-1] == "gpu" else 1)
 
     assert nic.k8s_gpu_namespace(env={}, runner=runner) == "gpu"
+
 
 @pytest.mark.parametrize("vendor", ["amd", "nvidia"])
 def test_shipped_collector_only_runs_nvidia_topology_for_nvidia(tmp_path, vendor):
@@ -728,6 +575,7 @@ def test_shipped_collector_only_runs_nvidia_topology_for_nvidia(tmp_path, vendor
     )
     assert marker.exists() == (vendor == "nvidia")
     assert ("synthetic topology" in result.stdout) == (vendor == "nvidia")
+
 
 @pytest.mark.parametrize("vendors", [("amd",), ("nvidia", "amd")])
 def test_amd_inventory_does_not_become_a_topology_failure_or_nvlink_proof(vendors, capsys):
@@ -771,9 +619,8 @@ def test_amd_inventory_does_not_become_a_topology_failure_or_nvlink_proof(vendor
     }
     assert payload["nvlink_topology"]["coverageComplete"] == ("nvidia" in vendors)
     if "nvidia" in vendors:
-        assert payload["nvlink_topology"]["hosts"]["synthetic-nvidia"] == {
-            "checked": True, "exposed": True,
-        }
+        assert payload["nvlink_topology"]["hosts"]["synthetic-nvidia"] == {"checked": True, "exposed": True}
+
 
 @pytest.mark.parametrize(
     "nvidia_namespace,amd_namespace,list_allowed",
@@ -844,6 +691,7 @@ def test_mixed_vendor_namespace_selection_without_a_shared_override(
         assert len(errors) == 1
         assert "synthetic-amd: no running amd" in errors[0]
 
+
 @pytest.mark.parametrize(
     "vendor,pod",
     [
@@ -857,21 +705,13 @@ def test_pods_for_a_different_gpu_vendor_cannot_satisfy_the_check(vendor, pod):
         assert command[1:3] == ["get", "pods"]
         return vendor_completed(command, data={"items": [{
             "metadata": {"name": pod},
-            "spec": {"containers": [{
-                "name": "synthetic-plugin", "securityContext": {"privileged": True},
-            }]},
+            "spec": {"containers": [{"name": "synthetic-plugin", "securityContext": {"privileged": True}}]},
             "status": {"phase": "Running"},
         }]})
 
-    record, error = nic.run_k8s_node_check(
-        "synthetic-shared", "synthetic-node", runner=runner, gpu_vendor=vendor,
-    )
+    record, error = nic.run_k8s_node_check("synthetic-shared", "synthetic-node", runner=runner, gpu_vendor=vendor)
     assert record is None
     assert "no running GPU Operator system pod" in error
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 def _fake_pci(root, devices):
@@ -886,8 +726,7 @@ TOPO_ONE_GPU = "\tGPU0\tCPU Affinity\tNUMA Affinity\nGPU0\t X \t0-47\t0\n"
 
 
 def test_host_gpu_visibility_flags_a_container_that_sees_one_of_four(tmp_path):
-    # Four GPUs on the host (one 3D controller), their audio functions, and an
-    # NVSwitch bridge that is not a GPU.
+    # Four GPUs (including 3D controller), audio functions, and an NVSwitch bridge.
     _fake_pci(tmp_path, {
         "0000:aa:00.0": ("0x10de", "0x030000"), "0000:aa:00.1": ("0x10de", "0x040300"),
         "0000:ab:00.0": ("0x10de", "0x030000"), "0000:ac:00.0": ("0x10de", "0x030200"),

@@ -3,25 +3,14 @@
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 
-SCRIPT_DIR = (
-    Path(__file__).resolve().parents[2]
-    / "cmax" / "scripts" / "1-audit"
-)
-
+import bashtest
 import pytest
 
-AUDIT_DIR = Path(__file__).resolve().parent
-WORKLOAD = SCRIPT_DIR
-sys.path.insert(0, str(AUDIT_DIR))
-import bashtest
-
+WORKLOAD = Path(__file__).resolve().parents[2] / "cmax" / "scripts" / "1-audit"
 COLLECTORS = ("cluster-audit-slurm.sh", "cluster-audit-standalone.sh")
-
 PRINT_STUBS = {"print_section": "", "print_info": "", "print_detail": "", "curl": "exit 7"}
-
 REPORT = (
     '\nprintf "prom=%s dcgm=%s node=%s grafana=%s head=%s worker=%s\\n" '
     '"$PROMETHEUS_DETECTED" "$DCGM_EXPORTER_DETECTED" '
@@ -38,9 +27,7 @@ def detection_block(collector: str) -> str:
         else "if pgrep -x grafana"
     )
     return bashtest.extract_block(
-        WORKLOAD / collector,
-        "# Monitoring stack detection:",
-        end_anchor,
+        WORKLOAD / collector, "# Monitoring stack detection:", end_anchor
     )
 
 
@@ -50,8 +37,8 @@ def test_grafana_without_systemd_is_detected_via_comm_name(collector: str) -> No
         detection_block(collector) + REPORT,
         stubs={
             **PRINT_STUBS,
-            "ss": "exit 0",  # no listening sockets visible
-            "systemctl": "exit 1",  # no grafana-server unit
+            "ss": "exit 0",
+            "systemctl": "exit 1",
             "pgrep": '[[ "$1" == -x && "$2" == grafana ]] && exit 0\nexit 1',
         },
     )
@@ -63,72 +50,37 @@ def test_grafana_without_systemd_is_detected_via_comm_name(collector: str) -> No
 
 
 @pytest.mark.parametrize("collector", COLLECTORS)
-def test_nothing_running_detects_nothing(collector: str) -> None:
+@pytest.mark.parametrize(
+    ("ss_body", "slurm_expected", "standalone_expected"),
+    [
+        (
+            "exit 0",
+            "prom=unknown dcgm=unknown node=unknown grafana=unknown head=false worker=unknown",
+            "prom=false dcgm=false node=false grafana=false head=unknown worker=unknown",
+        ),
+        (
+            "cat <<'SS_EOF'\n"
+            "State Recv-Q Send-Q Local:Port Peer\n"
+            "LISTEN 0 128 0.0.0.0:9090 users\n"
+            "LISTEN 0 128 0.0.0.0:9400 users\n"
+            "LISTEN 0 128 127.0.0.1:3000 users\n"
+            "SS_EOF",
+            "prom=true dcgm=unknown node=unknown grafana=true head=true worker=unknown",
+            "prom=true dcgm=true node=false grafana=true head=unknown worker=unknown",
+        ),
+    ],
+    ids=["nothing-running", "listening-ports"],
+)
+def test_socket_based_monitoring_detection(
+    collector: str, ss_body: str, slurm_expected: str, standalone_expected: str
+) -> None:
     run = bashtest.run_bash(
         detection_block(collector) + REPORT,
-        stubs={
-            **PRINT_STUBS,
-            "ss": "exit 0",
-            "systemctl": "exit 1",
-            "pgrep": "exit 1",
-        },
+        stubs={**PRINT_STUBS, "ss": ss_body, "systemctl": "exit 1", "pgrep": "exit 1"},
     )
     assert run.returncode == 0, run.stderr
-    expected = (
-        "prom=unknown dcgm=unknown node=unknown grafana=unknown head=false worker=unknown"
-        if collector == "cluster-audit-slurm.sh"
-        else "prom=false dcgm=false node=false grafana=false head=unknown worker=unknown"
-    )
+    expected = slurm_expected if collector == "cluster-audit-slurm.sh" else standalone_expected
     assert run.stdout.strip() == expected
-
-
-@pytest.mark.parametrize("collector", COLLECTORS)
-def test_listening_ports_detect_visible_monitoring_services(collector: str) -> None:
-    listing = (
-        "State Recv-Q Send-Q Local:Port Peer\n"
-        "LISTEN 0 128 0.0.0.0:9090 users\n"
-        "LISTEN 0 128 0.0.0.0:9400 users\n"
-        "LISTEN 0 128 127.0.0.1:3000 users\n"
-    )
-    run = bashtest.run_bash(
-        detection_block(collector) + REPORT,
-        stubs={
-            **PRINT_STUBS,
-            "ss": f"cat <<'SS_EOF'\n{listing}SS_EOF",
-            "systemctl": "exit 1",
-            "pgrep": "exit 1",
-        },
-    )
-    assert run.returncode == 0, run.stderr
-    expected = (
-        "prom=true dcgm=unknown node=unknown grafana=true head=true worker=unknown"
-        if collector == "cluster-audit-slurm.sh"
-        else "prom=true dcgm=true node=false grafana=true head=unknown worker=unknown"
-    )
-    assert run.stdout.strip() == expected
-
-
-def run_slurm_worker_detection(
-    scope: str, dcgm: str, node: str, grafana: str
-) -> tuple[str, ...]:
-    setup = f"""WORKER_CHECK_OK=true
-WORKER_MONITORING_CHECK_OK=true
-WORKER_CONTAINER_RUNTIME_SCOPE={scope}
-WORKER_DCGM_EXPORTER_DETECTED={dcgm}
-WORKER_NODE_EXPORTER_DETECTED={node}
-WORKER_GRAFANA_DETECTED={grafana}
-"""
-    run = bashtest.run_bash(
-        setup + detection_block("cluster-audit-slurm.sh") + REPORT,
-        stubs={
-            **PRINT_STUBS,
-            "ss": "exit 0",
-            "systemctl": "exit 1",
-            "pgrep": "exit 1",
-        },
-    )
-    assert run.returncode == 0, run.stderr
-    return tuple(part.split("=", 1)[1] for part in run.stdout.split())
 
 
 @pytest.mark.parametrize(
@@ -142,7 +94,19 @@ WORKER_GRAFANA_DETECTED={grafana}
 def test_slurm_worker_scope_controls_monitoring_status(
     scope: str, dcgm: str, node: str, grafana: str, expected: tuple[str, ...]
 ) -> None:
-    assert run_slurm_worker_detection(scope, dcgm, node, grafana) == expected
+    setup = (
+        f"WORKER_CHECK_OK=true\nWORKER_MONITORING_CHECK_OK=true\n"
+        f"WORKER_CONTAINER_RUNTIME_SCOPE={scope}\n"
+        f"WORKER_DCGM_EXPORTER_DETECTED={dcgm}\n"
+        f"WORKER_NODE_EXPORTER_DETECTED={node}\n"
+        f"WORKER_GRAFANA_DETECTED={grafana}\n"
+    )
+    run = bashtest.run_bash(
+        setup + detection_block("cluster-audit-slurm.sh") + REPORT,
+        stubs={**PRINT_STUBS, "ss": "exit 0", "systemctl": "exit 1", "pgrep": "exit 1"},
+    )
+    assert run.returncode == 0, run.stderr
+    assert tuple(part.split("=", 1)[1] for part in run.stdout.split()) == expected
 
 
 def test_slurm_reports_one_status_for_each_detected_exporter() -> None:
@@ -178,8 +142,7 @@ def run_worker_monitoring(ss_body: str, pgrep_body: str = "exit 1") -> bashtest.
         'echo "WORKER_GRAFANA_DETECTED=${WORKER_GRAFANA_DETECTED}"',
     )
     run = bashtest.run_bash(
-        block,
-        stubs={"ss": ss_body, "systemctl": "exit 1", "pgrep": pgrep_body},
+        block, stubs={"ss": ss_body, "systemctl": "exit 1", "pgrep": pgrep_body}
     )
     assert run.returncode == 0, run.stderr
     return run
@@ -209,14 +172,12 @@ def test_worker_grafana_process_requires_an_exact_comm_name() -> None:
         "exit 1",
         '[[ "$2" == "grafana|grafana-server" ]] && exit 0\nexit 1',
     )
-
     assert "WORKER_GRAFANA_DETECTED=false" in run.stdout
     assert ["-x", "grafana"] in run.calls("pgrep")
     assert ["-x", "grafana-server"] in run.calls("pgrep")
 
 
 COMMON = WORKLOAD / "audit-common.sh"
-
 EVIDENCE_SOURCE = (
     bashtest.extract_block(
         COMMON,
@@ -227,11 +188,7 @@ EVIDENCE_SOURCE = (
     + bashtest.extract_function(COMMON, "_cmax_json_array_body")
     + bashtest.extract_function(COMMON, "collect_monitoring_evidence")
 )
-
-EVIDENCE_REPORT = (
-    '\nprintf "endpoints=[%s] platforms=[%s]\\n" '
-    '"$MONITORING_ENDPOINTS" "$MONITORING_PLATFORMS"'
-)
+EVIDENCE_REPORT = '\nprintf "endpoints=[%s] platforms=[%s]\\n" "$MONITORING_ENDPOINTS" "$MONITORING_PLATFORMS"'
 
 
 def run_evidence(listening: str, pgrep_body: str = "exit 1") -> bashtest.BashRun:
@@ -243,68 +200,47 @@ def run_evidence(listening: str, pgrep_body: str = "exit 1") -> bashtest.BashRun
     )
 
 
-class TestMonitoringEvidence:
-    def test_query_ports_are_recorded_as_checkable_addresses(self) -> None:
-        run = run_evidence("0.0.0.0:9090\n127.0.0.1:3000\n")
-        assert run.returncode == 0, run.stderr
-        assert '"127.0.0.1:9090"' in run.stdout
-        assert '"127.0.0.1:3000"' in run.stdout
-        assert '"prometheus"' in run.stdout
-        assert '"grafana"' in run.stdout
-
-    def test_exporter_ports_are_platform_evidence_and_never_endpoints(self) -> None:
-        run = run_evidence("0.0.0.0:9400\n0.0.0.0:9100\n")
-        assert run.returncode == 0, run.stderr
-        assert "endpoints=[]" in run.stdout
-        assert '"dcgm-exporter"' in run.stdout
-        assert '"node-exporter"' in run.stdout
-
-    def test_full_ss_rows_parse_and_the_peer_column_is_ignored(self) -> None:
-        listing = (
+@pytest.mark.parametrize(
+    ("listening", "pgrep_body", "expected_endpoints", "expected_platforms"),
+    [
+        ("0.0.0.0:9090\n127.0.0.1:3000\n", "exit 1", ["127.0.0.1:9090", "127.0.0.1:3000"], ["prometheus", "grafana"]),
+        ("0.0.0.0:9400\n0.0.0.0:9100\n", "exit 1", [], ["dcgm-exporter", "node-exporter"]),
+        (
             "State Recv-Q Send-Q Local Address:Port Peer Address:Port\n"
-            "LISTEN 0 128 10.0.0.5:9090 0.0.0.0:*\n"
-        )
-        run = run_evidence(listing)
-        assert run.returncode == 0, run.stderr
-        assert 'endpoints=["10.0.0.5:9090"]' in run.stdout
-
-    def test_repeated_addresses_are_recorded_once(self) -> None:
-        run = run_evidence("0.0.0.0:9090\n*:9090\n[::]:9090\n")
-        assert run.returncode == 0, run.stderr
-        assert 'endpoints=["127.0.0.1:9090"]' in run.stdout
-        assert 'platforms=["prometheus"]' in run.stdout
-
-    def test_process_only_backend_is_recorded_as_a_platform(self) -> None:
-        run = run_evidence("", pgrep_body='[[ "$2" == grafana* ]] && exit 0\nexit 1')
-        assert run.returncode == 0, run.stderr
-        assert 'platforms=["grafana"]' in run.stdout
-
-    def test_build_suffixed_and_truncated_binaries_are_matched(self) -> None:
-        pgrep = (
-            'name="$2"\n'
-            'printf "%s\\n" victoria-metric vmselect-prod '
-            '| grep -qE "^${name}$" && exit 0\n'
-            "exit 1"
-        )
-        run = run_evidence("", pgrep_body=pgrep)
-        assert run.returncode == 0, run.stderr
-        assert '"victoriametrics"' in run.stdout
-        assert '"vmselect"' in run.stdout
-
-    def test_a_truncated_exporter_name_is_not_matched(self) -> None:
-        pgrep = (
-            'name="$2"\n'
-            'printf "%s\\n" prometheus-node | grep -qE "^${name}$" && exit 0\n'
-            "exit 1"
-        )
-        run = run_evidence("", pgrep_body=pgrep)
-        assert run.returncode == 0, run.stderr
-        assert run.stdout.strip() == "endpoints=[] platforms=[]"
-
-    def test_nothing_listening_records_nothing(self) -> None:
-        run = run_evidence("")
-        assert run.returncode == 0, run.stderr
-        assert run.stdout.strip() == "endpoints=[] platforms=[]"
+            "LISTEN 0 128 10.0.0.5:9090 0.0.0.0:*\n",
+            "exit 1",
+            ["10.0.0.5:9090"],
+            ["prometheus"],
+        ),
+        ("0.0.0.0:9090\n*:9090\n[::]:9090\n", "exit 1", ["127.0.0.1:9090"], ["prometheus"]),
+        ("", '[[ "$2" == grafana* ]] && exit 0\nexit 1', [], ["grafana"]),
+        (
+            "",
+            'name="$2"\nprintf "%s\\n" victoria-metric vmselect-prod | grep -qE "^${name}$" && exit 0\nexit 1',
+            [],
+            ["victoriametrics", "vmselect"],
+        ),
+        (
+            "",
+            'name="$2"\nprintf "%s\\n" prometheus-node | grep -qE "^${name}$" && exit 0\nexit 1',
+            [],
+            [],
+        ),
+        ("", "exit 1", [], []),
+    ],
+    ids=[
+        "query-ports", "exporter-ports", "full-ss-row", "dedup-wildcards",
+        "process-backend", "suffixed-and-truncated", "truncated-exporter", "empty",
+    ],
+)
+def test_collect_monitoring_evidence(
+    listening: str, pgrep_body: str, expected_endpoints: list[str], expected_platforms: list[str]
+) -> None:
+    run = run_evidence(listening, pgrep_body=pgrep_body)
+    assert run.returncode == 0, run.stderr
+    ep_json, plat_json = run.stdout.strip().removeprefix("endpoints=").split(" platforms=")
+    assert json.loads(ep_json) == expected_endpoints
+    assert json.loads(plat_json) == expected_platforms
 
 
 SERVICE_URL = "http://nvidia-dcgm-exporter.gpu-operator.svc:9400/metrics"
@@ -312,8 +248,13 @@ POD_RESOLV = "search slurm.svc.cluster.local svc.cluster.local cluster.local\nna
 HOST_RESOLV = "search example.internal\nnameserver 10.0.0.2\n"
 DCGM_METRICS = 'DCGM_FI_DEV_GPU_TEMP{gpu="0"} 41\n'
 
-def service_probe_block() -> str:
-    return (
+
+def run_service_probe(
+    tmp_path: Path, resolv: str, curl: str, env: dict[str, str] | None = None
+) -> bashtest.BashRun:
+    resolv_conf = tmp_path / "resolv.conf"
+    resolv_conf.write_text(resolv)
+    block = (
         EVIDENCE_SOURCE
         + bashtest.extract_function(COMMON, "worker_monitoring_addresses")
         + bashtest.extract_block(
@@ -322,14 +263,8 @@ def service_probe_block() -> str:
             "# Auto-remediation:",
         )
     )
-
-def run_service_probe(
-    tmp_path: Path, resolv: str, curl: str, env: dict[str, str] | None = None
-) -> bashtest.BashRun:
-    resolv_conf = tmp_path / "resolv.conf"
-    resolv_conf.write_text(resolv)
     return bashtest.run_bash(
-        service_probe_block() + REPORT + EVIDENCE_REPORT,
+        block + REPORT + EVIDENCE_REPORT,
         stubs={
             **PRINT_STUBS,
             "ss": 'printf "%b" "${SERVICE_TEST_LISTENING:-}"',
@@ -339,6 +274,7 @@ def run_service_probe(
         },
         env={"CLUSTERMAX_RESOLV_CONF": str(resolv_conf), **(env or {})},
     )
+
 
 def test_pod_head_node_detects_exporter_service(tmp_path: Path) -> None:
     run = run_service_probe(tmp_path, POD_RESOLV, f"printf '{DCGM_METRICS}'")
@@ -350,33 +286,34 @@ def test_pod_head_node_detects_exporter_service(tmp_path: Path) -> None:
     assert "endpoints=[]" in run.stdout
     assert sum("dcgm-exporter:" in call[0] for call in run.calls("print_info")) == 1
 
+
 @pytest.mark.parametrize(
-    "curl",
-    ["printf 'node_load1 0.5\\n'", "exit 7"],
-    ids=["not-dcgm-metrics", "unreachable"],
+    ("resolv", "curl", "env", "expected_dcgm", "expected_url"),
+    [
+        (POD_RESOLV, "printf 'node_load1 0.5\\n'", None, "unknown", SERVICE_URL),
+        (POD_RESOLV, "exit 7", None, "unknown", SERVICE_URL),
+        (HOST_RESOLV, f"printf '{DCGM_METRICS}'", None, "unknown", None),
+        (
+            HOST_RESOLV,
+            f"printf '{DCGM_METRICS}'",
+            {"CLUSTERMAX_DCGM_EXPORTER_URL": "http://dcgm-exporter.monitoring.svc:9400/metrics"},
+            "true",
+            "http://dcgm-exporter.monitoring.svc:9400/metrics",
+        ),
+    ],
+    ids=["not-dcgm-metrics", "unreachable", "bare-metal-skipped", "url-override"],
 )
-def test_service_without_dcgm_metrics_is_not_detected(tmp_path: Path, curl: str) -> None:
-    run = run_service_probe(tmp_path, POD_RESOLV, curl)
+def test_service_probe_conditions(
+    tmp_path: Path, resolv: str, curl: str, env: dict[str, str] | None,
+    expected_dcgm: str, expected_url: str | None,
+) -> None:
+    run = run_service_probe(tmp_path, resolv, curl, env=env)
     assert run.returncode == 0, run.stderr
-    assert "dcgm=unknown" in run.stdout
-
-def test_bare_metal_head_node_does_not_query_service(tmp_path: Path) -> None:
-    run = run_service_probe(tmp_path, HOST_RESOLV, f"printf '{DCGM_METRICS}'")
-    assert run.returncode == 0, run.stderr
-    assert "dcgm=unknown" in run.stdout
-    assert run.calls("curl") == []
-
-def test_exporter_url_override_is_queried(tmp_path: Path) -> None:
-    url = "http://dcgm-exporter.monitoring.svc:9400/metrics"
-    run = run_service_probe(
-        tmp_path,
-        HOST_RESOLV,
-        f"printf '{DCGM_METRICS}'",
-        env={"CLUSTERMAX_DCGM_EXPORTER_URL": url},
-    )
-    assert run.returncode == 0, run.stderr
-    assert "dcgm=true" in run.stdout
-    assert run.calls("curl")[0][-1] == url
+    assert f"dcgm={expected_dcgm}" in run.stdout
+    if expected_url is None:
+        assert run.calls("curl") == []
+    else:
+        assert run.calls("curl")[0][-1] == expected_url
 
 
 @pytest.mark.parametrize("exporter_listener", [False, True], ids=["append", "deduplicate"])
@@ -425,7 +362,7 @@ def test_service_evidence_combines_with_a_negative_worker_host_scan(
     assert f"dcgm={expected}" in run.stdout
 
 
-def test_worker_sockets_reach_controller_evidence_without_loopback_substitution():
+def test_worker_sockets_reach_controller_evidence_without_loopback_substitution() -> None:
     worker = bashtest.run_bash(
         bashtest.extract_block(WORKLOAD / "host-check.sh", "# --- Monitoring services ---", "# --- DCGM ---"),
         stubs={
@@ -456,7 +393,7 @@ LISTEN 0 128 [::1]:8481 [::]:*
     }
 
 
-def test_worker_ipv6_and_wildcard_scope():
+def test_worker_ipv6_and_wildcard_scope() -> None:
     run = bashtest.run_bash(
         bashtest.extract_function(COMMON, "worker_monitoring_addresses")
         + '\nworker_monitoring_addresses "$SOCKETS" gpu-worker',
