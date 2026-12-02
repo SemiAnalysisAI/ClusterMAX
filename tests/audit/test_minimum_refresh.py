@@ -973,9 +973,7 @@ class ExtractorTest(unittest.TestCase):
         self.assertEqual(rows["noble"]["linuxIpv4InetOptUafHwe6_17"]["status"], "needed")
 
     def test_shipped_table_has_ipv4_inet_opt_rows(self) -> None:
-        shipped = json.loads(
-            (Path(fr.__file__).resolve().parent / fr.DEFAULT_RELATIVE_PATH).read_text()
-        )
+        shipped = fr.load_table(Path(fr.__file__).resolve().parent / fr.DEFAULT_RELATIVE_PATH)
         for component in ("ubuntuJammy", "ubuntuNoble", "ubuntuResolute"):
             with self.subTest(component=component):
                 packages = shipped["components"][component]["packages"]
@@ -2684,9 +2682,9 @@ class PullRequestBodyTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             minimums = Path(temp) / "minimum-versions.json"
             if before is None:
-                before = {"schemaVersion": 1, "components": {"docker": {"minimum": "29.4.2"}}}
+                before = {"schemaVersion": 2, "components": {"docker": {"minimum": "29.4.2"}}}
             if after is None:
-                after = {"schemaVersion": 1, "components": {"docker": {"minimum": "29.4.3"}}}
+                after = {"schemaVersion": 2, "components": {"docker": {"minimum": "29.4.3"}}}
             minimums.write_text(json.dumps(after))
             (Path(temp) / "minimums-before.json").write_text(json.dumps(before))
             (Path(temp) / "new-bulletins.txt").write_text(report)
@@ -2738,7 +2736,7 @@ class PullRequestBodyTest(unittest.TestCase):
 
         def table(fixed: bool) -> dict:
             packages = {f"linuxIpv4InetOptUafFlavor{index}": row(index, fixed) for index in range(rows)}
-            return {"schemaVersion": 1, "components": {"ubuntuNoble": {"packages": packages}}}
+            return {"schemaVersion": 2, "components": {"ubuntuNoble": {"packages": packages}}}
 
         return table(False), table(released)
 
@@ -2759,9 +2757,9 @@ class PullRequestBodyTest(unittest.TestCase):
         self.assertNotIn("no minimum changed", body)
 
     def test_an_oversized_change_list_moves_to_the_job_summary(self) -> None:
-        before = {"schemaVersion": 1, "components": {"docker": {
+        before = {"schemaVersion": 2, "components": {"docker": {
             f"item{index}": "1" for index in range(3000)}}}
-        after = {"schemaVersion": 1, "components": {"docker": {
+        after = {"schemaVersion": 2, "components": {"docker": {
             f"item{index}": "2" * 20 for index in range(3000)}}}
         summary: list = []
         body = self.body(found="false", report="", before=before, after=after, summary=summary)

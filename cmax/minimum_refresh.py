@@ -62,6 +62,7 @@ import bz2
 import copy
 import difflib
 import hashlib
+import importlib.util
 import json
 import logging
 import os
@@ -83,7 +84,14 @@ from typing import Any, Iterator, Sequence
 
 from cmax import runtime_paths
 
-SCHEMA_VERSION = 1
+_reader_spec = importlib.util.spec_from_file_location(
+    "cmax_minimum_versions_reader",
+    Path(__file__).resolve().parent / runtime_paths.MINIMUMS_READER_RELATIVE,
+)
+reader = importlib.util.module_from_spec(_reader_spec)
+_reader_spec.loader.exec_module(reader)
+
+SCHEMA_VERSION = 2
 MAX_AGE_DAYS = 10
 GRACE_PERIOD_DAYS = 3
 
@@ -4380,7 +4388,7 @@ def verify(doc: dict, existing: dict | None = None) -> None:
 
 def serialize(doc: dict) -> str:
     """Render the table exactly as it is committed, so --check is a clean diff."""
-    return json.dumps(doc, indent=2, sort_keys=True) + "\n"
+    return json.dumps(reader.compact(doc), indent=2, sort_keys=True) + "\n"
 
 
 # ---------------------------------------------------------------------------
@@ -4598,7 +4606,7 @@ def default_minimums_path() -> Path | None:
 
 def load_table(path: Path) -> dict:
     try:
-        return json.loads(path.read_text())
+        return reader.expand(json.loads(path.read_text()))
     except FileNotFoundError as exc:
         raise MinimumRefreshError(f"minimum table is missing: {path}") from exc
     except json.JSONDecodeError as exc:

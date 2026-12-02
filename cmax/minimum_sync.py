@@ -81,7 +81,7 @@ DEFAULT_TIMEOUT = 15
 # 100 kB. A 4 MB limit accepts years of growth, and it stops a wrong address
 # from filling the cache directory.
 MAX_BYTES = 4 * 1024 * 1024
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 CACHE_FILE = "minimum-versions.json"
 STATE_FILE = "minimum-versions.http.json"
 # A failed fetch with a table in use that was last refreshed more than this many

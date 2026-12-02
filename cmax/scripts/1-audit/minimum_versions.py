@@ -18,13 +18,16 @@ checks and callable from the collector shell scripts:
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import os
+import re
 import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
+SCHEMA_VERSION = 2
 MINIMUMS_ENV = "CLUSTERMAX_MINIMUM_VERSIONS"
 DEFAULT_PATH = Path(__file__).resolve().parent / "minimum-versions.json"
 DEFAULT_MAX_AGE_DAYS = 10
@@ -62,12 +65,142 @@ def load(path: Path | None = None, *, refresh: bool = False) -> dict[str, Any]:
         raise MinimumDataError(f"minimum version table is missing: {target}") from exc
     except json.JSONDecodeError as exc:
         raise MinimumDataError(f"minimum version table is not valid JSON: {target}") from exc
-    if data.get("schemaVersion") != 1:
+    if data.get("schemaVersion") != SCHEMA_VERSION:
         raise MinimumDataError(
             f"unsupported minimum version schema version {data.get('schemaVersion')!r} in {target}"
         )
+    data = expand(data)
     if path is None:
         _CACHE = data
+    return data
+
+
+# Ubuntu kernel CVE groups are stored once per CVE under `kernelCves`, with a
+# `kernels` map from kernel source package to the fields of its row that the
+# package name and the group do not imply. `expand` rebuilds the per-kernel
+# `packages` rows that the graders read; `compact` is its inverse.
+KERNEL_GROUP_FIELDS = ("cve", "priority", "discovered", "relatedCves")
+UBUNTU_GA_KERNEL_FAMILY = {"jammy": "5.15", "noble": "6.8", "resolute": "7.0"}
+USN_FEED = "ubuntu-security-notice"
+USN_URL = "https://ubuntu.com/security/notices/{}.json"
+
+
+def kernel_identity(package: str, codename: str) -> tuple[str, list[str]] | None:
+    """`linux-aws-6.8` -> ("6.8", ["aws", "aws-64k"]); no suffix is the GA family."""
+    match = re.fullmatch(r"linux((?:-[a-z][a-z0-9]*)*)(?:-(\d+\.\d+))?", package)
+    family = match and (match.group(2) or UBUNTU_GA_KERNEL_FAMILY.get(codename))
+    if not family:
+        return None
+    tokens = [token for token in match.group(1).split("-") if token and token != "hwe"]
+    flavor = "-".join(tokens) or "generic"
+    return family, [flavor, f"{flavor}-64k"]
+
+
+def kernel_row_key(group: str, package: str) -> str:
+    """`linuxSctpSendall` + `linux-hwe-6.8` -> `linuxSctpSendallHwe6_8`."""
+    parts = [part for part in package.split("-")[1:] if part]
+    return group + "".join(
+        part.replace(".", "_") if part[0].isdigit() else part.capitalize() for part in parts
+    )
+
+
+def kernel_row(group: str, record: dict, package: str, entry: dict, codename: str) -> dict:
+    """Rebuild one per-kernel `packages` row from its compact entry."""
+    row: dict[str, Any] = {
+        "allowUnfixed": True, "fixed": "", "kernelGroup": group, "package": package,
+    }
+    identity = kernel_identity(package, codename)
+    if identity:
+        row["kernelFamily"], row["kernelFlavors"] = identity
+    row.update({key: record[key] for key in KERNEL_GROUP_FIELDS if key in record})
+    row.update(copy.deepcopy(entry))
+    fix = row.get("fixAvailability")
+    # A USN fix stores only its id and dates; the rest follows from the id.
+    if isinstance(fix, dict) and "id" in fix and "feed" not in fix:
+        fix = {"feed": USN_FEED, "url": USN_URL.format(fix["id"]), "version": row["fixed"], **fix}
+        row["fixAvailability"] = fix
+        row.setdefault("source", {"feed": fix["feed"], "id": fix["id"], "url": fix["url"]})
+        if "bulletinReleased" in fix:
+            row.setdefault("released", fix["bulletinReleased"])
+    return row
+
+
+def expand(data: dict[str, Any]) -> dict[str, Any]:
+    """Return the table with each `kernelCves` group as per-kernel `packages` rows."""
+    data = dict(data)
+    components = dict(data.get("components") or {})
+    for name, block in components.items():
+        if not isinstance(block, dict) or "kernelCves" not in block:
+            continue
+        block = dict(block)
+        groups = block.pop("kernelCves")
+        packages = dict(block.get("packages") or {})
+        codename = str(block.get("release") or "")
+        if not isinstance(groups, dict):
+            raise MinimumDataError(f"{name}.kernelCves is not an object")
+        for group, record in groups.items():
+            kernels = record.get("kernels") if isinstance(record, dict) else None
+            if not isinstance(kernels, dict):
+                raise MinimumDataError(f"{name}.kernelCves.{group} has no kernels")
+            for package, entry in kernels.items():
+                key = kernel_row_key(group, package)
+                if key in packages or not isinstance(entry, dict):
+                    raise MinimumDataError(f"{name}.kernelCves.{group}.kernels.{package} is invalid")
+                packages[key] = kernel_row(group, record, package, entry, codename)
+        block["packages"] = packages
+        components[name] = block
+    data["components"] = components
+    return data
+
+
+entry_missing = object()
+
+
+def _compact_entry(group: str, record: dict, row: dict, codename: str) -> dict | None:
+    package = row["package"]
+    base = kernel_row(group, record, package, {}, codename)
+    entry = {key: value for key, value in row.items() if base.get(key, entry_missing) != value}
+    fix = entry.get("fixAvailability")
+    if isinstance(fix, dict) and fix.get("feed") == USN_FEED:
+        short = {key: value for key, value in entry.items() if key not in ("source", "released")}
+        short["fixAvailability"] = {
+            key: value for key, value in fix.items() if key not in ("feed", "url", "version")
+        }
+        if kernel_row(group, record, package, short, codename) == row:
+            entry = short
+    return entry if kernel_row(group, record, package, entry, codename) == row else None
+
+
+def compact(data: dict[str, Any]) -> dict[str, Any]:
+    """Return the table with per-kernel rows stored once per CVE in `kernelCves`.
+
+    A row moves only when `expand` rebuilds it exactly; any other row stays in
+    `packages`, so the stored table always expands back to the same rows.
+    """
+    data = copy.deepcopy(data)
+    for block in (data.get("components") or {}).values():
+        packages = block.get("packages") if isinstance(block, dict) else None
+        if not isinstance(packages, dict):
+            continue
+        codename = str(block.get("release") or "")
+        groups: dict[str, dict] = {}
+        for key, row in list(packages.items()):
+            group = row.get("kernelGroup") if isinstance(row, dict) else None
+            if not isinstance(group, str) or not group or not isinstance(row.get("package"), str):
+                continue
+            if kernel_row_key(group, row["package"]) != key:
+                continue
+            record = groups.setdefault(
+                group, {**{field: row[field] for field in KERNEL_GROUP_FIELDS if field in row},
+                        "kernels": {}},
+            )
+            entry = _compact_entry(group, record, row, codename)
+            if entry is not None:
+                record["kernels"][row["package"]] = entry
+                del packages[key]
+        groups = {group: record for group, record in groups.items() if record["kernels"]}
+        if groups:
+            block["kernelCves"] = groups
     return data
 
 

@@ -140,7 +140,7 @@ def test_pci_sysfs_fallback_without_lspci(tmp_path, pci_id, complete):
 @pytest.mark.parametrize("version,expected", [("6.17.0-1020.20", "fail"), ("6.17.0-1021.21", "pass")])
 def test_fragnesia_nvidia_uses_source_minimum(version, expected, monkeypatch, tmp_path):
     table = tmp_path / "minimum.json"
-    table.write_text(json.dumps({"schemaVersion": 1, "components": {"ubuntuNoble": {
+    table.write_text(json.dumps({"schemaVersion": 2, "components": {"ubuntuNoble": {
         "packages": {"linuxFragnesiaNvidia617": {
             "cve": "CVE-2026-46300", "relatedCves": ["CVE-2026-43284", "CVE-2026-43500"],
             "fixed": "6.17.0-1021.21", "status": "released", "package": "linux-nvidia-6.17",
@@ -270,14 +270,14 @@ def test_network_probe_prefers_verified_host_root_over_driver_image():
 @pytest.mark.parametrize("offline", [True, False])
 def test_published_table_cannot_drop_new_release_checks(tmp_path, monkeypatch, offline):
     from cmax import minimum_sync
-    base = {"schemaVersion": 1, "generated": "2026-10-15T00:00:00Z", "components": {
+    base = {"schemaVersion": 2, "generated": "2026-10-15T00:00:00Z", "components": {
         "ubuntuNoble": {"packages": {"linuxBadEpollNvidia617": {"fixed": "6.17.0-1031.31"}}},
     }}
     installed = tmp_path / "installed.json"
     installed.write_text(json.dumps(base))
     fetched = tmp_path / "fetched.json"
     fetched.write_text(json.dumps({
-        "schemaVersion": 1, "generated": "2026-10-16T00:00:00Z",
+        "schemaVersion": 2, "generated": "2026-10-16T00:00:00Z",
         "components": {"ubuntuNoble": {"packages": {}}},
     }))
     monkeypatch.delenv(security.MINIMUMS_ENV, raising=False)

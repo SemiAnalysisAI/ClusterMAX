@@ -53,7 +53,7 @@ FIXTURE_ADVISORIES = {
 def minimum_table(generated: datetime, **components: dict) -> dict:
     """Build a minimal minimum table shaped like the generated one."""
     return {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "generated": generated.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "gracePeriodDays": 3,
         "maxAgeDays": 10,

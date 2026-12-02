@@ -22,7 +22,8 @@ The published copy is the committed table plus two top-level stamps:
 Every component block is copied byte for byte. The command line and the
 website ignore keys they do not read.
 
-The script is standard library only.
+The script is standard library only. It reads the table through
+`minimum_versions.expand`, so revisions in either schema compare equal.
 
 Usage::
 
@@ -45,8 +46,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "cmax/scripts/1-audit"))
+from minimum_versions import expand  # noqa: E402
+
 OUTPUT_FILE = "minimum-versions.json"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 # Each kind keeps its minimums under its own key. Name the metadata keys
 # instead, so a new kind with a new value key needs no edit here. This list
@@ -83,6 +87,7 @@ def format_stamp(value: datetime) -> str:
 
 def minimums(table: dict[str, Any]) -> dict[str, Any]:
     """Return the minimum values alone, without metadata and timestamps."""
+    table = expand(table)
     return {
         name: {key: value for key, value in block.items() if key not in METADATA_KEYS}
         for name, block in (table.get("components") or {}).items()

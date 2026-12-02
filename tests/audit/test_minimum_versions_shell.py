@@ -22,6 +22,14 @@ MINIMUMS_READER = WORKLOAD / "minimum_versions.py"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bashtest  # noqa: E402
 
+sys.path.insert(0, str(WORKLOAD))
+from minimum_versions import expand  # noqa: E402
+
+
+def shipped_table() -> dict:
+    """The shipped table with kernel CVE groups expanded into graded rows."""
+    return expand(json.loads((WORKLOAD / "minimum-versions.json").read_text()))
+
 FRAGNESIA_BLOCK = bashtest.extract_block(
     HOST_CHECK,
     "# Ubuntu's CVE-2026-46300 (Fragnesia) Noble 6.8 fixed package carries a minimum",
@@ -184,7 +192,7 @@ def minimum_table(
             "feed": "ubuntu-security-notice",
         }
     return {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "generated": "2026-07-30T00:00:00Z",
         "gracePeriodDays": 3,
         "maxAgeDays": 10,
@@ -422,7 +430,7 @@ class UbuntuKernelCveTests(TempDirMixin):
         )
 
     def test_shipped_table_grades_sctp_sendall(self) -> None:
-        shipped = json.loads((WORKLOAD / "minimum-versions.json").read_text())
+        shipped = shipped_table()
         for component, release, below, fixed in (
             ("ubuntuJammy", "22.04", "5.15.0-185-generic", "5.15.0-186-generic"),
             ("ubuntuNoble", "24.04", "6.8.0-135-generic", "6.8.0-136-generic"),
@@ -510,7 +518,7 @@ class UbuntuKernelCveTests(TempDirMixin):
         # which moves as Ubuntu releases fixes. Derive each kernel's expected
         # verdict from its row: below a released fix ABI the CVE fails, at it
         # the CVE clears, and with no released fix even a high ABI fails.
-        shipped = json.loads((WORKLOAD / "minimum-versions.json").read_text())
+        shipped = shipped_table()
         components = {"22.04": "ubuntuJammy", "24.04": "ubuntuNoble", "26.04": "ubuntuResolute"}
         cve = "CVE-2026-98432"
 
@@ -735,7 +743,7 @@ class UbuntuKernelCveTests(TempDirMixin):
         self.assertEqual(run.stdout.strip(), "unknown")
 
     def test_shipped_table_grades_every_listed_kernel_package(self) -> None:
-        shipped = json.loads((WORKLOAD / "minimum-versions.json").read_text())
+        shipped = shipped_table()
         for component, release in (
             ("ubuntuJammy", "22.04"), ("ubuntuNoble", "24.04"), ("ubuntuResolute", "26.04"),
         ):

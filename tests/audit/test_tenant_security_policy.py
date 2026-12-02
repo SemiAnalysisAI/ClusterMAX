@@ -64,7 +64,7 @@ def test_csaf_ga_ranges_retain_products_and_or_newer(connectx_block):
 def test_product_scoped_ga_range(tmp_path, monkeypatch, connectx_block, version, expected):
     table = tmp_path / "minimum.json"
     table.write_text(json.dumps({
-        "schemaVersion": 1, "components": {"connectxFirmware": connectx_block},
+        "schemaVersion": 2, "components": {"connectxFirmware": connectx_block},
     }))
     monkeypatch.setenv("CLUSTERMAX_MINIMUM_VERSIONS", str(table))
     monkeypatch.setattr(policy.minimum_versions, "_CACHE", None)
