@@ -1,25 +1,4 @@
-"""Live progress display for the cluster audit collectors.
-
-The audit collectors are long shell scripts that already announce their work:
-`print_header` for each group of checks and `print_section` for each check
-inside a group. Nothing in the harness read those announcements, so
-`cmax audit security` printed one line and then looked hung for minutes while
-the collector checked workers over srun.
-
-This module turns that output stream into a plan-backed progress display: a
-percentage bar with a real denominator, a checklist of the groups that are
-finished, the check that is running right now with a live timer, and the checks
-still to come.
-
-The plan is read from the collector script itself, by scanning its
-`print_header` / `print_section` call sites in source order. No check list is
-duplicated here, so a collector that gains a check gains a plan step with no
-edit to this file. Labels that interpolate a shell variable become prefix
-patterns, and the observed label replaces the pattern once the step starts.
-
-Only the display changes. The collector's own output still reaches
-`audit.out` unchanged, which stays the committed evidence for the run.
-"""
+"""Plan-backed live progress display for cluster audit collectors."""
 
 from __future__ import annotations
 
@@ -362,18 +341,7 @@ def collector_steps(script: Path | str) -> list[Step]:
 
 
 def audit_plan(script_dir: Path, harness: str, scope: str = "full") -> list[Step]:
-    """The full expected step list for one `run.sh` invocation.
-
-    The middle is the harness collector's own plan; the ends are the phases
-    `run.sh` runs around it. A missing collector yields a plan with only those
-    ends, and the display then counts checks as they arrive instead of showing
-    a percentage.
-
-    The plan is an expectation. A check in a branch this cluster never reaches
-    is marked skipped once a later one starts, and a check the plan missed is
-    inserted into the group that is running, which moves the denominator.
-    Collectors print each section unconditionally so neither happens.
-    """
+    """Return the full expected step list for one `run.sh` invocation."""
     plan = [Step(group=STARTUP_GROUP, label="Resolve audit plan and collector")]
     collector = Path(script_dir) / f"cluster-audit-{harness}.sh"
     if collector.is_file():
@@ -749,17 +717,7 @@ class ProgressRenderer:
         budget: int,
         tick: int,
     ) -> list[str]:
-        """Fit the region into `budget` lines, least-valuable-first.
-
-        Each step strictly reduces the line count, so a terminal too short for
-        the full region converges instead of trimming forever. The region must
-        stay inside the window: the repaint moves the cursor up by the number of
-        lines it wrote last time, and a region taller than the terminal scrolls
-        that anchor off the screen.
-
-        Blocks keep their order while they shrink, so a group never appears to
-        move when a parallel sweep expands a second one.
-        """
+        """Fit the region into `budget` lines, trimming least-valuable blocks first while preserving order."""
         theme = self.theme
 
         def total() -> int:
@@ -1087,12 +1045,7 @@ def _vt100_wheel_action(data: str) -> str | None:
 
 
 class LiveDisplay:
-    """Repaints the progress region on a timer while the collector runs.
-
-    The timer is the point. An operator watching a check that takes four
-    minutes needs the seconds to keep moving, and output-driven repaints stop
-    exactly when the collector goes quiet, which is when the run looks hung.
-    """
+    """Repaints the progress region on a timer while the collector runs."""
 
     # Output owners whose lines print without a `── owner ──` separator.
     unlabeled_owners = frozenset({"CAMPAIGN", "Render audit check summary"})
@@ -1101,12 +1054,7 @@ class LiveDisplay:
     input_interval = 1 / 30
     log_refresh_interval = 0.25
     wheel_lines = 3
-    # A burn-in runs for eight hours. Repainting it eight times a second for
-    # that long writes megabytes to the terminal and shows nothing new, so a
-    # step that passes slow_after_s drops the repaint to slow_interval. This is
-    # the cadence bench used for its heartbeat line before this display existed.
-    # A state change repaints at once, through update() for a sweep and through
-    # feed() for the audit, so the slow cadence only ever delays the clock.
+    # Drop repaint cadence on long quiet steps (>2m); state changes still repaint immediately.
     slow_interval = 30.0
     slow_after_s = 120.0
 
@@ -1922,13 +1870,7 @@ def run_with_progress(
     stream: TextIO | None = None,
     prepare: Callable[[LiveDisplay | PlainDisplay], None] | None = None,
 ) -> tuple[int, str]:
-    """Run a collector, display its progress, and return its full output.
-
-    The output is returned rather than printed because the audit wrapper
-    persists it in `audit.out`. The caller decides which part an operator still
-    needs on screen. `prepare` runs inside the started display before the
-    collector launches and may still change `env`.
-    """
+    """Run a collector, display live progress, and return (returncode, full_output)."""
     target = stream if stream is not None else sys.stdout
     display = make_display(progress, stream=target)
     chunks: list[str] = []
@@ -2005,12 +1947,7 @@ def run_with_display(
 
 
 def print_tail(output: str, marker: str, stream: TextIO | None = None) -> bool:
-    """Reprint the block from `marker` to the end of a captured run.
-
-    The progress display replaces the collector's output, and some of that
-    output is not optional: the audit findings block exists to be read and
-    screenshotted while cluster access is live.
-    """
+    """Reprint captured collector output from `marker` to the end."""
     target = stream if stream is not None else sys.stdout
     lines = output.splitlines()
     color = bool(getattr(target, "isatty", lambda: False)()) and (

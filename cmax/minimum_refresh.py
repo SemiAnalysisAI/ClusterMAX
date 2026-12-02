@@ -1,59 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate the ClusterMAX minimum version table from upstream feeds.
-
-`cmax/scripts/1-audit/minimum-versions.json` holds every published
-minimum version the audit grades against. This module rebuilds that file from
-machine-readable upstream sources only:
-
-  * NVIDIA CSAF bulletins (GPU driver, ConnectX / BlueField firmware, CUDA
-    Toolkit, Container Toolkit) from the NVIDIA/product-security repository
-  * OSV for the runc and containerd branch ladders
-  * Canonical's Ubuntu Security Notices for complete Noble package floors,
-    plus Ubuntu OSV records for named vulnerability-specific checks
-  * The Docker Engine release notes that Docker authors as markdown in the
-    docker/docs repository
-  * The AMD security bulletins for the AMD Instinct ROCm minimum, read from the
-    bulletin HTML pages on amd.com
-  * The NVIDIA HPC SDK release index for the current and previous supported
-    SDK releases
-  * The CVE records of the Linux kernel CNA for the fixed release of each
-    upstream stable branch, and the kernel.org changelogs for the date of each
-    fixed release
-
-The same refresh records when each exact fix became available. It reads
-official GitHub release records where a product publishes them, exact Ubuntu
-Security Notices for distro packages, and the first NVIDIA CSAF revision that
-confirms a fixed product when no exact release API exists.
-
-Docker Engine publishes no advisory feed that maps onto Engine release
-numbers, so the generator reads the official release-note markdown instead.
-The Docker minimum is the highest stable release whose notes carry a Security
-subsection, and a bug-fix release above it does not move the minimum.
-
-AMD publishes no CSAF provider and no OSV entries for ROCm, so the AMD
-Instinct ROCm minimum comes from the dated mitigation tables of the tracked AMD
-graphics bulletins. Each Instinct program keeps the highest ROCm release any
-tracked bulletin names for it.
-
-The generator fails closed. When an extractor returns nothing for a component
-that the existing table populates, the run stops with a non-zero exit and
-writes no file. Upstream version phrasing is a text convention, so a reword
-must produce a red job instead of a silently emptied minimum.
-
-Command line::
-
-    python3 -m cmax.minimum_refresh --print
-    python3 -m cmax.minimum_refresh --write cmax/scripts/1-audit/minimum-versions.json
-    python3 -m cmax.minimum_refresh --check cmax/scripts/1-audit/minimum-versions.json
-    python3 -m cmax.minimum_refresh --detect-new-bulletins
-    python3 -m cmax.minimum_refresh --print --generated 2026-07-30T00:00:00Z
-
-Exit codes: 0 success, 1 `--check` mismatch, 2 fetch or fail-closed error,
-3 unknown relevant NVIDIA bulletins or untracked Docker Engine majors found by
-`--detect-new-bulletins`. A bulletin listed in DEFERRED_BULLETINS is reported
-on every run but is a recorded decision rather than a discovery, so it does
-not produce exit 3.
-"""
+"""Regenerate cmax/scripts/1-audit/minimum-versions.json from upstream advisory feeds (fail-closed)."""
 
 from __future__ import annotations
 
@@ -359,27 +305,8 @@ UBUNTU_DISCOVERED_KERNEL_ROW_STATES = UBUNTU_KERNEL_ROW_STATES | {"needs-triage"
 # A row for them would grade every amd64 and arm64 generic host as well.
 UBUNTU_KERNEL_EXCLUDED = re.compile(r"linux-riscv(?:-\d+\.\d+)?")
 
-# Ubuntu kernel CVE discovery. The named specs above cover CVEs a reviewer
-# chose. Discovery adds every other `linux` CVE that the Ubuntu tracker rates
-# at or above UBUNTU_KERNEL_DISCOVERY_MIN_CVSS for its priority, so a severe
-# kernel CVE is graded on the day the tracker lists it, before any fix exists.
-# A discovered CVE gets the `allKernels` rows of a named spec, under the key
-# `linuxCve<year>_<number>`, and every row carries `"discovered": true`.
-#
-# The scan reads the Ubuntu CVE tracker's own data, the ubuntu-cve-tracker git
-# repository, back to the later of UBUNTU_KERNEL_DISCOVERY_SINCE and
-# UBUNTU_KERNEL_DISCOVERY_WINDOW_DAYS before the run. The tracker search API
-# (`ubuntu.com/security/cves.json`) serves the same records but times out for
-# days at a time, so it is no longer read. The tracker files carry the
-# priority, the public date, and the `linux` state per release. They do not
-# carry the NVD CVSS v3 score that the policy needs for a `high` CVE, so that
-# score is read from Canonical's OSV record of the CVE.
-# A CVE that the existing table already carries as discovered
-# stays in the table after it leaves the window, so a released fix and its
-# grace record cannot vanish. It is dropped when the tracker lowers its
-# priority, or its CVSS v3 score, below the policy.
-# Published CVEs from before UBUNTU_KERNEL_DISCOVERY_SINCE are not backfilled;
-# a reviewer adds such a CVE as a named spec.
+# Ubuntu kernel CVE discovery via ubuntu-cve-tracker git (CVSS v3 scores read from Canonical OSV).
+# Discovered CVEs stay in the table after leaving the window unless priority/CVSS drops below policy.
 UBUNTU_CVE_TRACKER_GIT = "https://git.launchpad.net/ubuntu-cve-tracker"
 # Tracker directories that hold CVE files: open, closed, and ignored CVEs.
 UBUNTU_CVE_TRACKER_DIRS = ("active", "retired", "ignored")
@@ -441,13 +368,6 @@ AMD_BULLETIN_PAGE = (
 )
 AMD_POLICY_START_DATE = datetime(2025, 8, 1).date()
 AMD_GPU_BULLETIN_ID = re.compile(r"^AMD-SB-6\d{3}$", re.IGNORECASE)
-
-# An index row whose title matches this pattern concerns GPUs, so
-# `--detect-new-bulletins` reports the bulletin when it is neither tracked nor
-# deferred. The consolidated bulletins carry generic titles such as "AMD
-# Graphics Vulnerabilities", so the pattern stays broad and each irrelevant
-# match is deferred with a reason instead of narrowing the pattern.
-AMD_GPU_TITLE = re.compile(r"graphics|instinct|rocm|gpu|radeon", re.IGNORECASE)
 AMD_SB_ID = re.compile(r"\bAMD-SB-\d+\b", re.IGNORECASE)
 # A mitigation cell that names one exact ROCm release: "ROCm 6.4.2", the typo
 # form "ROC 6.3", and the wrapped form "BKC 26 (ROCm 7.0.1)". Trademark glyphs
@@ -1071,26 +991,7 @@ def nvidia_csaf_documents(
 
 
 def version_key(version: str) -> tuple:
-    """Order versions numerically and rank a release above its own prerelease.
-
-    Returns (release numbers, stable flag, prerelease number). The release part
-    stops at the prerelease marker, so 1.5.0 and 1.5.0-rc.3 share a release
-    tuple and the stable flag decides between them. Ordering the prerelease
-    digits inside the release tuple instead would rank 1.5.0-rc.3 as
-    ((1,5,0,3),) above 1.5.0 as ((1,5,0),), which let the runc ladder keep a
-    release candidate as the published minimum and grade a vulnerable host as a
-    pass.
-
-    Examples::
-
-        version_key("1.5.0")      > version_key("1.5.0-rc.3")
-        version_key("1.5.0-rc.3") > version_key("1.5.0-rc.2")
-        version_key("1.4.3")      > version_key("1.4.0-rc.3")
-
-    Any other string is read as its digits in order, so Debian-style values
-    such as "6.8.0-124.124" and "1:8.2.2+ds-0ubuntu1.10" still compare without
-    raising.
-    """
+    """Return (release_tuple, stable_flag, prerelease_num) so final releases outrank prereleases."""
     text = str(version)
     marker = PRERELEASE.search(text)
     release_text = text[: marker.start()] if marker else text
@@ -1101,20 +1002,7 @@ def version_key(version: str) -> tuple:
 
 
 def classify_phrase(phrase: str | None) -> tuple[str | None, str | None]:
-    """Classify one upstream version phrase and return (role, version).
-
-    Roles:
-      ``fixed``   the named version is patched ("X or newer", a bare "X")
-      ``priorTo`` everything below the named version is affected
-      ``legacy``  a retired versioning scheme, "1.7.21 and older versions"
-      ``affected`` any other affected wording, such as
-                  "All versions up to and including Y" or "0.0  to 4.5.2"
-      ``None``    no version, or wording this parser does not recognize
-
-    The version always comes from the version regex, never from the raw
-    string, so decoration such as the trailing comma in "24.10.50 or newer,"
-    stays out of the result.
-    """
+    """Classify an upstream version phrase into (role, version) where role is fixed|priorTo|legacy|affected|None."""
     # "13.4 U1" and "13.4 Update 1" name the update release 13.4.1.
     text = CUDA_UPDATE_RELEASE.sub(r"\1.\2", (phrase or "").strip())
     match = VERSION.search(text)
@@ -1133,19 +1021,7 @@ def classify_phrase(phrase: str | None) -> tuple[str | None, str | None]:
 
 
 def resolve_fixed(kids: list[dict], product_filter: str | None = None) -> str | None:
-    """Pick the fixed version out of a set of product_version siblings.
-
-    The CSAF field roles here are the reverse of the intuitive reading: the
-    branch ``name`` is the product label ("Tesla", "NVIDIA Container Toolkit")
-    and ``product.name`` carries the version phrase ("All versions prior to X").
-    Reading them the other way round yields nothing at all.
-
-    Preference order:
-      1. a sibling whose version phrase carries no "all versions ..." wording
-      2. the version named inside "All versions prior to X"
-    "All versions up to and including Y" never yields a minimum on its own,
-    because Y itself is vulnerable, and neither does "X and older versions".
-    """
+    """Pick the highest fixed (else priorTo) version from CSAF product_version siblings (name=product, product.name=phrase)."""
     if product_filter:
         kids = [kid for kid in kids if kid.get("name") == product_filter]
     fixed_candidates: list[str] = []
@@ -1930,29 +1806,7 @@ def osv_ladder(
     advisory: str,
     fetch: Fetcher | None = None,
 ) -> dict:
-    """Highest fixed release per major.minor across every GHSA advisory.
-
-    ``packages`` names every Go module path of one product. A product that
-    changed its module path at a major version has one OSV package per path,
-    and the ladder reads all of them.
-
-    Beside the ladder, the block records ``advisoryRanges``: the SEMVER
-    affected ranges of every advisory that contributed to it. The audit is
-    offline at run time, so this is the only evidence it has to name the
-    advisories that actually affect one observed version instead of the whole
-    historical advisory set. A withdrawn advisory contributes nothing: its
-    minimum is retracted upstream, so grading against it would fail a version
-    the ecosystem no longer considers vulnerable. Only SEMVER ranges are read.
-    A GIT range carries commit hashes, and a hash split on dots would enter
-    the ladder as a branch key that no observed version can ever parse to,
-    which the audit reads as an unusable table.
-
-    OSV writes ``introduced: 0`` for a range that starts at the first release
-    of its module. For a ``/vN`` module that release is N.0.0, not 0. The
-    recorded range therefore starts at ``N.0.0-0``, the lowest pre-release of
-    N.0.0. Without that, a range from the v2 module would hold every 1.x
-    release, and the audit would name an advisory that 1.x never had.
-    """
+    """Build highest fixed release per major.minor and SEMVER advisoryRanges across non-withdrawn GHSA advisories."""
     names = tuple(packages)
     ladder: dict[str, str] = {}
     advisories: list[str] = []
@@ -3222,22 +3076,7 @@ def docker_minimums(
     majors: Sequence[int] | None = None,
     fetch: Fetcher | None = None,
 ) -> dict:
-    """Derive the Docker Engine minimum from the official release notes.
-
-    The minimum is the highest stable release whose `### Security` subsection
-    names a CVE or GHSA identifier. A release without a Security subsection
-    ships no security fix, so it does not move the minimum. A Security
-    subsection that names no identifier is a hardening-only release (Docker
-    29.8.0 added AppArmor and SELinux policy rules this way); it fixes no
-    tracked vulnerability, so it does not move the minimum either. A release
-    candidate never becomes the minimum. The notes are a text convention, so a
-    page that yields no releases, a page that yields no security release, or a
-    page on which no security release names an identifier stops the refresh
-    instead of publishing a weakened minimum.
-
-    The `existing` table is not read here. The shared checks in `verify()`
-    compare the rebuild against it and reject any lowered minimum.
-    """
+    """Derive the Docker Engine minimum as the highest stable release naming a CVE or GHSA under Security."""
     del existing
     client = _fetcher(fetch)
     if majors is None:
@@ -3715,21 +3554,7 @@ def _amd_program_minimums(
     *,
     host_driver: bool = False,
 ) -> dict:
-    """Merge every tracked AMD bulletin into one ROCm minimum per program.
-
-    A program keeps the highest ROCm release any tracked bulletin names for
-    it, compared numerically, and the earliest date any tracked bulletin
-    gives for that exact release. AMD repeats a fix across consecutive
-    bulletins, so the maximum keeps the newest fix and the minimum date keeps
-    its first publication. A mitigation that names no ROCm release, such as a
-    GIM driver release, a platform BKC without a ROCm release inside, "No fix
-    planned", or a referral to AMD Customer Engineering, never becomes a
-    minimum. A program that no tracked bulletin gives a ROCm release for, such
-    as the MI355X today, gets no minimum and stays clean in the audit.
-
-    The `existing` table is not read here. The shared checks in `verify()`
-    compare the rebuild against it and reject any lowered or dropped program.
-    """
+    """Merge tracked AMD bulletins into the highest ROCm or host driver minimum per Instinct program."""
     del existing
     component = "amdDriver" if host_driver else "rocm"
     release_label = "driver" if host_driver else "ROCm"
@@ -4197,24 +4022,7 @@ def _minimum_downgrades(name: str, label: str, new_map: dict, old_map: dict) -> 
 
 
 def verify(doc: dict, existing: dict | None = None, dropped: set[str] = frozenset()) -> None:
-    """Fail closed on any component that lost its data.
-
-    Every component must carry a non-empty minimum, except for the named
-    PwnEscape check's verified "needed" vendor state. On top of that, an Ubuntu
-    package or a VIRTIO-Net release line that the existing table records as
-    fixed must still report a fixed version, so a feed change cannot quietly
-    drop one entry.
-
-    A rebuild must never lower or remove a minimum the existing table already
-    publishes. A minimum only moves up. A new bulletin, a catalog change, a
-    wider upstream query, or a parsing regression that lowered one
-    would turn a vulnerable fleet green, so it is a hard error rather than a
-    warning. The rule covers every keyed minimum (driver branches, ConnectX
-    firmware trains, Instinct ROCm programs, runc and containerd ladder rungs,
-    release lines) and the single-value `minimum` components. Only the rows
-    of a `dropped` discovered kernel CVE, whose tracker priority fell below
-    the discovery policy, may leave the table.
-    """
+    """Fail closed if any component lost data or lowered/dropped an existing minimum."""
     problems: list[str] = []
     old_components = ((existing or {}).get("components") or {})
     for name, block in doc.get("components", {}).items():
@@ -4515,20 +4323,7 @@ def detect_new_bulletins(
     years: Sequence[int] | None = None,
     fetch: Fetcher | None = None,
 ) -> list[dict]:
-    """Report NVIDIA bulletins that match a graded product line and Docker
-    Engine majors whose release-note page DOCKER_ENGINE_MAJORS does not track.
-
-    Every item carries a ``status``. ``new`` means the table does not reference
-    the bulletin and nobody has decided about it, which is a discovery.
-    ``deferred`` means the bulletin is in DEFERRED_BULLETINS and the item
-    carries the written ``reason``. A deferred bulletin is reported on every
-    run, whether or not the scan finds it and whether or not its title still
-    matches a graded product line, so the decision stays in view.
-
-    One directory listing per year, then one ranged read of the first bytes of
-    each candidate bulletin's markdown file. A listing or a file that cannot be
-    read is skipped instead of failing the run.
-    """
+    """Report untracked NVIDIA/AMD bulletins and Docker Engine majors, plus deferred decisions."""
     validate_bulletin_lists()
     client = _fetcher(fetch)
     if years is None:
