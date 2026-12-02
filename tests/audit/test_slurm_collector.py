@@ -227,3 +227,42 @@ def test_worker_check_reports_srun_stderr_on_failure(tmp_path) -> None:
     )
     assert "WARN: srun check failed" in out
     assert "DETAIL: srun stderr: error: execve(): /home/u/.local/bin/env: Permission denied" in out
+
+
+DCGM_BLOCK = bashtest.extract_block(
+    SLURM_SCRIPT, 'DCGM_INSTALLED="false"\nDCGM_SLURM="false"', "# Prolog/Epilog"
+)
+
+
+def dcgm_section(pod: str, exec_ok: str, nvsentinel: str, watches: str = "", scope: str = "full") -> list[str]:
+    stubs = (
+        f'slurm_k8s_worker_dcgm() {{ K8S_DCGM_POD="{pod}" K8S_DCGM_EXEC={exec_ok} '
+        f'K8S_NVSENTINEL={nvsentinel} K8S_DCGM_REASON=""; }}\n'
+        f'k8s_dcgmi() {{ [[ "$1" == health ]] && printf "%s\\n" "{watches}"; return 0; }}\n'
+    )
+    out = bash(
+        QUIET + "\n" + stubs + 'WORKER_CHECK_OK=true WORKER_HOSTNAME=w1 WORKER_DCGM_VERSION=not-found\n'
+        'WORKER_DCGM_ACTIVE=false WORKER_DCGM_HEALTH_OK=false WORKER_DCGM_HEALTH_QUERY=no-dcgmi\n'
+        'WORKER_DCGM_DIAG_R1=no-dcgmi WORKER_DCGM_DIAG_R2=no-dcgmi HEALTH_CHECK_CONFIGURED=false\n'
+        + DCGM_BLOCK
+        + 'printf "%s\\n" "$DCGM_INSTALLED" "$DCGM_EVIDENCE" "$DCGM_HEALTH_WATCHES_ENABLED" '
+        '"$DCGM_DIAG_R1" "$DCGM_SLURM" "$DCGM_SLURM_EVIDENCE"\n',
+        env={"CLUSTERMAX_AUDIT_SCOPE": scope},
+    )
+    return out.splitlines()
+
+
+@pytest.mark.parametrize(
+    "args, expected",
+    [
+        (("ns/dcgm-exporter-a", "false", "false"),
+         ["true", "Kubernetes pod ns/dcgm-exporter-a", "null", "unknown", "false", "none"]),
+        (("ns/nvidia-dcgm-a", "true", "true", "| Watches | On |"),
+         ["true", "Kubernetes pod ns/nvidia-dcgm-a", "true", "pass", "true", "NVSentinel"]),
+        (("ns/nvidia-dcgm-a", "true", "false", "", "security"),
+         ["true", "Kubernetes pod ns/nvidia-dcgm-a", "null", "skipped", "false", "none"]),
+        (("", "false", "unknown"), ["false", "none", "false", "no-dcgmi", "false", "none"]),
+    ],
+)
+def test_slurm_on_kubernetes_dcgm_comes_from_the_worker_node_pod(args, expected):
+    assert dcgm_section(*args) == expected
