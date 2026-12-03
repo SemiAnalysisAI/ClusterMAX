@@ -1764,7 +1764,7 @@ fi
 # AMD kernel profiler. rocprofv3 (and rocprof-compute) is the ROCm equivalent
 # of ncu. ROCm has no NVreg_RestrictProfilingToAdminUsers flag: counter access
 # is gated by /dev/kfd and /dev/dri render-node permissions plus render/video
-# group membership, so the modcheck read used for NVIDIA has no analog here.
+# group membership, so the modprobe read used for NVIDIA has no analog here.
 # Source: TensorWave AMD Command Reference, MI355X handover 2026-07-30.
 
 find_transferbench_binary() {
@@ -1982,7 +1982,7 @@ fi
 
 # --- NCU profiling permission config (NVreg_RestrictProfilingToAdminUsers) ---
 # Whether non-admin users can read GPU performance counters. This is a property
-# of the driver as configured/loaded on THIS GPU node (modcheck.d + the live
+# of the driver as configured/loaded on THIS GPU node (modprobe.d + the live
 # driver params), so it must be read here, not on the login node which usually
 # has no NVIDIA driver loaded. The live counter test above is authoritative;
 # this exposes the underlying config that explains a granted/denied result.
@@ -1996,7 +1996,7 @@ if [[ -r /proc/driver/nvidia/params ]]; then
         WORKER_NCU_PROFILING_ENABLED=false
     fi
 else
-    for conf_file in /etc/modcheck.d/*.conf /etc/modcheck.conf; do
+    for conf_file in /etc/modprobe.d/*.conf /etc/modprobe.conf; do
         [[ -f "$conf_file" ]] || continue
         if grep -q "NVreg_RestrictProfilingToAdminUsers=" "$conf_file" 2>/dev/null; then
             WORKER_NCU_PROFILING_ENABLED=false

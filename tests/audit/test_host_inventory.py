@@ -628,3 +628,12 @@ host_check_stdin | bash -s
         )
     assert run.returncode == 0, run.stderr
     assert "policy=[580=580.178.04 615=615.71.09]" in run.stdout
+
+
+def test_audit_scripts_use_modprobe_not_modcheck() -> None:
+    for script in sorted(WORKLOAD.glob("*.sh")):
+        text = script.read_text()
+        assert "modcheck" not in text, f"corrupted modprobe reference in {script.name}"
+    assert "/etc/modprobe.d/*.conf" in (WORKLOAD / "host-check.sh").read_text()
+    assert "/etc/modprobe.d/*.conf" in (WORKLOAD / "cluster-audit-standalone.sh").read_text()
+
