@@ -31,12 +31,14 @@ FIXED_RELEASES = {
 
 # Ubuntu generic kernels carry their own fixed ABI. The key is the
 # "major.minor.micro" upload and the value is the first fixed ABI integer, taken
-# from the Ubuntu security tracker. 22.04 (jammy) linux 5.15 and 24.04 (noble)
-# linux 6.8 are the trains ClusterMAX fleets run; other source packages are not
-# listed here and fall through to the vendor-evidence path.
+# from the Ubuntu security tracker. 22.04 (jammy) linux 5.15, 24.04 (noble)
+# linux 6.8, and 26.04 (resolute) / noble HWE linux 7.0 are the trains
+# ClusterMAX fleets run; other source packages are not listed here and fall
+# through to the vendor-evidence path.
 UBUNTU_FIXED = {
     "5.15.0": 186,  # jammy linux generic/-64k: 5.15.0-186.196
     "6.8.0": 136,  # noble linux generic/-64k: 6.8.0-136.136
+    "7.0.0": 28,  # resolute GA / noble HWE linux generic/-64k: 7.0.0-28.28
 }
 
 # A distribution kernel release is <upstream>-<ABI>-<flavor>, for example
