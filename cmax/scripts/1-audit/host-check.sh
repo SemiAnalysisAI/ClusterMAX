@@ -66,8 +66,9 @@ for source, target in (
 collect_worker_geolocation
 
 # --- Ubuntu package mirror ---
-# Hosts of the apt entries that serve the Ubuntu archive pockets
-# (<suite>-updates or -security with an Ubuntu component). Canonical's public
+# Hosts of the apt entries that serve the Ubuntu archive, found by the
+# restricted, universe or multiverse component, so snapshot suites such as
+# noble-20260710 count and single-component third-party repos do not. Canonical's public
 # and country hosts read as default; any other host is a provider mirror,
 # including cloud hosts such as azure.archive.ubuntu.com. A DNS-based mirror
 # keeps the default hostnames, so the auditor asks the provider about it.
@@ -82,8 +83,8 @@ collect_ubuntu_mirror() {
         [[ -r "$file" ]] && files+=("$file")
     done
     [[ ${#files[@]} -gt 0 ]] && hosts=$(awk '
-        function emit(uris, suites, comps,   n, i, u, h) {
-            if (suites !~ /(^| )[a-z]+-(updates|security)( |$)/ || comps !~ /(^| )(main|restricted|universe|multiverse)( |$)/) return
+        function emit(uris, comps,   n, i, u, h) {
+            if (comps !~ /(^| )(restricted|universe|multiverse)( |$)/) return
             n = split(uris, u, " ")
             for (i = 1; i <= n; i++) {
                 if (u[i] !~ /:\/\//) continue
@@ -92,17 +93,17 @@ collect_ubuntu_mirror() {
             }
         }
         function flush() {
-            if (types ~ /(^| )deb( |$)/ && enabled != "no") emit(uris, suites, comps)
-            types = uris = suites = comps = enabled = ""
+            if (types ~ /(^| )deb( |$)/ && enabled != "no") emit(uris, comps)
+            types = uris = comps = enabled = ""
         }
         FNR == 1 { flush() }
         /^[[:space:]]*#/ { next }
         /^[[:space:]]*$/ { flush(); next }
         $1 == "deb" { line = $0; sub(/\[[^]]*\]/, "", line); n = split(line, f, " "); c = ""
             for (i = 4; i <= n; i++) c = c " " f[i]
-            emit(f[2], f[3], c); next }
+            emit(f[2], c); next }
         { key = tolower($1); $1 = "" }
-        key == "types:" { types = $0 } key == "uris:" { uris = $0 } key == "suites:" { suites = $0 }
+        key == "types:" { types = $0 } key == "uris:" { uris = $0 }
         key == "components:" { comps = $0 } key == "enabled:" { enabled = tolower($2) }
         END { flush() }
     ' "${files[@]}" | sort -u)

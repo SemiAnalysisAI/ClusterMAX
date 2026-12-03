@@ -27,6 +27,7 @@ Components: main restricted universe multiverse
 THIRD_PARTY = (
     "deb [signed-by=/usr/share/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu noble stable\n"
     "deb https://ppa.example.com/ubuntu noble main\n"
+    "deb http://mirror.example/nvidia-cuda/ noble-20260804 main\n"
 )
 
 
@@ -47,7 +48,7 @@ def test_canonical_deb822_sources_are_default(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("host", ["mirror.provider.example", "azure.archive.ubuntu.com"])
 def test_provider_host_in_one_line_sources_is_custom(tmp_path: Path, host: str) -> None:
-    out = facts(tmp_path, **{"sources.list": f"deb [arch=amd64] http://{host}/ubuntu jammy-updates main universe\n"
+    out = facts(tmp_path, **{"sources.list": f"deb [arch=amd64] http://{host}/ubuntu jammy-20260710 main universe\n"
                              "deb http://us.archive.ubuntu.com/ubuntu jammy-security main\n"})
     assert out["WORKER_APT_MIRROR"] == "custom"
     assert host in out["WORKER_APT_ARCHIVE_HOSTS"].split(",")
@@ -55,7 +56,7 @@ def test_provider_host_in_one_line_sources_is_custom(tmp_path: Path, host: str) 
 
 def test_disabled_and_commented_entries_are_ignored(tmp_path: Path) -> None:
     disabled = NOBLE_DEFAULT.replace("Components:", "Enabled: no\nComponents:", 1).replace("archive.ubuntu", "mirror.example", 1)
-    out = facts(tmp_path, **{"sources.list": "# deb http://mirror.example/ubuntu noble-updates main\n",
+    out = facts(tmp_path, **{"sources.list": "# deb http://mirror.example/ubuntu noble-updates main universe\n",
                              "sources.list.d__ubuntu.sources": disabled})
     assert out == {"WORKER_APT_MIRROR": "default", "WORKER_APT_ARCHIVE_HOSTS": "security.ubuntu.com"}
 
