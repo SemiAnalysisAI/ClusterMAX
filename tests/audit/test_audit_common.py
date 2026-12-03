@@ -197,6 +197,7 @@ class AuditCommonTests(unittest.TestCase):
                 "fabric/vf-interface-exposure.py",
                 "fabric/virtio-net-check.py",
                 "system/gpu_runtime_exposure.py",
+                "system/ssh_pq_kex.py",
             },
         )
         self.assertEqual(

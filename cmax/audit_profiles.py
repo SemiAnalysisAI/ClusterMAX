@@ -60,6 +60,8 @@ AUDIT_CATEGORIES = (
                 "gpu-ecc-rowhammer",
                 "nvidia-cdi-hook-monitoring",
                 "ray-dashboard-exposure",
+                "ssh-pq-kex",
+                "ssh-pq-host-key",
                 "provider.vclusterTenancy.mode",
             }
         ),

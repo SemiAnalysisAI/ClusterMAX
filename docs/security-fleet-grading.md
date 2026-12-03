@@ -130,3 +130,14 @@ In `container-check.sh`, the Docker client binary version never substitutes for 
 | `nvidia-cdi-hook-monitoring` | `nvidia-cdi-hook` CDI specs and exec monitors | Hook sets `LD_PRELOAD`, `LD_AUDIT`, or `LD_LIBRARY_PATH` | Active CDI hook or GPU Operator CDI with no Falco, Tetragon, Tracee, or matching `auditd` execve rule; or unreadable specs | Exec monitor covers every host with `nvidia-cdi-hook` specs (or cluster CDI) | No CDI spec invokes `nvidia-cdi-hook` |
 | `ray-dashboard-exposure` | Ray dashboard / Jobs API port `8265` (CVE-2023-48022) | Non-loopback listener or exposed Kubernetes Service without `RAY_AUTH_MODE=token` | Ray head without recorded token auth and unread bind address, or Ray older than `2.52.0` | Loopback-only or `RAY_AUTH_MODE=token` on Ray `>= 2.52.0` | No Ray dashboard found |
 | `aistore` | AIStore processes and pods against `minimum-versions.json` (CVE-2026-65162) | Any deployment below the published minimum version | Running deployment with unreadable version, or missing check data | Every deployment meets the published minimum version | No AIStore node found |
+
+### SSH post-quantum key exchange and host keys
+
+`checks/system/ssh_pq_kex.py` reads the methods that sshd offers on the standalone host, on the Slurm login node and every allocated worker, and on each Kubernetes GPU node through a privileged host pod. It reads the server KEXINIT on the local SSH port first. If it cannot, it uses `sshd -T` and then an explicit `KexAlgorithms` list in `sshd_config` and the files it includes. A `HostKeyAlgorithms` list from `sshd -T` proves PQ-only host keys only when every entry is post-quantum. Both checks never grade `CRITICAL`.
+
+| Check ID | `PASS` | `WARNING` | `NOT_APPLICABLE` |
+| --- | --- | --- | --- |
+| `ssh-pq-kex` | Every host offers only hybrid post-quantum key exchange (`mlkem768x25519-sha256`, `mlkem768nistp256-sha256`, `mlkem1024nistp384-sha384`, `sntrup761x25519-sha512`) | A host also offers a classical method, or the check cannot read a host. An unread host asks for provider attestation. | No host runs sshd |
+| `ssh-pq-host-key` | Every host offers only `ssh-mldsa*` host keys (OpenSSH 10.6 `ssh-mldsa44-ed25519`) | A host also offers a classical host key, or the check cannot read a host. An unread host asks for provider attestation. | No host runs sshd |
+
+The `ext-info-s` and `kex-strict-s-v00@openssh.com` markers are not key exchange methods, so the check ignores them.

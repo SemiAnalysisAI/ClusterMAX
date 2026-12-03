@@ -181,4 +181,6 @@ audit_profile:
   - nvidia-cdi-hook-monitoring
   - ray-dashboard-exposure
   - aistore
+  - ssh-pq-kex
+  - ssh-pq-host-key
 ```
