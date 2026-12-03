@@ -148,6 +148,13 @@ def parse_rate(s: str) -> float:
     return float(m.group(1)) if m else 0.0
 
 
+_ANSI_CSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+
+
+def _strip_ansi(text: str) -> str:
+    return _ANSI_CSI_RE.sub("", text)
+
+
 def parse_topo(topo: str) -> tuple[dict, dict]:
     # nvidia-smi topo -m header: GPU0 GPU1 ... NIC0 NIC1 ... CPU Affinity ...
     # For each NIC row, look at GPU columns. PIX, PXB, or PHB anywhere =
@@ -158,7 +165,7 @@ def parse_topo(topo: str) -> tuple[dict, dict]:
     # is non-interactive. Strip CSI formatting before looking for GPU0; without
     # this the first GPU data row is mistaken for the header and most NICs lose
     # their GPU affinity.
-    topo = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", topo)
+    topo = _strip_ansi(topo)
     nic_gpu_affinity: dict = {}
     header = None
     header_idx = -1
@@ -764,7 +771,8 @@ def host_gpu_visibility(topo: str, pci_root: str = "/sys/bus/pci/devices") -> di
     is not namespaced and still lists every GPU on the physical host. A GPU
     this target cannot see may hold a physical NVLink to one of its own GPUs.
     """
-    header = next((line for line in topo.splitlines() if re.search(r"\bGPU0\b", line)), "")
+    clean = _strip_ansi(topo)
+    header = next((line for line in clean.splitlines() if re.search(r"\bGPU0\b", line)), "")
     visible = len(set(re.findall(r"\bGPU([0-9]+)\b", header)))
     host = 0
     try:
@@ -792,7 +800,7 @@ def gather(*, runner: Runner = subprocess.run) -> dict:
     nics = classify_nics(topo, _collect_hcas_local(), _collect_netdevs_local())
     host = os.environ.get("NODE_NAME") or socket.gethostname()
     record: dict[str, Any] = {"host": host, "nics": nics, "topo_collected": topo_error is None}
-    record["nvlinkExposed"] = bool(re.search(r"\bNV[0-9]+\b", topo)) if topo_error is None else None
+    record["nvlinkExposed"] = bool(re.search(r"\bNV[0-9]+\b", _strip_ansi(topo))) if topo_error is None else None
     if topo_error is None:
         record.update(host_gpu_visibility(topo))
     if topo_error is not None:

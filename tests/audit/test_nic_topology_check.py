@@ -904,3 +904,20 @@ def test_host_gpu_visibility_whole_host_and_unreadable_sysfs(tmp_path):
     assert nic.host_gpu_visibility(TOPO_ONE_GPU, str(tmp_path))["allHostGpusVisible"] is True
     assert nic.host_gpu_visibility(TOPO_ONE_GPU, str(tmp_path / "missing")) == {}
     assert nic.host_gpu_visibility("", str(tmp_path)) == {}
+
+
+def test_host_gpu_visibility_strips_ansi_header_escapes(tmp_path):
+    _fake_pci(tmp_path, {
+        "0000:05:00.0": ("0x10de", "0x030000"),
+        "0000:06:00.0": ("0x10de", "0x030000"),
+        "0000:07:00.0": ("0x10de", "0x030000"),
+        "0000:08:00.0": ("0x10de", "0x030000"),
+    })
+    ansi_topo = (
+        "\t\x1b[4mGPU0\tGPU1\tGPU2\tGPU3\tCPU Affinity\x1b[0m\n"
+        "GPU0\t X \tPHB\tPHB\tPHB\t0-119\n"
+    )
+    assert nic.host_gpu_visibility(ansi_topo, str(tmp_path)) == {
+        "hostGpuCount": 4, "visibleGpuCount": 4, "allHostGpusVisible": True,
+    }
+
