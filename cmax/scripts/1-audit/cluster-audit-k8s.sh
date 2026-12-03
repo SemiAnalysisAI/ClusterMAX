@@ -2979,7 +2979,7 @@ run_host_check_on_node() {
 
 # Families of host-tool facts; the driver image ships none of these tools, so the host root is authoritative
 # for every key in them. GPU, driver and CUDA facts are excluded: on GPU Operator nodes only the driver pod has nvidia-smi.
-HOST_ROOT_FACT_KEYS='^WORKER_(PERF_|KPTR_RESTRICT$|NCU_|NVCC_|MPIRUN_|HPCX_|NHC_|SHARP_|NETUTIL_|IPMITOOL_|IPMI_|NVHPC_|NCCL_)'
+HOST_ROOT_FACT_KEYS='^WORKER_(APT_|PERF_|KPTR_RESTRICT$|NCU_|NVCC_|MPIRUN_|HPCX_|NHC_|SHARP_|NETUTIL_|IPMITOOL_|IPMI_|NVHPC_|NCCL_)'
 
 # merge_host_check_facts DRIVER_POD_OUT HOST_ROOT_OUT - driver-pod WORKER_* facts, with every
 # HOST_ROOT_FACT_KEYS fact the host root reported taken from the host root, sentinels included.

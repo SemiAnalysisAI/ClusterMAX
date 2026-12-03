@@ -65,6 +65,56 @@ for source, target in (
 }
 collect_worker_geolocation
 
+# --- Ubuntu package mirror ---
+# Hosts of the apt entries that serve the Ubuntu archive pockets
+# (<suite>-updates or -security with an Ubuntu component). Canonical's public
+# and country hosts read as default; any other host is a provider mirror,
+# including cloud hosts such as azure.archive.ubuntu.com. A DNS-based mirror
+# keeps the default hostnames, so the auditor asks the provider about it.
+collect_ubuntu_mirror() {
+    local root="${CLUSTERMAX_AUDIT_ROOT:-}" os_id hosts="" status=default host file files=()
+    os_id=$(. "${root}/etc/os-release" 2>/dev/null; echo "${ID:-}")
+    if [[ "$os_id" != ubuntu ]]; then
+        echo "WORKER_APT_MIRROR=not_applicable"
+        return
+    fi
+    for file in "$root"/etc/apt/sources.list "$root"/etc/apt/sources.list.d/*.list "$root"/etc/apt/sources.list.d/*.sources; do
+        [[ -r "$file" ]] && files+=("$file")
+    done
+    [[ ${#files[@]} -gt 0 ]] && hosts=$(awk '
+        function emit(uris, suites, comps,   n, i, u, h) {
+            if (suites !~ /(^| )[a-z]+-(updates|security)( |$)/ || comps !~ /(^| )(main|restricted|universe|multiverse)( |$)/) return
+            n = split(uris, u, " ")
+            for (i = 1; i <= n; i++) {
+                if (u[i] !~ /:\/\//) continue
+                h = tolower(u[i]); sub(/^[^:]*:\/\//, "", h); sub(/^[^\/]*@/, "", h); sub(/[\/:].*/, "", h)
+                if (h ~ /^[a-z0-9.-]+$/) print h
+            }
+        }
+        function flush() {
+            if (types ~ /(^| )deb( |$)/ && enabled != "no") emit(uris, suites, comps)
+            types = uris = suites = comps = enabled = ""
+        }
+        FNR == 1 { flush() }
+        /^[[:space:]]*#/ { next }
+        /^[[:space:]]*$/ { flush(); next }
+        $1 == "deb" { line = $0; sub(/\[[^]]*\]/, "", line); n = split(line, f, " "); c = ""
+            for (i = 4; i <= n; i++) c = c " " f[i]
+            emit(f[2], f[3], c); next }
+        { key = tolower($1); $1 = "" }
+        key == "types:" { types = $0 } key == "uris:" { uris = $0 } key == "suites:" { suites = $0 }
+        key == "components:" { comps = $0 } key == "enabled:" { enabled = tolower($2) }
+        END { flush() }
+    ' "${files[@]}" | sort -u)
+    [[ -z "$hosts" ]] && status=unknown
+    for host in $hosts; do
+        [[ "$host" =~ ^(([a-z]{2}\.)?(archive|ports)|security)\.ubuntu\.com$ ]] || status=custom
+    done
+    echo "WORKER_APT_MIRROR=${status}"
+    echo "WORKER_APT_ARCHIVE_HOSTS=$(printf '%s\n' "$hosts" | paste -sd, -)"
+}
+collect_ubuntu_mirror
+
 # --- CPU inventory (model, topology, clocks, power limit) ---
 # OEMs and providers can set a CPU below its datasheet: a lowered RAPL package
 # power limit (cTDP), a capped max frequency, or a powersave governor all
