@@ -397,6 +397,12 @@ def remap_k8s_canonical(audit: dict[str, Any]) -> None:
             memory, "source", str(check.get("WORKER_MEM_SOURCE", "unknown"))
         )
 
+    # --- Ubuntu package mirror (host apt sources) ---
+    if "WORKER_APT_MIRROR" in check:
+        mirror = _ensure_dict(_ensure_dict(audit, "software"), "ubuntuMirror")
+        _set_default(mirror, "status", str(check["WORKER_APT_MIRROR"]))
+        _set_default(mirror, "archiveHosts", str(check.get("WORKER_APT_ARCHIVE_HOSTS", "")))
+
     # --- BMC / IPMI exposure (mirror the slurm security.bmcIpmi fold) ---
     user_access = check.get("WORKER_IPMI_USER_ACCESS")
     sudo_access = check.get("WORKER_IPMI_SUDO_ACCESS")

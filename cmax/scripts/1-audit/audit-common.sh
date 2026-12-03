@@ -1870,6 +1870,10 @@ build_audit_json() {
       "statAccess": "${PERF_STAT_ACCESS}",
       "topAccess": "${PERF_TOP_ACCESS}"
     },
+    "ubuntuMirror": {
+      "status": "${WORKER_APT_MIRROR:-unknown}",
+      "archiveHosts": "${WORKER_APT_ARCHIVE_HOSTS:-}"
+    },
     "workerCheckOk": ${WORKER_CHECK_OK},
     "workerNode": "${WORKER_HOSTNAME}",
     "ncclVersion": "${NCCL_VERSION}",

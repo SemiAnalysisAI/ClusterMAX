@@ -698,6 +698,17 @@
       ]
     },
     {
+      "id": "ubuntu-mirror",
+      "label": "Provider Ubuntu mirror",
+      "category": "Software Stack",
+      "coverage": "partial",
+      "harnesses": [
+        "slurm",
+        "k8s",
+        "standalone"
+      ]
+    },
+    {
       "id": "pyxis",
       "label": "Pyxis plugin",
       "category": "Containers",

@@ -126,6 +126,7 @@ _CHECK_ANCHORS = {
     "software.ncu.installed": _MONITORING_NCU,
     "software.ncu.profilingEnabled": _MONITORING_NCU,
     "software.lmod.modulesStatus": _ORCHESTRATION_MODULES,
+    "software.ubuntuMirror.status": "lifecycle",
     "software.cudaVisibleDevicesStatus": _ORCHESTRATION_CUDA,
     "software.nccl.installed": "networking",
     "software.mpi.srunPmixAvailable": (

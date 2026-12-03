@@ -211,6 +211,7 @@ _PASS_ASSESSMENTS = {
     ),
     "access.helm.status": "helm lists releases with the audited kubeconfig.",
     "slurm.accounting.sacctAvailable": "Slurm job accounting (sacct) is available.",
+    "software.ubuntuMirror.status": "Ubuntu archive entries in the apt sources use a provider mirror.",
     "resourceLimits": (
         "Slurm MaxMemPerNode and MaxMemPerCPU are UNLIMITED, so memory limits do not cap jobs."
     ),
@@ -383,6 +384,9 @@ _VERSION_SOURCE_KEYS: dict[str, str] = {
 }
 
 _REPRODUCTION_COMMANDS = {
+    "software.ubuntuMirror.status": (
+        "on a compute node: `grep -rhE '^(deb |URIs:)' /etc/apt/sources.list /etc/apt/sources.list.d/`"
+    ),
     "gpus.thermals.status": (
         "on an idle worker: `nvidia-smi --query-gpu=name,temperature.gpu,power.draw --format=csv` "
         "(AMD: `amd-smi metric`)"

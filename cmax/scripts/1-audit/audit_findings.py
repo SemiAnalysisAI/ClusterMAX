@@ -1251,6 +1251,13 @@ RULES: tuple[Rule, ...] = (
         _status_is("fail"),
         harnesses=frozenset({"slurm"}),
     ),
+    # Recommended only: Canonical hosts can still be a DNS-based provider mirror.
+    Rule(
+        "software.ubuntuMirror.status",
+        "Ubuntu apt sources use Canonical's public archive hosts",
+        CONFIG,
+        _status_is("default"),
+    ),
     Rule(
         "software.cudaVisibleDevicesStatus",
         "CUDA_VISIBLE_DEVICES is not configured by the scheduler",
@@ -2195,6 +2202,7 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "software.ncu.installed": "ncu-profiling",
     "software.ncu.profilingEnabled": "ncu-profiling",
     "software.lmod.modulesStatus": "lmod",
+    "software.ubuntuMirror.status": "ubuntu-mirror",
     "software.cudaVisibleDevicesStatus": None,
     "software.nccl.installed": "nccl-installed",
     "software.mpi.srunPmixAvailable": "mpi-srun-pmix",
@@ -2442,6 +2450,13 @@ def _finding_guidance(
         return (
             str(payload.get("message") or value),
             "Review the per-node huge-page policy and pool evidence. Run allocation trials only on an explicitly approved idle host.",
+            (), (),
+        )
+    if rule.key == "software.ubuntuMirror.status":
+        return (
+            f"Ubuntu archive entries use {nested_get(audit, 'software', 'ubuntuMirror', 'archiveHosts')}",
+            "Ask the provider whether DNS or a proxy sends these hosts to a provider mirror. "
+            "If not, run a mirror and point the node images at it.",
             (), (),
         )
     if rule.key == "resourceLimits":
