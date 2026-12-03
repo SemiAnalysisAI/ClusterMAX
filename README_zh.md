@@ -54,7 +54,7 @@ tools/                       公开数据检查脚本
 - Python >= 3.10
 - `prompt-toolkit>=3.0.52,<4`
 - `PyYAML>=6`
-- 开发与测试可选依赖（`dev`）：`build>=1`、`pytest>=8`、`pytest-xdist>=3`
+- 开发与测试可选依赖（`dev`）：`build>=1`、`jsonschema>=4`、`pytest>=8`、`pytest-xdist>=3`
 
 ## CLI 选项
 
@@ -107,7 +107,7 @@ tools/                       公开数据检查脚本
 
 评分所用的最低版本和厂商安全公告发布在 [ClusterMAX 最低版本表](https://www.clustermax.ai/minimum-versions)。
 
-每次实时运行 `cmax audit` 时，CLI 都会在启动阶段从 [minimum-versions.json](https://semianalysisai.github.io/ClusterMAX/minimum-versions.json) 拉取最新的机器可读版本表，并缓存到 `~/.cache/clustermax/`（或 `$XDG_CACHE_HOME/clustermax/`）。在离线环境或传入 `--no-fetch-minimums` 时，CLI 会使用缓存表或包内自带的版本表进行评分。
+每次实时运行 `cmax audit` 时，CLI 都会在启动阶段从 [minimum-versions.json](https://semianalysisai.github.io/ClusterMAX/minimum-versions.json) 拉取最新的机器可读版本表，并缓存到 `~/.cache/clustermax/`（或 `$XDG_CACHE_HOME/clustermax/`）。在离线环境或传入 `--no-fetch-minimums` 时，CLI 会使用缓存表或包内自带的版本表进行评分。如果 CLI 版本早于该版本表的 schema 版本，会继续使用内置版本表，并提示更新 clustermax。
 
 ## YAML 计划示例
 
@@ -143,6 +143,7 @@ audit_profile:
   - audit.values.json
   checks:
   - securityVersions.amdDriver.status
+  - provider.vclusterTenancy.mode
   - securityVersions.nvidiaDriver.status
   - securityVersions.nvidiaContainerToolkit.status
   - securityVersions.cudaToolkit.status
@@ -165,6 +166,7 @@ audit_profile:
   - security.badEpoll.status
   - security.sctpSendall.status
   - security.pwnescape.status
+  - security.slurmGpuDeviceIsolation.status
   - qemu-virtio-serial
   - vmscape
   - observability-isolation

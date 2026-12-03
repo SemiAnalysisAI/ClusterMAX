@@ -143,6 +143,7 @@ audit_profile:
   - audit.values.json
   checks:
   - securityVersions.amdDriver.status
+  - provider.vclusterTenancy.mode
   - securityVersions.nvidiaDriver.status
   - securityVersions.nvidiaContainerToolkit.status
   - securityVersions.cudaToolkit.status
@@ -165,6 +166,7 @@ audit_profile:
   - security.badEpoll.status
   - security.sctpSendall.status
   - security.pwnescape.status
+  - security.slurmGpuDeviceIsolation.status
   - qemu-virtio-serial
   - vmscape
   - observability-isolation
