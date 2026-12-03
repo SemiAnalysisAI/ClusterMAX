@@ -1013,7 +1013,7 @@ if [[ "$WORKER_CHECK_OK" == "true" ]]; then
         print_info "gdrdrv kernel module: loaded"
     else
         print_warn "gdrdrv kernel module: NOT loaded"
-        print_detail "Load with: modcheck gdrdrv  (or build/install gdrcopy first)"
+        print_detail "Load with: modprobe gdrdrv  (or build/install gdrcopy first)"
     fi
     [[ "$WORKER_GDRCOPY_DEV" == "true" ]] && print_info "/dev/gdrdrv: present" || print_detail "/dev/gdrdrv: missing (gdrdrv not loaded or no permissions)"
 else
@@ -1303,7 +1303,7 @@ if [[ "$WORKER_CHECK_OK" == "true" ]]; then
         print_error "NCU profiling: RESTRICTED on compute node ${WORKER_HOSTNAME} (NVreg_RestrictProfilingToAdminUsers not set to 0)"
         print_detail "Users will get: ==ERROR== ERR_NVGPUCTRPERM: Permission denied"
         print_detail "Fix (run once per compute node, then reboot):"
-        print_detail "  echo 'options nvidia NVreg_RestrictProfilingToAdminUsers=0' | sudo tee /etc/modcheck.d/nvprof.conf"
+        print_detail "  echo 'options nvidia NVreg_RestrictProfilingToAdminUsers=0' | sudo tee /etc/modprobe.d/nvprof.conf"
         print_detail "  sudo reboot"
         print_detail "Docker users also need: --cap-add SYS_ADMIN or --privileged"
     else
