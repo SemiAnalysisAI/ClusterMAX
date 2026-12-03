@@ -283,3 +283,12 @@ def test_immediate_findings_keep_unknown_distinct_from_version_failure():
         assert len(found) == (0 if severity is None else 1)
         if found:
             assert found[0].severity == severity
+
+
+def test_ubuntu_2604_resolute_generic_matches_minimum_table():
+    table = json.loads((WORKLOAD / "minimum-versions.json").read_text())
+    expected_abi = table["components"]["ubuntuResolute"]["kernelCves"]["linuxSctpSendall"]["kernels"]["linux"]["abi"]
+    assert sctp_sendall.UBUNTU_FIXED["7.0.0"] == expected_abi
+    assert sctp_sendall.grade(facts("7.0.0-44-generic"))["status"] == "pass"
+    assert sctp_sendall.grade(facts(f"7.0.0-{expected_abi - 1}-generic"))["status"] == "fail"
+
