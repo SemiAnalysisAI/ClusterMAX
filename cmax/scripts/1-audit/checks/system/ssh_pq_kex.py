@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import glob
 import json
 import os
 import re
@@ -78,15 +79,22 @@ def probe_server(host: str, port: int, timeout: float = SOCKET_TIMEOUT_S) -> dic
     return {"banner": banner.decode("ascii", "replace").strip(), "kex": kex, "hostKeys": host_keys}
 
 
-def _config_lines(root: str) -> list[str]:
-    main = Path(root + "/etc/ssh/sshd_config")
-    files = [main, *sorted(Path(root + "/etc/ssh/sshd_config.d").glob("*.conf"))]
+def _config_lines(root: str, path: str = "/etc/ssh/sshd_config", depth: int = 0) -> list[str]:
+    """sshd_config lines with each Include expanded in place, in the order sshd reads them."""
+    try:
+        text = Path(root + path).read_text(errors="replace")
+    except OSError:
+        return []
     lines = []
-    for path in files:
-        try:
-            lines.extend(path.read_text(errors="replace").splitlines())
-        except OSError:
-            continue
+    for line in text.splitlines():
+        parts = line.split("#", 1)[0].split()
+        if len(parts) > 1 and parts[0].lower() == "include" and depth < 16:
+            for pattern in parts[1:]:
+                pattern = pattern if pattern.startswith("/") else "/etc/ssh/" + pattern
+                for match in sorted(glob.glob(root + pattern)):
+                    lines.extend(_config_lines(root, match[len(root):], depth + 1))
+        else:
+            lines.append(line)
     return lines
 
 

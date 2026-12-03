@@ -133,7 +133,7 @@ In `container-check.sh`, the Docker client binary version never substitutes for 
 
 ### SSH post-quantum key exchange and host keys
 
-`checks/system/ssh_pq_kex.py` reads the methods that sshd offers on the standalone host, on the Slurm login node and every allocated worker, and on each Kubernetes GPU node through a privileged host pod. It reads the server KEXINIT on the local SSH port first. If it cannot, it uses `sshd -T` and then an explicit `KexAlgorithms` list in `sshd_config` and `sshd_config.d`. A `HostKeyAlgorithms` list from `sshd -T` proves PQ-only host keys only when every entry is post-quantum. Both checks never grade `CRITICAL`.
+`checks/system/ssh_pq_kex.py` reads the methods that sshd offers on the standalone host, on the Slurm login node and every allocated worker, and on each Kubernetes GPU node through a privileged host pod. It reads the server KEXINIT on the local SSH port first. If it cannot, it uses `sshd -T` and then an explicit `KexAlgorithms` list in `sshd_config` and the files it includes. A `HostKeyAlgorithms` list from `sshd -T` proves PQ-only host keys only when every entry is post-quantum. Both checks never grade `CRITICAL`.
 
 | Check ID | `PASS` | `WARNING` | `NOT_APPLICABLE` |
 | --- | --- | --- | --- |

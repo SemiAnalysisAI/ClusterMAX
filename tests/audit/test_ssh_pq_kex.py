@@ -7,6 +7,7 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import unittest
 from pathlib import Path
@@ -79,6 +80,13 @@ class SshPqKexTests(unittest.TestCase):
                  "Match User x", "Port 22"]
         self.assertEqual(check.config_facts(lines), ([2222], ["mlkem768x25519-sha256"]))
         self.assertEqual(check.config_facts(["KexAlgorithms -curve25519-sha256"]), ([], None))
+
+    def test_config_lines_expand_include_in_place(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            (Path(root) / "etc/ssh/sshd_config.d").mkdir(parents=True)
+            (Path(root) / "etc/ssh/sshd_config").write_text("Include sshd_config.d/*.conf\nKexAlgorithms curve25519-sha256\n")
+            (Path(root) / "etc/ssh/sshd_config.d/50-pq.conf").write_text("KexAlgorithms mlkem768x25519-sha256\n")
+            self.assertEqual(check.config_facts(check._config_lines(root))[1], ["mlkem768x25519-sha256"])
 
     def test_worker_falls_back_to_sshd_t_when_port_is_closed(self) -> None:
         def refused(host: str, port: int) -> dict:
