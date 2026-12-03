@@ -2136,6 +2136,8 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "nvidia-cdi-hook-monitoring": "security-nvidia-cdi-hook-monitoring",
     "ray-dashboard-exposure": "security-ray-dashboard-exposure",
     "aistore": "security-aistore",
+    "ssh-pq-kex": "security-ssh-pq-kex",
+    "ssh-pq-host-key": "security-ssh-pq-host-key",
 }
 
 

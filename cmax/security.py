@@ -1266,6 +1266,28 @@ def _runtime_exposure_evaluator(
     return evaluate
 
 
+def _ssh_pq_evaluator(topic: str, field: str, classical_field: str, what: str) -> Callable[[dict[str, Any]], tuple[str, str, str]]:
+    """Grade one verdict of checks/system/ssh_pq_kex.py; never critical."""
+    attest = f" Ask the provider to attest that sshd offers only post-quantum {what} methods."
+
+    def evaluate(audit: dict[str, Any]) -> tuple[str, str, str]:
+        payload = _get(audit, "ssh_pq_kex")
+        verdict = (payload.get(topic) if topic else payload) if isinstance(payload, dict) else None
+        if not isinstance(verdict, dict):
+            return WARNING, "not collected", "The SSH check did not run." + attest
+        status = str(verdict.get("status") or "unknown")
+        rows = []
+        for host in payload.get("hosts") or []:
+            classical = host.get(classical_field) or []
+            rows.append(f"{host.get('host')}: {host.get(field)}" + (f" ({','.join(classical)})" if classical else ""))
+        observed = "; ".join(rows[:8] + ([f"{len(rows) - 8} more"] if len(rows) > 8 else [])) or status
+        message = str(verdict.get("message") or "")
+        grade = {"pass": PASS, "not_applicable": NOT_APPLICABLE}.get(status, WARNING)
+        return grade, observed, message + (attest if status not in {"pass", "not_applicable", "warning"} else "")
+
+    return evaluate
+
+
 def _aistore(audit: dict[str, Any]) -> tuple[str, str, str]:
     """Grade each AIStore deployment against the minimum table."""
     topic = _get(audit, f"{_RUNTIME_EXPOSURE_KEY}.aistore")
@@ -2551,6 +2573,29 @@ CHECK_SPECS: tuple[CheckSpec, ...] = (
             ("NVD CVE-2023-48022", "https://nvd.nist.gov/vuln/detail/CVE-2023-48022"),
         ),
         _runtime_exposure_evaluator("ray"),
+    ),
+    CheckSpec(
+        "ssh-pq-kex",
+        "SSH post-quantum key exchange only",
+        "A recorded SSH session that used a classical key exchange can be decrypted later by a "
+        "quantum computer. sshd should offer only hybrid post-quantum methods. This check only warns.",
+        "Set KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512 in sshd_config "
+        "(sntrup761x25519-sha512 alone before OpenSSH 9.9) and restart sshd.",
+        _references(("OpenSSH post-quantum cryptography", "https://www.openssh.org/pq.html")),
+        _ssh_pq_evaluator("", "status", "classicalKex", "key exchange"),
+    ),
+    CheckSpec(
+        "ssh-pq-host-key",
+        "SSH post-quantum host keys only",
+        "A quantum computer can forge a classical host key signature and impersonate the node. "
+        "sshd should offer only hybrid post-quantum host keys. This check only warns.",
+        "Install OpenSSH 10.6 or newer, generate an ssh-mldsa44-ed25519 host key, and set "
+        "HostKeyAlgorithms ssh-mldsa44-ed25519 in sshd_config. Clients older than OpenSSH 10.6 cannot connect.",
+        _references(
+            ("OpenSSH post-quantum cryptography", "https://www.openssh.org/pq.html"),
+            ("OpenSSH 10.6 release notes", "https://www.openssh.org/txt/release-10.6"),
+        ),
+        _ssh_pq_evaluator("hostKey", "hostKeyStatus", "classicalHostKeys", "host key"),
     ),
     CheckSpec(
         "aistore",

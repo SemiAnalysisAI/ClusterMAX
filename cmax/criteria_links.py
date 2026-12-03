@@ -20,6 +20,11 @@ _SECURITY_ISOLATION = (
     "private-nodes-or-standalone-pass-and-vcluster-on-nodes-synced-from-the-"
     "host-cluster-fails"
 )
+_SECURITY_SSH_PQ = (
+    "security-ssh-servers-offer-only-post-quantum-key-exchange-ml-kem-or-"
+    "sntrup761-hybrids-and-host-key-ml-dsa-hybrid-methods-with-classical-"
+    "methods-disabled"
+)
 _SECURITY_UFM = (
     "security-infiniband-csps-enable-the-ufm-secured-bare-metal-cloud-profile-"
     "providing-a-comprehensive-set-of-security-features-required-for-secure-"
@@ -185,6 +190,8 @@ _CHECK_ANCHORS = {
     "nvidia-cdi-hook-monitoring": _SECURITY_ISOLATION,
     "ray-dashboard-exposure": _SECURITY_ISOLATION,
     "aistore": _SECURITY_ISOLATION,
+    "ssh-pq-kex": _SECURITY_SSH_PQ,
+    "ssh-pq-host-key": _SECURITY_SSH_PQ,
 }
 
 

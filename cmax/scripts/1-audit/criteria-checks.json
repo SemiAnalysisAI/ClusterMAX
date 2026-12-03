@@ -423,6 +423,28 @@
       ]
     },
     {
+      "id": "security-ssh-pq-kex",
+      "label": "SSH post-quantum key exchange only",
+      "category": "Security",
+      "coverage": "audit",
+      "harnesses": [
+        "slurm",
+        "k8s",
+        "standalone"
+      ]
+    },
+    {
+      "id": "security-ssh-pq-host-key",
+      "label": "SSH post-quantum host keys only",
+      "category": "Security",
+      "coverage": "audit",
+      "harnesses": [
+        "slurm",
+        "k8s",
+        "standalone"
+      ]
+    },
+    {
       "id": "gpu-drivers",
       "label": "GPU drivers present",
       "category": "GPU Stack",

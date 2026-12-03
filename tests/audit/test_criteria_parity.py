@@ -62,6 +62,8 @@ class CriteriaParityTests(unittest.TestCase):
             "nvidia-cdi-hook-monitoring",
             "ray-dashboard-exposure",
             "aistore",
+            "ssh-pq-kex",
+            "ssh-pq-host-key",
         }
 
         self.assertEqual(set(mapping), rule_keys | extension_ids)

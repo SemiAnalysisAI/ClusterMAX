@@ -41,6 +41,8 @@ _SECURITY_EXTENSION_IDS = frozenset(
         "nvidia-cdi-hook-monitoring",
         "ray-dashboard-exposure",
         "aistore",
+        "ssh-pq-kex",
+        "ssh-pq-host-key",
     }
 )
 _SECURITY_EXTENSION_HARNESSES = {
