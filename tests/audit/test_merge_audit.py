@@ -3,8 +3,8 @@
 
 from __future__ import annotations
 
+import bashtest
 import copy
-import importlib.util
 import json
 import unittest
 from pathlib import Path
@@ -16,17 +16,7 @@ import pytest
 MERGE_PATH = (
     Path(__file__).resolve().parents[2] / "cmax" / "scripts" / "1-audit" / "merge_audit.py"
 )
-
-
-def load_merge_module():
-    spec = importlib.util.spec_from_file_location("merge_audit_under_test", MERGE_PATH)
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-merge_audit = load_merge_module()
+merge_audit = bashtest.load_python_script(MERGE_PATH, "merge_audit_under_test")
 
 
 def merge_fixture(**facts) -> dict:
@@ -247,33 +237,24 @@ class MergeAuditTests(unittest.TestCase):
         self.assertEqual(values["audit_data"]["gpus"]["model"], "NVIDIA-A10G")
         self.assertEqual(values["audit_data"]["location"]["region"], "Maharashtra")
 
-    def test_coordinates_parsed_from_server_location(self) -> None:
+    def test_coordinates_parsing_from_server_location(self) -> None:
         audit = merge_fixture(
-            serverLocation={
-                "region": "Utah",
-                "country": "US",
-                "coordinates": "40.6097,-111.9391",
-            },
+            serverLocation={"region": "Utah", "country": "US", "coordinates": "40.6097,-111.9391"},
             gpus={"total": 4, "model": "NVIDIA GB300", "perNode": 4},
         )
-
         cluster = merge_audit.build_values(audit, harness="slurm", check_data={})["cluster"]
-
         self.assertAlmostEqual(cluster["latitude"], 40.6097)
         self.assertAlmostEqual(cluster["longitude"], -111.9391)
 
-    def test_coordinates_absent_or_malformed_are_omitted(self) -> None:
         for server_location in ({}, {"coordinates": ""}, {"coordinates": "not,a,number"}):
-            audit = {
-                "audit": {"timestamp": "2026-06-09T02:53:44Z"},
-                "serverLocation": server_location,
-                "nodes": {"total": 1},
-                "gpus": {"total": 4, "model": "NVIDIA GB300", "perNode": 4},
-                "software": {"ncclVersion": "unknown"},
-            }
-            cluster = merge_audit.build_values(audit, harness="slurm", check_data={})["cluster"]
-            self.assertNotIn("latitude", cluster)
-            self.assertNotIn("longitude", cluster)
+            with self.subTest(server_location=server_location):
+                cluster = merge_audit.build_values(
+                    merge_fixture(serverLocation=server_location, gpus={"total": 4, "model": "NVIDIA GB300", "perNode": 4}),
+                    harness="slurm",
+                    check_data={},
+                )["cluster"]
+                self.assertNotIn("latitude", cluster)
+                self.assertNotIn("longitude", cluster)
 
 
 class K8sCanonicalRemapTests(unittest.TestCase):
@@ -320,9 +301,7 @@ class K8sCanonicalRemapTests(unittest.TestCase):
         self.assertEqual(data["security"]["bmcIpmi"]["userAccess"], "allowed")
         self.assertEqual(data["security"]["bmcIpmi"]["sudoAccess"], "blocked")
         self.assertEqual(data["security"]["bmcIpmi"]["exposed"], True)
-        # The k8s probe runs only in the privileged audit pod. The fold must
-        # record that, so the grader does not read host-root reachability as
-        # tenant reachability.
+        # Mark privileged-pod vantage so graders do not treat host-root reachability as tenant access.
         self.assertEqual(data["security"]["bmcIpmi"]["measuredFrom"], "privileged-pod")
 
     def test_bmc_fold_records_blocked_access_and_absent_ipmitool(self) -> None:
@@ -434,30 +413,25 @@ class K8sCanonicalRemapTests(unittest.TestCase):
         self.assertEqual(stack["nodeExporter"], True)
         self.assertEqual(stack["nodeProblemDetector"], True)
 
-    def test_rdma_fabric_refined_to_roce_from_ethernet_topology(self) -> None:
-        audit = merge_fixture(
-            nodes={"total": 4},
-            gpus={"total": 32, "model": "NVIDIA H100", "perNode": 8},
-            networking={"rdmaType": "rdma"},
-            security={"ufmSecuredBareMetalCloud": {"status": "unknown", "applicable": None}},
+    def test_rdma_fabric_refined_from_nic_topology(self) -> None:
+        cases = (
+            ("Ethernet", {"status": "unknown", "applicable": None}, "roce", "not_applicable", False),
+            ("InfiniBand", {"status": "unknown"}, "infiniband", "manual", None),
         )
-        nt = {"node-01": [{"layer": "Ethernet", "name": "mlx5_0", "role": "fabric"}]}
-        out = merge_audit.build_values(audit, harness="k8s", check_data={"nic_topology": nt})["audit_data"]
-        self.assertEqual(out["networking"]["rdmaType"], "roce")
-        self.assertEqual(out["security"]["ufmSecuredBareMetalCloud"]["status"], "not_applicable")
-        self.assertEqual(out["security"]["ufmSecuredBareMetalCloud"]["applicable"], False)
-
-    def test_rdma_fabric_refined_to_ib_from_infiniband_topology(self) -> None:
-        audit = merge_fixture(
-            nodes={"total": 4},
-            gpus={"total": 32, "model": "NVIDIA H100", "perNode": 8},
-            networking={"rdmaType": "rdma"},
-            security={"ufmSecuredBareMetalCloud": {"status": "unknown"}},
-        )
-        nt = {"node-01": [{"layer": "InfiniBand", "name": "mlx5_0", "role": "fabric"}]}
-        out = merge_audit.build_values(audit, harness="k8s", check_data={"nic_topology": nt})["audit_data"]
-        self.assertEqual(out["networking"]["rdmaType"], "infiniband")
-        self.assertEqual(out["security"]["ufmSecuredBareMetalCloud"]["status"], "manual")
+        for layer, ufm_in, expected_rdma, expected_status, expected_applicable in cases:
+            with self.subTest(layer=layer):
+                audit = merge_fixture(
+                    nodes={"total": 4},
+                    gpus={"total": 32, "model": "NVIDIA H100", "perNode": 8},
+                    networking={"rdmaType": "rdma"},
+                    security={"ufmSecuredBareMetalCloud": dict(ufm_in)},
+                )
+                nt = {"node-01": [{"layer": layer, "name": "mlx5_0", "role": "fabric"}]}
+                out = merge_audit.build_values(audit, harness="k8s", check_data={"nic_topology": nt})["audit_data"]
+                self.assertEqual(out["networking"]["rdmaType"], expected_rdma)
+                self.assertEqual(out["security"]["ufmSecuredBareMetalCloud"]["status"], expected_status)
+                if expected_applicable is not None:
+                    self.assertEqual(out["security"]["ufmSecuredBareMetalCloud"]["applicable"], expected_applicable)
 
     def _ufm_audit(self) -> dict:
         return {

@@ -53,79 +53,52 @@ class PlanAuditTests(unittest.TestCase):
                 "b300-cluster",
             )
 
-    def test_direct_driver_fallback_uses_runs_layout(self) -> None:
+    def test_plan_audit_slug_and_out_dir_layout(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo_root = Path(tmp).resolve()
-            plan_path = repo_root / "plan.env"
-
-            with (
-                patch.dict(
-                    plan_audit.os.environ,
+            custom_out = repo_root / "audit" / "20260601-010203"
+            cases = [
+                (
                     {"CLUSTERMAX_AUDIT_HARNESS": "slurm", "CLUSTER_NAME": "direct-cluster"},
-                    clear=True,
+                    "direct-cluster",
+                    str(repo_root / "runs" / "direct-cluster" / "20260601-010203" / "audit"),
                 ),
-                patch.object(plan_audit, "now_ts", lambda: "20260601-010203"),
-            ):
-                rc = plan_audit.main(["plan_audit.py", str(repo_root), str(plan_path)])
-
-            self.assertEqual(rc, 0)
-            plan = dict(
-                line.split("=", 1)
-                for line in plan_path.read_text().splitlines()
-                if line
-            )
-            self.assertEqual(plan["SLUG"], "direct-cluster")
-            self.assertEqual(
-                plan["OUT_DIR"],
-                str(repo_root / "runs" / "direct-cluster" / "20260601-010203" / "audit"),
-            )
-
-    def test_explicit_slug_wins_with_custom_results_directory(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            repo_root = Path(tmp).resolve()
-            out_dir = repo_root / "audit" / "20260601-010203"
-            plan_path = repo_root / "plan.env"
-
-            with patch.dict(
-                plan_audit.os.environ,
-                {
-                    "CLUSTERMAX_AUDIT_HARNESS": "standalone",
-                    "CLUSTER_SLUG": "security-gpu-host",
-                    "RUN_RESULTS_DIR": str(out_dir),
-                },
-                clear=True,
-            ):
-                rc = plan_audit.main(
-                    ["plan_audit.py", str(repo_root), str(plan_path)]
-                )
-
-            self.assertEqual(rc, 0)
-            plan = dict(
-                line.split("=", 1)
-                for line in plan_path.read_text().splitlines()
-                if line
-            )
-            self.assertEqual(plan["SLUG"], "security-gpu-host")
-            self.assertEqual(plan["OUT_DIR"], str(out_dir))
+                (
+                    {
+                        "CLUSTERMAX_AUDIT_HARNESS": "standalone",
+                        "CLUSTER_SLUG": "security-gpu-host",
+                        "RUN_RESULTS_DIR": str(custom_out),
+                    },
+                    "security-gpu-host",
+                    str(custom_out),
+                ),
+            ]
+            for idx, (env, expected_slug, expected_out) in enumerate(cases):
+                with self.subTest(slug=expected_slug):
+                    plan_path = repo_root / f"plan-{idx}.env"
+                    with (
+                        patch.dict(plan_audit.os.environ, env, clear=True),
+                        patch.object(plan_audit, "now_ts", lambda: "20260601-010203"),
+                    ):
+                        rc = plan_audit.main(["plan_audit.py", str(repo_root), str(plan_path)])
+                    self.assertEqual(rc, 0)
+                    plan = dict(line.split("=", 1) for line in plan_path.read_text().splitlines() if line)
+                    self.assertEqual(plan["SLUG"], expected_slug)
+                    self.assertEqual(plan["OUT_DIR"], expected_out)
 
 
 class RunLegacyAuditTests(unittest.TestCase):
     def test_each_harness_has_one_collector(self) -> None:
-        # `cmax audit` and `cmax audit security` must read the same evidence.
-        # A scope-specific collector, for example cluster-audit-slurm-security.sh,
-        # lets the two commands drift apart, so none may exist.
+        # No scope-specific collectors (e.g. cluster-audit-slurm-security.sh).
         self.assertEqual(sorted(AUDIT_SCRIPTS.glob("cluster-audit-*-*.sh")), [])
         for harness in ("slurm", "standalone", "k8s"):
             with self.subTest(harness=harness):
-                collector = AUDIT_SCRIPTS / f"cluster-audit-{harness}.sh"
-                source = collector.read_text()
+                source = (AUDIT_SCRIPTS / f"cluster-audit-{harness}.sh").read_text()
                 self.assertIn('. "$WORKLOAD_DIR/security-fleet.sh"', source)
                 self.assertIn(f"merge_security_fleet {harness} ", source)
 
     def test_collector_runs_without_the_audit_scope(self) -> None:
-        # host-check.sh skips facts when CLUSTERMAX_AUDIT_SCOPE=security, and
-        # srun passes the environment to the worker. The scope only filters
-        # the report, so it must not reach the collector.
+        # Scope only filters the report and must not leak to the collector.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             audit_script = root / "cluster-audit-slurm.sh"
@@ -219,39 +192,17 @@ class RunLegacyAuditTests(unittest.TestCase):
 
 
 @pytest.mark.parametrize(
-    "audit",
-    [
-        {"gpus": {"total": 32, "driverVersion": "unknown"}},
-        {"gpus": {"total": 32, "driverVersion": "not-found"}},
-        {
-            "gpus": {"total": 32, "driverVersion": "not-found"},
-            "hostCheck": {"WORKER_DRIVER_VERSION": "N/A"},
-        },
-    ],
-    ids=["unknown-driver", "missing-driver", "missing-host-driver"],
-)
-def test_k8s_requires_driver_evidence(audit: dict) -> None:
-    audit["software"] = {"workerCheckOk": False}
-    assert not validate_audit.validate_worker_check(audit, "k8s", Path("unused.json"))
-
-
-def test_k8s_accepts_host_check_driver_fallback() -> None:
-    audit = {
-        "gpus": {"total": 32, "driverVersion": "unknown"},
-        "hostCheck": {"WORKER_DRIVER_VERSION": "590.48.01"},
-        "software": {"workerCheckOk": False},
-    }
-    assert validate_audit.validate_worker_check(audit, "k8s", Path("unused.json"))
-
-
-@pytest.mark.parametrize(
     ("harness", "audit", "expected"),
     [
+        ("k8s", {"gpus": {"total": 32, "driverVersion": "unknown"}, "software": {"workerCheckOk": False}}, False),
+        ("k8s", {"gpus": {"total": 32, "driverVersion": "not-found"}, "software": {"workerCheckOk": False}}, False),
+        ("k8s", {"gpus": {"total": 32, "driverVersion": "not-found"}, "hostCheck": {"WORKER_DRIVER_VERSION": "N/A"}, "software": {"workerCheckOk": False}}, False),
+        ("k8s", {"gpus": {"total": 32, "driverVersion": "unknown"}, "hostCheck": {"WORKER_DRIVER_VERSION": "590.48.01"}, "software": {"workerCheckOk": False}}, True),
         ("k8s", {"gpus": {"total": 0}}, True),
         ("slurm", {"software": {"workerCheckOk": False}}, False),
         ("slurm", {"software": {"workerCheckOk": True}}, True),
     ],
-    ids=["no-gpus", "failed-worker-check", "successful-worker-check"],
+    ids=["unknown-driver", "missing-driver", "missing-host-driver", "host-driver-fallback", "no-gpus", "failed-worker-check", "successful-worker-check"],
 )
-def test_publish_gate(harness: str, audit: dict, expected: bool) -> None:
+def test_validate_worker_check(harness: str, audit: dict, expected: bool) -> None:
     assert validate_audit.validate_worker_check(audit, harness, Path("unused.json")) is expected

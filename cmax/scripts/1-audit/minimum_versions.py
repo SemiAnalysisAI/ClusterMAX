@@ -1,19 +1,5 @@
 #!/usr/bin/env python3
-"""Read the generated minimum version table.
-
-`minimum-versions.json` holds every published minimum version the audit grades
-against. A daily GitHub Actions workflow regenerates it from upstream feeds
-(NVIDIA CSAF, OSV, and the Ubuntu security API) and opens a pull request. Every
-audit fetches the published copy of this table on startup; a cluster
-with no outbound network prints one warning, grades against the installed
-table, and stays reproducible with `--no-fetch-minimums`.
-
-This module is the only reader. It is import-safe from the workload Python
-checks and callable from the collector shell scripts:
-
-    python3 minimum_versions.py --get components.nvidiaDriver.branches.595
-    python3 minimum_versions.py --stale && echo "minimum table is old"
-"""
+"""Read and query cmax/scripts/1-audit/minimum-versions.json (import-safe and CLI)."""
 
 from __future__ import annotations
 
@@ -335,18 +321,7 @@ def active_grace_period(
     *,
     today: date | None = None,
 ) -> dict[str, Any] | None:
-    """Return the active vendor window for one minimum or possible minimum set.
-
-    The grace clock starts on the later of bulletin publication and confirmed
-    fixed-release availability. That date is calendar day zero. The next three
-    UTC calendar dates remain in the window, so enforcement starts on the
-    fourth date after the clock starts. A minimum with a bulletin but no confirmed
-    fix availability remains a pass until the refresh records availability.
-
-    A version can be below every possible minimum while its exact release line is
-    unavailable. In that case, enforcement waits for confirmed availability on
-    every candidate and uses the candidate with the latest grace start.
-    """
+    """Return active 3-day vendor grace metadata from max(bulletin, fix-availability) date, or None."""
     if selector is None or isinstance(selector, str):
         selectors: tuple[str | None, ...] = (selector,)
     else:

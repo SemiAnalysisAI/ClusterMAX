@@ -1,29 +1,6 @@
 #!/bin/bash
-# Fleet security evidence for the audit collectors.
-#
-# Each harness has one collector (cluster-audit-<harness>.sh). That collector
-# reads the sampled GPU worker in full, then sources this file and calls
-# merge_security_fleet before it writes its JSON. The merge reads every other
-# host that a security verdict depends on:
-#
-#   - PwnEscape, SCTP sendall, AMD KVM, Fragnesia and Januscape facts on every
-#     worker, the login host and each control-plane host (host_fleet.py).
-#   - The host and container checks on every GPU host (security_fleet.py).
-#   - On Kubernetes, the BMC and IPMI probe on every worker node.
-#
-# `cmax audit` and `cmax audit security` run the same collector, so the two
-# commands always grade the same evidence. The security scope only filters
-# which checks run_checks.py reports.
-#
-# The caller must source audit-common.sh first and define print_info,
-# print_error and WORKLOAD_DIR.
-
-json_bool() {
-    case "${1:-}" in
-        true|false) printf '%s' "$1" ;;
-        *) printf 'false' ;;
-    esac
-}
+# Fleet security evidence merged into collector JSON by merge_security_fleet.
+# Caller must source audit-common.sh first and set print_info, print_error, WORKLOAD_DIR.
 
 json_int() {
     case "${1:-}" in
@@ -32,36 +9,21 @@ json_int() {
     esac
 }
 
-
 K8S_SECURITY_NODE=""
-K8S_SECURITY_NODE_COUNT=1
-K8S_SECURITY_GPU_NODE_COUNT=1
-K8S_SECURITY_GPU_COUNT=0
-K8S_SECURITY_GPU_VENDOR="nvidia"
-K8S_SECURITY_GPU_MODEL="unknown"
 K8S_SECURITY_DRIVER_VERSION="unknown"
-K8S_SECURITY_CUDA_VERSION="unknown"
 K8S_SECURITY_CHECK_NS="${CLUSTERMAX_AUDIT_K8S_NAMESPACE:-default}"
 K8S_SECURITY_CHECK_POD=""
 K8S_SECURITY_NODES_JSON='{"items":[]}'
 K8S_SECURITY_WORKER_NODES_JSON='[]'
 K8S_BMC_IPMI_JSON='{}'
-# PwnEscape is a sandbox escape, so the collector reads every worker and
-# control-plane host, not only the sampled GPU worker. Each line holds one host
-# record for pwnescape.py --fleet.
 PWNESCAPE_HOST_RECORDS=""
 PWNESCAPE_CONTROL_PLANE_JSON='{"discovered": false, "detail": "The audit did not look for control-plane hosts."}'
-# Host-level minimums (driver, runtime, firmware, kernel) on the sampled worker
-# say nothing about the other GPU hosts, so the collector reads every GPU host
-# and security_fleet.py reports the worst one. Each line holds one host record.
 SECURITY_HOST_RECORDS=""
 SECURITY_GPU_HOSTS_TOTAL=0
 K8S_SECURITY_GPU_NODES=$'\n'
 SECURITY_HOST_LIMIT="${CLUSTERMAX_AUDIT_SECURITY_HOST_LIMIT:-32}"
 [[ "$SECURITY_HOST_LIMIT" =~ ^[1-9][0-9]*$ ]] || SECURITY_HOST_LIMIT=32
 
-# Append one host record. An empty or partial fact block leaves the host
-# unassessed, and the fleet grader then blocks a pass.
 add_pwnescape_host_record() {
     local node="$1" role="$2" facts="$3" error="$4" checked=false
     grep -q '^WORKER_GUEST_KERNEL_RUNNING=' <<< "$facts" && checked=true
@@ -72,8 +34,6 @@ add_pwnescape_host_record() {
         }')"$'\n'
 }
 
-# Replace the sampled-worker PwnEscape verdict with the fleet verdict. A
-# grader failure must not leave the sampled verdict in place as a pass.
 apply_pwnescape_fleet() {
     local fleet
     if fleet=$(printf '%s' "$PWNESCAPE_HOST_RECORDS" \
@@ -91,9 +51,7 @@ apply_pwnescape_fleet() {
     fi
 }
 
-# Grade one host's host-check and container-check output. The subshell keeps
-# the sampled worker's WORKER_* values intact. Output that lacks the host-check
-# marker leaves the host unassessed, and the fleet grader then blocks a pass.
+# Subshell isolates each host's WORKER_* variables from the sampled worker's values.
 security_host_record() {
     local node="$1" host_out="$2" container_out="$3" error="$4" label_driver="${5:-unknown}"
     local kubelet_containerd="${6:-}"
@@ -165,8 +123,6 @@ add_security_host_record() {
     SECURITY_HOST_RECORDS+="$(security_host_record "$@")"$'\n'
 }
 
-# Replace each host-level check with its fleet verdict. A grader failure must
-# not leave the sampled verdicts in place as a fleet pass.
 apply_security_host_fleet() {
     local merged
     [[ -n "$SECURITY_HOST_RECORDS" ]] || return 0
@@ -191,15 +147,7 @@ apply_security_host_fleet() {
     print_info "Host-level security checks: read $(grep -c '"checked":true' <<< "$SECURITY_HOST_RECORDS" || true) of ${SECURITY_GPU_HOSTS_TOTAL} GPU host(s)"
 }
 
-# Grade the host-kernel CVEs across every node the fleet collector reached:
-# workers, the login host, and every control-plane host. The sampled GPU
-# worker stays the source for the fleet-scope version rows; these rows are
-# fleet-scope from the start, so the merge can fold them over the sampled
-# result without re-collecting.
-#
-# A fleet result that did not itself fail must not clear a failure the sampled
-# worker already recorded. The extra host read can miss that worker. The
-# failure stays in the merged object, with the fleet coverage fields beside it.
+# Grade host-kernel CVEs across the fleet without clearing a proven sampled-worker failure.
 apply_host_fleet() {
     local fleet floor grace=false
     local -r keep_proven='
@@ -245,26 +193,15 @@ apply_host_fleet() {
             | keep_proven($before; "januscape")
         ' <<< "$SECURITY_ADVISORY_JSON")
     else
-        SECURITY_ADVISORY_JSON=$(jq "$keep_proven"'
+        local reason="The host fleet grader failed. Every host needs CVE-specific patch evidence."
+        SECURITY_ADVISORY_JSON=$(jq --arg reason "$reason" "$keep_proven"'
             . as $before
-            | .pwnescape = {
-                status: "unknown", scope: "fleet", exploitTested: false,
-                reason: "The host fleet grader failed. Every host needs CVE-specific patch evidence."
-            }
-            | .sctpSendall = {
-                status: "unknown", scope: "fleet", exploitTested: false,
-                reason: "The host fleet grader failed. Every host needs CVE-specific patch evidence."
-            }
-            | .kvmSvm = {
-                status: "unknown", scope: "fleet", exploitTested: false,
-                reason: "The host fleet grader failed. Every host needs CVE-specific patch evidence."
-            }
-            | .fragnesia = ((.fragnesia // {})
-                + {status: "unknown", scope: "fleet",
-                   reason: "The host fleet grader failed. Every host needs CVE-specific patch evidence."})
-            | .januscape = ((.januscape // {})
-                + {status: "unknown", exposed: "unknown", scope: "fleet",
-                   reason: "The host fleet grader failed. Every host needs CVE-specific patch evidence."})
+            | {status: "unknown", scope: "fleet", exploitTested: false, reason: $reason} as $unknown
+            | .pwnescape = $unknown
+            | .sctpSendall = $unknown
+            | .kvmSvm = $unknown
+            | .fragnesia = ((.fragnesia // {}) + {status: "unknown", scope: "fleet", reason: $reason})
+            | .januscape = ((.januscape // {}) + {status: "unknown", exposed: "unknown", scope: "fleet", reason: $reason})
             | keep_proven($before; "pwnescape")
             | keep_proven($before; "sctpSendall")
             | keep_proven($before; "kvmSvm")
@@ -284,7 +221,7 @@ cleanup_k8s_security_pod() {
 }
 
 prepare_k8s_security_pod() {
-    local nodes_json nv_total amd_total resource_key apply_error
+    local nodes_json nv_total amd_total resource_key
     nodes_json=$(kubectl get nodes -o json --request-timeout=60s)
     K8S_SECURITY_NODES_JSON="$nodes_json"
     K8S_SECURITY_WORKER_NODES_JSON=$(jq -c '
@@ -293,22 +230,15 @@ prepare_k8s_security_pod() {
           and ((.metadata.labels // {}) | has("node-role.kubernetes.io/master") | not)
         )] as $workers
         | if ($workers | length) > 0 then $workers else .items end' <<< "$nodes_json")
-    K8S_SECURITY_NODE_COUNT=$(jq -r 'length' <<< "$K8S_SECURITY_WORKER_NODES_JSON")
     nv_total=$(jq '[.[].status.capacity["nvidia.com/gpu"] // "0" | tonumber] | add // 0' <<< "$K8S_SECURITY_WORKER_NODES_JSON")
     amd_total=$(jq '[.[].status.capacity["amd.com/gpu"] // "0" | tonumber] | add // 0' <<< "$K8S_SECURITY_WORKER_NODES_JSON")
     resource_key="nvidia.com/gpu"
-    K8S_SECURITY_GPU_COUNT="$nv_total"
     if [[ "$nv_total" -eq 0 && "$amd_total" -gt 0 ]]; then
         resource_key="amd.com/gpu"
-        K8S_SECURITY_GPU_COUNT="$amd_total"
-        K8S_SECURITY_GPU_VENDOR="amd"
     fi
     K8S_SECURITY_GPU_NODES=$'\n'"$(jq -r --arg key "$resource_key" \
         '.[] | select((.status.capacity[$key] // "0" | tonumber) > 0) | .metadata.name' \
         <<< "$K8S_SECURITY_WORKER_NODES_JSON")"$'\n'
-    K8S_SECURITY_GPU_NODE_COUNT=$(jq -r --arg key "$resource_key" \
-        '[.[] | select((.status.capacity[$key] // "0" | tonumber) > 0)] | length' \
-        <<< "$K8S_SECURITY_WORKER_NODES_JSON")
     K8S_SECURITY_NODE=$(jq -r --arg key "$resource_key" '
         ([.[] | select((.status.capacity[$key] // "0" | tonumber) > 0) | .metadata.name]
          + [.[].metadata.name]) | first // empty' <<< "$K8S_SECURITY_WORKER_NODES_JSON")
@@ -316,25 +246,7 @@ prepare_k8s_security_pod() {
         print_error "No Kubernetes node is available for the security host check."
         return 1
     fi
-    K8S_SECURITY_GPU_MODEL=$(jq -r --arg node "$K8S_SECURITY_NODE" '
-        .items[] | select(.metadata.name == $node)
-        | (.metadata.labels["nvidia.com/gpu.product"]
-           // .metadata.labels["amd.com/gpu.product-name"] // "unknown")' \
-        <<< "$nodes_json")
-    K8S_SECURITY_DRIVER_VERSION=$(jq -r --arg node "$K8S_SECURITY_NODE" '
-        .items[] | select(.metadata.name == $node) | .metadata.labels as $l
-        | ($l["amd.com/gpu.driver-version"]
-           // (if ($l["nvidia.com/cuda.driver.major"] // "") != ""
-               then (($l["nvidia.com/cuda.driver.major"] // "") + "."
-                     + ($l["nvidia.com/cuda.driver.minor"] // "0") + "."
-                     + ($l["nvidia.com/cuda.driver.rev"] // "0"))
-               else "unknown" end))' <<< "$nodes_json")
-    K8S_SECURITY_CUDA_VERSION=$(jq -r --arg node "$K8S_SECURITY_NODE" '
-        .items[] | select(.metadata.name == $node) | .metadata.labels as $l
-        | if ($l["nvidia.com/cuda.runtime.major"] // "") != ""
-          then (($l["nvidia.com/cuda.runtime.major"] // "") + "."
-                + ($l["nvidia.com/cuda.runtime.minor"] // "0"))
-          else "unknown" end' <<< "$nodes_json")
+    K8S_SECURITY_DRIVER_VERSION=$(k8s_label_driver "$K8S_SECURITY_NODE")
 
     create_k8s_security_pod "$K8S_SECURITY_NODE"
 }
@@ -499,8 +411,6 @@ k8s_label_driver() {
                else "unknown" end))' <<< "$K8S_SECURITY_NODES_JSON" 2>/dev/null || echo unknown
 }
 
-# Read one more GPU host through the current host-root pod: the same host and
-# container checks the sampled worker ran.
 k8s_security_host_record_for_current_pod() {
     local node="$1" host_out container_out=""
     host_out=$(run_k8s_security_script < "$WORKLOAD_DIR/host-check.sh" 2>/dev/null || true)
@@ -522,9 +432,6 @@ k8s_bmc_unchecked_record() {
     }'
 }
 
-# Visit every registered node once. Each visit reads PwnEscape facts, because
-# a sandbox escape on any worker or control-plane host defeats the tenant
-# boundary. A visit to a worker node also runs the BMC probe within its limit.
 collect_k8s_host_fleet() {
     local first_node="$K8S_SECURITY_NODE" node role limit records="" checked_count=1
     local bmc_nodes control_count pod_ready is_gpu gpu_read=0
@@ -612,9 +519,6 @@ collect_k8s_host_fleet() {
     cleanup_k8s_security_pod
 }
 
-# Print the short names of the slurmctld and slurmdbd hosts. `scontrol show
-# config` reports `SlurmctldHost[0] = name(addr)` and `AccountingStorageHost =
-# name`, and a configless or older daemon may report neither.
 slurm_control_hosts() {
     scontrol show config 2>/dev/null | awk -F' = ' '
         $1 ~ /^SlurmctldHost\[[0-9]+\] *$/ || $1 ~ /^ControlMachine *$/ \
@@ -627,9 +531,6 @@ slurm_control_hosts() {
         }' | sort -u || true
 }
 
-# Run the PwnEscape fact script on one Slurm node. A node in the current
-# allocation runs as an overlapping step. Any other node gets its own short
-# allocation, and --immediate keeps a busy node from blocking the audit.
 slurm_pwnescape_facts_on_node() {
     local node="$1" partition="$2"
     local floor
@@ -646,11 +547,8 @@ slurm_pwnescape_facts_on_node() {
     fi
 }
 
-# Read every compute node, the login host that runs this audit, and every
-# slurmctld and slurmdbd host. A control host that is not a compute node is
-# read over ssh in batch mode, so the audit never prompts for a credential.
 collect_slurm_pwnescape_fleet() {
-    local rows node partition host local_host tmp batch="" batch_size=0 concurrency
+    local rows node partition host local_host tmp batch_size=0 concurrency
     local compute_nodes control_hosts facts floor srun_err err_msg
     floor=$(minimum_version components.ubuntuNoble.packages.linuxFragnesia.abi)
     concurrency="${CLUSTERMAX_AUDIT_PWNESCAPE_CONCURRENCY:-16}"
@@ -659,12 +557,10 @@ collect_slurm_pwnescape_fleet() {
     if [[ -n "${SLURM_JOB_NODELIST:-}" ]]; then
         SLURM_ALLOCATION_NODES+="$(scontrol show hostnames "$SLURM_JOB_NODELIST" 2>/dev/null)"$'\n'
     fi
-    # One row per node, in the node's first listed partition.
     rows=$(sinfo -N -h -o '%N|%P' 2>/dev/null | tr -d '*' | awk -F'|' '!seen[$1]++' || true)
     compute_nodes=$'\n'"$(cut -d'|' -f1 <<< "$rows")"$'\n'
     tmp=$(mktemp -d)
-    # Launch a bounded batch, wait for it, then launch the next batch. This
-    # avoids `wait -n`, which older bash releases on login nodes do not have.
+    # Batch wait avoids `wait -n`, absent in older bash on login nodes.
     while IFS='|' read -r node partition; do
         [[ -n "$node" ]] || continue
         slurm_pwnescape_facts_on_node "$node" "$partition" > "$tmp/$node.facts" 2> "$tmp/$node.err" &
@@ -723,10 +619,6 @@ collect_slurm_pwnescape_fleet() {
     print_info "PwnEscape: read $(grep -c '"checked":true' <<< "$PWNESCAPE_HOST_RECORDS" || true) host(s)"
 }
 
-# Run one focused check script on one Slurm GPU node, the way the PwnEscape
-# fleet reads its nodes: an overlapping step inside the current allocation,
-# otherwise a short allocation that --immediate keeps from waiting on a busy
-# node.
 slurm_security_script_on_node() {
     local node="$1" partition="$2" script="$3" limit="$4"
     local nvidia_branch_floors
@@ -746,7 +638,6 @@ slurm_security_script_on_node() {
     fi
 }
 
-# Read every GPU node with the sampled worker's host and container checks.
 collect_slurm_security_host_fleet() {
     local rows node partition tmp batch_size=0 concurrency sampled n_read=0 srun_err err_msg
     concurrency="${CLUSTERMAX_AUDIT_SECURITY_CONCURRENCY:-8}"
@@ -755,7 +646,6 @@ collect_slurm_security_host_fleet() {
     if [[ -n "${SLURM_JOB_NODELIST:-}" ]]; then
         SLURM_ALLOCATION_NODES+="$(scontrol show hostnames "$SLURM_JOB_NODELIST" 2>/dev/null)"$'\n'
     fi
-    # One row per GPU node, in the node's first listed GPU partition.
     rows=$(sinfo -N -h -o '%N|%P|%G' 2>/dev/null | tr -d '*' \
         | awk -F'|' 'tolower($3) ~ /gpu/ && !seen[$1]++ {print $1 "|" $2}' || true)
     SECURITY_GPU_HOSTS_TOTAL=$(grep -c . <<< "$rows" || true)
@@ -810,18 +700,11 @@ collect_slurm_security_host_fleet() {
 }
 
 
-# Read one KEY=value line from host-check output.
 security_fact() {
     sed -n "s/^$1=//p" <<< "$2" | head -1
 }
 
-# Fold the fleet evidence into JSON_OUTPUT, the JSON the collector built from
-# its sampled worker. Usage: merge_security_fleet HARNESS SAMPLED_HOST_OUTPUT
-#
-# The collector has already graded the sampled worker. This step adds the
-# other hosts and replaces each host-level verdict with the fleet verdict, the
-# same verdict for `cmax audit` and `cmax audit security`. A standalone target
-# is one host, so its sampled verdict is already complete.
+# Usage: merge_security_fleet HARNESS SAMPLED_HOST_OUTPUT
 merge_security_fleet() {
     local harness="$1" sampled_out="${2:-}" pcie runtime_enriched
     pcie=$(jq -cn \
@@ -863,10 +746,7 @@ merge_security_fleet() {
     fi
     apply_security_host_fleet
     apply_host_fleet
-    # The fleet JSON can pass the kernel limit for one argument, so jq reads
-    # it from a file descriptor, not from the command line.
-    # A merge failure keeps the collected JSON, so one bad step cannot empty
-    # the whole audit.
+    # Use --slurpfile because fleet JSON can exceed kernel argv limits; keep JSON_OUTPUT on failure.
     local merged_json
     if merged_json=$(jq -c --slurpfile versions <(printf '%s' "$SECURITY_VERSION_AUDIT_JSON") \
             --slurpfile security <(printf '%s' "$SECURITY_ADVISORY_JSON") \

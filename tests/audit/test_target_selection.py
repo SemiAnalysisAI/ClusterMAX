@@ -23,6 +23,30 @@ def completed(
     return subprocess.CompletedProcess(args, returncode, stdout, stderr)
 
 
+def make_kubectl_fake(
+    contexts: tuple[str, ...] = ("development", "production"),
+    current: dict[str, str] | None = None,
+    version_ok: bool | None = True,
+):
+    state = current if current is not None else {"context": contexts[0]}
+
+    def fake_run(command, **_kwargs):
+        if command[-4:] == ["config", "get-contexts", "-o", "name"]:
+            return completed(command, stdout="\n".join(contexts) + "\n")
+        if command[-2:] == ["config", "current-context"]:
+            return completed(command, stdout=state["context"] + "\n")
+        if command[-3:-1] == ["config", "use-context"]:
+            state["context"] = command[-1]
+            return completed(command, stdout="switched\n")
+        if command[-1] == "/version" and version_ok is not None:
+            if version_ok:
+                return completed(command, stdout="Kubernetes control plane is running\n")
+            return completed(command, returncode=1, stderr="connection refused\n")
+        raise AssertionError(command)
+
+    return fake_run, state
+
+
 def test_macos_target_is_reported_before_confirmation() -> None:
     target = security.SecurityTarget("standalone", "local")
     output = io.StringIO()
@@ -107,51 +131,26 @@ def test_noninteractive_auto_detection_requires_an_explicit_decision() -> None:
         )
 
 
-def test_noninteractive_explicit_target_is_confirmation() -> None:
-    target = security.SecurityTarget("standalone", "local", True)
+@pytest.mark.parametrize(
+    ("target", "kwargs", "phrase"),
+    [
+        (security.SecurityTarget("standalone", "local", True), {}, "accepted from the explicit target"),
+        (security.SecurityTarget("standalone", "local"), {"assume_yes": True}, "accepted with --yes"),
+    ],
+)
+def test_noninteractive_acceptance(target, kwargs, phrase: str) -> None:
     output = io.StringIO()
     selected = target_selection.prepare_audit_target(
-        target,
-        command="cmax audit",
-        stream=output,
-        interactive=False,
-        environ={},
+        target, command="cmax audit", stream=output, interactive=False, environ={}, **kwargs
     )
     assert selected == target
-    assert "accepted from the explicit target" in output.getvalue()
-
-
-def test_yes_reports_and_accepts_an_auto_detected_target() -> None:
-    target = security.SecurityTarget("standalone", "local")
-    output = io.StringIO()
-    selected = target_selection.prepare_audit_target(
-        target,
-        command="cmax audit",
-        assume_yes=True,
-        stream=output,
-        interactive=False,
-        environ={},
-    )
-    assert selected == target
-    assert "accepted with --yes" in output.getvalue()
+    assert phrase in output.getvalue()
 
 
 def test_kubernetes_selection_applies_kubeconfig_and_context(tmp_path: Path) -> None:
     kubeconfig = tmp_path / "config"
     kubeconfig.write_text("apiVersion: v1\n")
-    current = {"context": "development"}
-
-    def fake_run(command, **_kwargs):
-        if command[-4:] == ["config", "get-contexts", "-o", "name"]:
-            return completed(command, stdout="development\nproduction\n")
-        if command[-2:] == ["config", "current-context"]:
-            return completed(command, stdout=current["context"] + "\n")
-        if command[-3:-1] == ["config", "use-context"]:
-            current["context"] = command[-1]
-            return completed(command, stdout="switched\n")
-        if command[-1] == "/version":
-            return completed(command, stdout="Kubernetes control plane is running\n")
-        raise AssertionError(command)
+    fake_run, current = make_kubectl_fake()
 
     output = io.StringIO()
     environ: dict[str, str] = {}
@@ -171,30 +170,15 @@ def test_kubernetes_selection_applies_kubeconfig_and_context(tmp_path: Path) -> 
     assert "production" in output.getvalue()
 
 
-def test_failed_kubernetes_access_restores_the_original_context(
-    tmp_path: Path,
-) -> None:
+def test_failed_kubernetes_access_restores_the_original_context(tmp_path: Path) -> None:
     kubeconfig = tmp_path / "config"
     kubeconfig.write_text("apiVersion: v1\n")
-    current = {"context": "development"}
-
-    def fake_run(command, **_kwargs):
-        if command[-4:] == ["config", "get-contexts", "-o", "name"]:
-            return completed(command, stdout="development\nproduction\n")
-        if command[-2:] == ["config", "current-context"]:
-            return completed(command, stdout=current["context"] + "\n")
-        if command[-3:-1] == ["config", "use-context"]:
-            current["context"] = command[-1]
-            return completed(command, stdout="switched\n")
-        if command[-1] == "/version":
-            return completed(command, returncode=1, stderr="connection refused\n")
-        raise AssertionError(command)
+    fake_run, current = make_kubectl_fake(version_ok=False)
 
     with mock.patch.object(
         target_selection.shutil, "which", return_value="/usr/bin/kubectl"
     ), mock.patch.object(target_selection, "_run", side_effect=fake_run), pytest.raises(
-        target_selection.TargetSelectionError,
-        match="connection refused",
+        target_selection.TargetSelectionError, match="connection refused"
     ):
         target_selection._configured_kubernetes_target(
             reader=answers(str(kubeconfig), "2", "y"),
@@ -217,51 +201,24 @@ def test_kubernetes_restore_unsets_an_originally_empty_context() -> None:
     with mock.patch.object(target_selection, "_run", side_effect=fake_run):
         target_selection._restore_kubernetes_context(change)
 
-    assert commands == [
-        ["/usr/bin/kubectl", "config", "unset", "current-context"]
-    ]
+    assert commands == [["/usr/bin/kubectl", "config", "unset", "current-context"]]
 
 
-def test_selecting_local_restores_the_previous_kubernetes_context(
-    tmp_path: Path,
-) -> None:
+def test_selecting_local_restores_the_previous_kubernetes_context(tmp_path: Path) -> None:
     kubeconfig = tmp_path / "config"
     kubeconfig.write_text("apiVersion: v1\n")
-    current = {"context": "development"}
+    fake_run, current = make_kubectl_fake()
     local = security.SecurityTarget("standalone", "local", True)
-
-    def fake_run(command, **_kwargs):
-        if command[-4:] == ["config", "get-contexts", "-o", "name"]:
-            return completed(command, stdout="development\nproduction\n")
-        if command[-2:] == ["config", "current-context"]:
-            return completed(command, stdout=current["context"] + "\n")
-        if command[-3:-1] == ["config", "use-context"]:
-            current["context"] = command[-1]
-            return completed(command, stdout="switched\n")
-        if command[-1] == "/version":
-            return completed(command, stdout="Kubernetes control plane is running\n")
-        raise AssertionError(command)
 
     with mock.patch.object(
         target_selection.shutil, "which", return_value="/usr/bin/kubectl"
-    ), mock.patch.object(
-        target_selection, "_run", side_effect=fake_run
-    ), mock.patch.object(
+    ), mock.patch.object(target_selection, "_run", side_effect=fake_run), mock.patch.object(
         security, "detect_target", return_value=local
     ):
         selected = target_selection.prepare_audit_target(
             local,
             command="cmax audit",
-            reader=answers(
-                "c",
-                "2",
-                str(kubeconfig),
-                "2",
-                "y",
-                "c",
-                "1",
-                "y",
-            ),
+            reader=answers("c", "2", str(kubeconfig), "2", "y", "c", "1", "y"),
             stream=io.StringIO(),
             interactive=True,
             environ={},
@@ -280,15 +237,7 @@ def test_kubernetes_selection_preserves_a_kubeconfig_path_list() -> None:
         prompts.append(prompt)
         return next(responses)
 
-    def fake_run(command, **_kwargs):
-        if command[-4:] == ["config", "get-contexts", "-o", "name"]:
-            return completed(command, stdout="production\n")
-        if command[-2:] == ["config", "current-context"]:
-            return completed(command, stdout="production\n")
-        if command[-1] == "/version":
-            return completed(command, stdout="Kubernetes control plane is running\n")
-        raise AssertionError(command)
-
+    fake_run, _ = make_kubectl_fake(contexts=("production",))
     environ = {"KUBECONFIG": configured}
     with mock.patch.object(
         target_selection.shutil, "which", return_value="/usr/bin/kubectl"
@@ -310,21 +259,13 @@ def test_declined_context_change_returns_to_target_selection(tmp_path: Path) -> 
     kubeconfig.write_text("apiVersion: v1\n")
     detected = security.SecurityTarget("standalone", "local")
     local = security.SecurityTarget("standalone", "local", True)
-
-    def fake_run(command, **_kwargs):
-        if command[-4:] == ["config", "get-contexts", "-o", "name"]:
-            return completed(command, stdout="development\nproduction\n")
-        if command[-2:] == ["config", "current-context"]:
-            return completed(command, stdout="development\n")
-        raise AssertionError(command)
+    fake_run, _ = make_kubectl_fake(version_ok=None)
 
     output = io.StringIO()
     environ: dict[str, str] = {}
     with mock.patch.object(
         target_selection.shutil, "which", return_value="/usr/bin/kubectl"
-    ), mock.patch.object(
-        target_selection, "_run", side_effect=fake_run
-    ), mock.patch.object(
+    ), mock.patch.object(target_selection, "_run", side_effect=fake_run), mock.patch.object(
         security, "detect_target", return_value=local
     ):
         selected = target_selection.prepare_audit_target(
@@ -354,8 +295,7 @@ def test_unreachable_kubernetes_context_cannot_be_confirmed() -> None:
     with mock.patch.object(
         target_selection.shutil, "which", return_value="/usr/bin/kubectl"
     ), mock.patch.object(target_selection, "_run", side_effect=fake_run), pytest.raises(
-        target_selection.TargetSelectionError,
-        match="connection refused",
+        target_selection.TargetSelectionError, match="connection refused"
     ):
         target_selection.prepare_audit_target(
             target,
@@ -380,11 +320,7 @@ def test_slurm_summary_names_the_reachable_cluster() -> None:
         target_selection.shutil, "which", return_value="/usr/bin/scontrol"
     ), mock.patch.object(target_selection, "_run", side_effect=fake_run):
         selected = target_selection.prepare_audit_target(
-            target,
-            command="cmax audit",
-            stream=output,
-            interactive=False,
-            environ={},
+            target, command="cmax audit", stream=output, interactive=False, environ={}
         )
 
     assert selected == target
@@ -396,17 +332,7 @@ def test_slurm_summary_names_the_reachable_cluster() -> None:
     "choice,harness,context", [("2", "k8s", "production"), ("", "standalone", "development")]
 )
 def test_terminal_outside_a_cluster_offers_kubectl_contexts(choice, harness, context) -> None:
-    current = {"context": "development"}
-
-    def fake_run(command, **_kwargs):
-        if command[-4:] == ["config", "get-contexts", "-o", "name"]:
-            return completed(command, stdout="development\nproduction\n")
-        if command[-2:] == ["config", "current-context"]:
-            return completed(command, stdout=current["context"] + "\n")
-        if command[-3:-1] == ["config", "use-context"]:
-            current["context"] = command[-1]
-            return completed(command)
-        raise AssertionError(command)
+    fake_run, current = make_kubectl_fake(version_ok=None)
 
     output = io.StringIO()
     with mock.patch.object(

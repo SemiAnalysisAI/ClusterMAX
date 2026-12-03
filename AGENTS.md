@@ -9,7 +9,7 @@ This repository contains the ClusterMAX command-line interface.
 
 ## Repository layout
 
-- `cmax/` contains the Python runtime code. Keep `cmax/audit_cli.py` identical to `SemiAnalysisAI/ClusterMAX-internal`.
+- `cmax/` contains the Python runtime code.
 - `cmax/scripts/1-audit/` contains the audit collectors, grading scripts, and bundled `minimum-versions.json`. Each harness has one collector (`cluster-audit-{k8s,slurm,standalone}.sh`) that sources `security-fleet.sh`; `cmax audit`, `cmax audit security`, and named profiles run that same collector and filter the report.
 - `minimum-versions.json` (schema `2`) stores Ubuntu kernel CVE groups once under `kernelCves`. Read it through `minimum_versions.load()` or `expand()` to get per-kernel `packages` rows; the generator writes it through `compact()` (see `docs/minimum-versions.md`).
 - `cmax/scripts/1-audit/checks/` contains modular fabric, GPU, and system checks.
@@ -32,6 +32,28 @@ node and a Slurm run from a compute node. A target flag, `--run-here`, or
 `test_every_cli_command_has_the_host_role_guard` walks the whole parser tree
 and fails for a command that does neither.
 
+## Comments
+
+Keep comments brief and explain only non-obvious invariants or why code exists.
+Never write a comment that is longer than the command or block that it describes.
+
+## Writing tests
+
+- Test observable behavior, contracts, and real failure modes. Execute real
+  code and parsers against realistic inputs; do not add source-grep,
+  static-mirror, or prose/wording-pin tests unless they guard an explicit
+  external contract that cannot execute in CI.
+- Keep the test diff proportional to the code diff. Add the smallest test that
+  fails if the fix is reverted, and merge overlapping cases into compact
+  `@pytest.mark.parametrize` or table-driven tests rather than copy-pasting
+  near-identical test functions.
+- Cover each branch once. Do not add duplicate tests for the same branch, tests
+  for trivial helpers or constants that end-to-end tests already exercise, or
+  defensive checks for impossible states.
+- Keep tests hermetic. Isolate mocked tool paths (such as `nvidia-smi` and
+  `docker`), signal handlers, optional imports, and environment state so every
+  test passes on GPU and bare-metal hosts as well as CI without leaking state.
+
 ## Tests on cluster hosts
 
 `tests/conftest.py` applies to every test directory. It hides the host's Slurm,
@@ -46,7 +68,7 @@ directory; they get the same isolation.
 
 Put audit tests, fixtures, and test helpers in `tests/audit/`.
 
-Install `pytest`, `pytest-xdist`, and `jsonschema`; `pyproject.toml` runs pytest with `-n auto --maxprocesses=8`. Keep code compatible with Python 3.10 (CI runs the full suite on 3.10).
+Install `pytest`, `pytest-xdist`, and `jsonschema`; `pyproject.toml` runs pytest with `-n auto --maxprocesses=8`. Keep code compatible with Python 3.10+ (CI runs the full suite on Python 3.10).
 
 Run the full suite with:
 

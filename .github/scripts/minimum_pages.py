@@ -1,37 +1,5 @@
 #!/usr/bin/env python3
-"""Build the GitHub Pages copy of the minimum version table.
-
-The `minimum-versions-publish` workflow runs this script. The script reads the
-committed table `cmax/scripts/1-audit/minimum-versions.json` and writes one
-file, `<out>/minimum-versions.json`. The workflow deploys that directory to
-the GitHub Pages site of this repository. The site carries no other file.
-
-The published copy is the committed table plus two top-level stamps:
-
-  * `refreshed`: when the daily `minimum-versions-refresh` job last completed
-    successfully. The job reads every upstream feed, so this stamp moves every
-    day, also when no minimum changed. The command line compares this stamp
-    against the current time to decide if its table is stale.
-  * `changed`: when a minimum value last changed. The script reads the Git
-    history of the committed table and finds the oldest consecutive revision
-    whose minimum values equal the current values. The `generated` stamp of
-    that revision is the moment the generator recorded the change. Metadata
-    such as bulletin sources and the `generated` stamp itself do not move
-    `changed`.
-
-Every component block is copied byte for byte. The command line and the
-website ignore keys they do not read.
-
-The script is standard library only. It reads the table through
-`minimum_versions.expand`, so revisions in either schema compare equal.
-
-Usage::
-
-    python3 .github/scripts/minimum_pages.py \\
-        --table cmax/scripts/1-audit/minimum-versions.json \\
-        --out "$RUNNER_TEMP/pages" \\
-        --refreshed 2026-10-24T07:28:02Z
-"""
+"""Build the GitHub Pages copy of `minimum-versions.json` with `refreshed` and `changed` stamps."""
 
 from __future__ import annotations
 
@@ -96,12 +64,7 @@ def minimums(table: dict[str, Any]) -> dict[str, Any]:
 
 
 def check_complete(table: Any) -> None:
-    """Raise `PublishError` for a table that must not be published.
-
-    The public copy feeds an audit that grades a provider. An empty or
-    partial table must never reach the site. This repeats the gate in
-    `minimum-versions-refresh`, because a merge can also arrive by hand.
-    """
+    """Raise `PublishError` if `table` is invalid or any component lacks minimum values."""
     if not isinstance(table, dict):
         raise PublishError("the table is not a JSON object")
     if table.get("schemaVersion") != SCHEMA_VERSION:
@@ -130,16 +93,7 @@ def _git(*args: str, cwd: Path) -> str:
 
 
 def last_changed(table: dict[str, Any], path: Path, *, repo: Path) -> str:
-    """Return the `generated` stamp of the revision that set the current minimums.
-
-    The history walk goes from the newest revision of `path` to the oldest. It
-    stops at the first revision whose minimum values differ from `table`. The
-    oldest revision before that stop set the current minimums.
-
-    A missing or shallow history, or any Git error, returns the `generated`
-    stamp of `table`. That is never older than the real value, so the
-    website can show a `changed` time that is late, never one that is early.
-    """
+    """Walk git history of `path` to find the oldest consecutive revision with equal minimums; fall back to `table['generated']`."""
     current = minimums(table)
     fallback = str(table["generated"])
     try:
@@ -184,14 +138,7 @@ def build(
     changed: str,
     previous: str | None = None,
 ) -> dict[str, Any]:
-    """Return the published copy of `table`.
-
-    `refreshed` comes from the latest successful refresh run. When that lookup
-    failed, the stamp the site serves now (`previous`) is kept, and the
-    `generated` stamp is the last fallback. The result is never older than
-    `generated` or `changed`, because the table cannot be newer than the
-    last time the feeds were read.
-    """
+    """Return `table` stamped with `changed` and `refreshed` (falling back to `previous`, clamped >= generated/changed)."""
     generated = parse_stamp(table["generated"])
     assert generated is not None
     candidates = [generated]

@@ -2,28 +2,27 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
+import os
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
 
+import bashtest
 import pytest
 
-SCRIPT_DIR = (
-    Path(__file__).resolve().parents[2]
-    / "cmax" / "scripts" / "1-audit"
+SCRIPT_DIR = Path(__file__).resolve().parents[2] / "cmax" / "scripts" / "1-audit"
+nic = bashtest.load_python_script(
+    SCRIPT_DIR / "checks" / "fabric" / "nic-topology-check.py",
+    "plane_evidence_check_under_test",
 )
-CHECK_PATH = SCRIPT_DIR / "checks" / "fabric" / "nic-topology-check.py"
 
 
-spec = importlib.util.spec_from_file_location("plane_evidence_check_under_test", CHECK_PATH)
-nic = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(nic)
-
-
-def completed(command: list[str], *, returncode: int = 0, stdout: str = "", stderr: str = "") -> subprocess.CompletedProcess:
+def completed(
+    command: list[str], *, returncode: int = 0, stdout: str = "", stderr: str = ""
+) -> subprocess.CompletedProcess:
     return subprocess.CompletedProcess(command, returncode, stdout=stdout, stderr=stderr)
 
 
@@ -64,7 +63,7 @@ SW     2 2 0x00000000000000b1 4x XDR - SW     3 1 0x00000000000000b2 ( 'syntheti
 """
 
 
-class PortAttrsTests(unittest.TestCase):
+class ParserTests(unittest.TestCase):
     def test_port_attributes(self) -> None:
         for raw, expected in [
             ("800 Gb/sec (4X XDR)", {"rate_gbps": 800, "width": "4X", "speed": "XDR"}),
@@ -75,31 +74,21 @@ class PortAttrsTests(unittest.TestCase):
             with self.subTest(raw=raw):
                 self.assertEqual(nic.parse_port_attrs(raw), expected)
 
-
-class FabricFactsTests(unittest.TestCase):
-    def test_pkey_table_keeps_only_populated_slots(self) -> None:
+    def test_pkey_table_and_fabric_facts(self) -> None:
         self.assertEqual(
             nic.parse_pkey_table(["0x9002", "0x7fff", "0x0000", ""]),
             ["0x9002", "0x7fff"],
         )
-
-    def test_fabric_facts_carry_sm_lid_and_pkeys(self) -> None:
-        self.assertEqual(
-            nic.parse_fabric_facts("0x705", "0x1", ["0x9002", "0x7fff"]),
-            {"lid": "0x705", "smLid": "0x1", "pkeys": ["0x9002", "0x7fff"]},
-        )
-
-    def test_fabric_facts_absent_sysfs_returns_empty(self) -> None:
-        self.assertEqual(nic.parse_fabric_facts("", "", []), {})
-
-    def test_pkey_table_normalizes_unprefixed_hex(self) -> None:
         self.assertEqual(
             nic.parse_pkey_table(["7fff", "ffff", "0x9002", "0x0000"]),
             ["0x7fff", "0xffff", "0x9002"],
         )
+        self.assertEqual(
+            nic.parse_fabric_facts("0x705", "0x1", ["0x9002", "0x7fff"]),
+            {"lid": "0x705", "smLid": "0x1", "pkeys": ["0x9002", "0x7fff"]},
+        )
+        self.assertEqual(nic.parse_fabric_facts("", "", []), {})
 
-
-class ParserTests(unittest.TestCase):
     def test_ibnetdiscover_matches_guid_or_exact_hostname(self) -> None:
         for guid, host, text, matched in [
             ("0000:0000:0000:00a1", "other-host", IBNETDISCOVER_P, 2),
@@ -113,32 +102,36 @@ class ParserTests(unittest.TestCase):
                 if matched:
                     self.assertEqual(summary["switch_count"], 2)
 
-    def test_guid_match_takes_precedence_over_hostname_matches(self) -> None:
         other = IBNETDISCOVER_P.replace("0x00000000000000a1", "0x00000000000000c1")
-        summary = nic.parse_ibnetdiscover(IBNETDISCOVER_P + other, "0000:0000:0000:00a1", "synthetic-worker-a")
+        summary = nic.parse_ibnetdiscover(
+            IBNETDISCOVER_P + other, "0000:0000:0000:00a1", "synthetic-worker-a"
+        )
         self.assertTrue(summary["matched"])
         self.assertTrue(all("0x00000000000000c1" not in line for line in summary["matched"]))
 
-    def test_mlxconfig_keeps_plane_and_sriov_keys_only(self) -> None:
-        fields = nic.parse_mlxconfig(MLXCONFIG_OK)
-        self.assertEqual(fields["LINK_TYPE_P1"], "IB(1)")
-        self.assertEqual(fields["SPLIT_MODE"], "SPLIT_2X(1)")
-        self.assertEqual(fields["SRIOV_EN"], "True(1)")
-        self.assertEqual(fields["NUM_OF_VFS"], "0")
-        self.assertNotIn("KEEP_ETH_LINK_UP_P1", fields)
+    def test_tool_output_parsers(self) -> None:
+        cfg = nic.parse_mlxconfig(MLXCONFIG_OK)
+        self.assertEqual(cfg["LINK_TYPE_P1"], "IB(1)")
+        self.assertEqual(cfg["SPLIT_MODE"], "SPLIT_2X(1)")
+        self.assertEqual(cfg["SRIOV_EN"], "True(1)")
+        self.assertEqual(cfg["NUM_OF_VFS"], "0")
+        self.assertNotIn("KEEP_ETH_LINK_UP_P1", cfg)
 
-    def test_mlxlink_keeps_identity_keys(self) -> None:
-        fields = nic.parse_mlxlink(MLXLINK_OK)
-        self.assertEqual(fields["Speed"], "NDR")
-        self.assertEqual(fields["Vendor Serial Number"], "TEST-SERIAL-001")
-        self.assertEqual(fields["Identifier"], "OSFP")
-        self.assertNotIn("Physical state", fields)
+        link = nic.parse_mlxlink(MLXLINK_OK)
+        self.assertEqual(link["Speed"], "NDR")
+        self.assertEqual(link["Vendor Serial Number"], "TEST-SERIAL-001")
+        self.assertEqual(link["Identifier"], "OSFP")
+        self.assertNotIn("Physical state", link)
+        self.assertEqual(
+            nic.parse_mlxlink("State : \x1b[32mActive\x1b[0m\nSpeed : \x1b[32mIB-NDR\x1b[0m\n"),
+            {"State": "Active", "Speed": "IB-NDR"},
+        )
 
-    def test_lldp_keeps_neighbor_tlvs(self) -> None:
-        fields = nic.parse_lldp(LLDP_OK)
-        self.assertEqual(fields["System Name TLV"], "synthetic-switch-a")
-        self.assertEqual(fields["Port ID TLV"], "Ifname: Ethernet1/1/1")
-        self.assertNotIn("Chassis ID TLV", fields)
+        lldp = nic.parse_lldp(LLDP_OK)
+        self.assertEqual(lldp["System Name TLV"], "synthetic-switch-a")
+        self.assertEqual(lldp["Port ID TLV"], "Ifname: Ethernet1/1/1")
+        self.assertNotIn("Chassis ID TLV", lldp)
+
 
 class RunEvidenceToolTests(unittest.TestCase):
     def test_tool_outcomes(self) -> None:
@@ -166,20 +159,27 @@ class RunEvidenceToolTests(unittest.TestCase):
 
 
 class EvidenceAssemblyTests(unittest.TestCase):
-    def test_split_key_yields_ok_presentation(self) -> None:
-        record = nic.evidence_from_raw(
+    def test_infiniband_and_ethernet_evidence_assembly(self) -> None:
+        ib = nic.evidence_from_raw(
             "mlx5_ib0", "InfiniBand", "800 Gb/sec (4X XDR)",
             {"mlxconfig": (MLXCONFIG_OK, None), "mlxlink": (MLXLINK_OK, None), "ibnetdiscover": (IBNETDISCOVER_P, None)},
             node_guid="0000:0000:0000:00a1", host="synthetic-worker-a",
         )
-        self.assertEqual(record["presentation"]["status"], "ok")
-        self.assertEqual(record["presentation"]["fields"], {"SPLIT_MODE": "SPLIT_2X(1)"})
-        self.assertEqual(record["port"], {"rate_gbps": 800, "width": "4X", "speed": "XDR"})
-        self.assertEqual(record["neighbor"]["method"], "ibnetdiscover")
-        self.assertEqual(record["neighbor"]["switch_count"], 2)
+        self.assertEqual(ib["presentation"]["status"], "ok")
+        self.assertEqual(ib["presentation"]["fields"], {"SPLIT_MODE": "SPLIT_2X(1)"})
+        self.assertEqual(ib["port"], {"rate_gbps": 800, "width": "4X", "speed": "XDR"})
+        self.assertEqual(ib["neighbor"]["method"], "ibnetdiscover")
+        self.assertEqual(ib["neighbor"]["switch_count"], 2)
 
-    def test_denied_mlxconfig_chains_reason_into_presentation(self) -> None:
-        record = nic.evidence_from_raw(
+        eth = nic.evidence_from_raw(
+            "mlx5_rail0", "Ethernet", "400 Gb/sec (4X NDR)",
+            {"mlxconfig": ("", "tool not installed"), "mlxlink": ("", "tool not installed"), "lldp": (LLDP_OK, None)},
+        )
+        self.assertEqual(eth["neighbor"]["method"], "lldp")
+        self.assertEqual(eth["neighbor"]["fields"]["System Name TLV"], "synthetic-switch-a")
+
+    def test_not_determined_presentation_reasons(self) -> None:
+        denied = nic.evidence_from_raw(
             "mlx5_ib1", "InfiniBand", "800 Gb/sec (4X XDR)",
             {
                 "mlxconfig": ("", "insufficient privilege (-E- Failed to open device)"),
@@ -187,32 +187,22 @@ class EvidenceAssemblyTests(unittest.TestCase):
                 "ibnetdiscover": ("", "insufficient privilege (umad)"),
             },
         )
-        self.assertEqual(record["presentation"]["status"], "not determined")
-        self.assertIn("insufficient privilege", record["presentation"]["reason"])
-        self.assertIn("Tier A", record["presentation"]["reason"])
-        self.assertEqual(record["neighbor"]["status"], "not determined")
+        self.assertEqual(denied["presentation"]["status"], "not determined")
+        self.assertIn("insufficient privilege", denied["presentation"]["reason"])
+        self.assertIn("Tier A", denied["presentation"]["reason"])
+        self.assertEqual(denied["neighbor"]["status"], "not determined")
 
-    def test_visible_mlxconfig_without_plane_key_stays_not_determined(self) -> None:
-        record = nic.evidence_from_raw(
+        no_key = nic.evidence_from_raw(
             "mlx5_ib2", "InfiniBand", "800 Gb/sec (4X XDR)",
             {"mlxconfig": ("LINK_TYPE_P1  IB(1)\n", None), "mlxlink": ("", "tool not installed"), "ibnetdiscover": ("", "timeout")},
         )
-        self.assertEqual(record["presentation"]["status"], "not determined")
-        self.assertIn("no split/plane key", record["presentation"]["reason"])
+        self.assertEqual(no_key["presentation"]["status"], "not determined")
+        self.assertIn("no split/plane key", no_key["presentation"]["reason"])
 
-    def test_ethernet_uses_lldp_neighbor(self) -> None:
-        record = nic.evidence_from_raw(
-            "mlx5_rail0", "Ethernet", "400 Gb/sec (4X NDR)",
-            {"mlxconfig": ("", "tool not installed"), "mlxlink": ("", "tool not installed"), "lldp": (LLDP_OK, None)},
-        )
-        self.assertEqual(record["neighbor"]["method"], "lldp")
-        self.assertEqual(record["neighbor"]["fields"]["System Name TLV"], "synthetic-switch-a")
-
-    def test_unattempted_tools_are_not_determined(self) -> None:
-        record = nic.evidence_from_raw("mlx5_ib3", "InfiniBand", "", {})
-        self.assertEqual(record["mlxconfig"], {"status": "not determined", "reason": "not attempted"})
-        self.assertEqual(record["neighbor"]["reason"], "not attempted")
-        self.assertEqual(record["presentation"]["status"], "not determined")
+        empty = nic.evidence_from_raw("mlx5_ib3", "InfiniBand", "", {})
+        self.assertEqual(empty["mlxconfig"], {"status": "not determined", "reason": "not attempted"})
+        self.assertEqual(empty["neighbor"]["reason"], "not attempted")
+        self.assertEqual(empty["presentation"]["status"], "not determined")
 
 
 class CollectPlaneEvidenceTests(unittest.TestCase):
@@ -239,30 +229,13 @@ class CollectPlaneEvidenceTests(unittest.TestCase):
         out = nic.collect_plane_evidence(
             self.NICS, runner=runner, sysfs_root="/nonexistent", budget_s=45.0, time_fn=time_fn
         )
-
         self.assertEqual(out[0]["mlxconfig"]["reason"], "tool not installed")
         self.assertEqual(out[1]["mlxconfig"]["reason"], "budget exhausted")
         self.assertEqual(out[1]["presentation"]["status"], "not determined")
 
 
 class ToolDeviceTests(unittest.TestCase):
-    def test_renamed_ibdev_resolves_to_pci_function(self) -> None:
-        import os
-        import tempfile
-
-        with tempfile.TemporaryDirectory() as tmp:
-            pci = Path(tmp) / "devices" / "0000:aa:00.0"
-            pci.mkdir(parents=True)
-            (Path(tmp) / "rail0").mkdir()
-            os.symlink(pci, Path(tmp) / "rail0" / "device")
-            self.assertEqual(nic.tool_device(tmp, "rail0"), "0000:aa:00.0")
-            # No sysfs device link: keep the ibdev name.
-            self.assertEqual(nic.tool_device(tmp, "mlx5_0"), "mlx5_0")
-
-    def test_local_collector_passes_pci_function_to_mlx_tools(self) -> None:
-        import os
-        import tempfile
-
+    def test_renamed_ibdev_resolves_pci_function_for_mlx_tools(self) -> None:
         calls: list[list[str]] = []
 
         def runner(command: Any, **_: Any):
@@ -274,6 +247,8 @@ class ToolDeviceTests(unittest.TestCase):
             pci.mkdir(parents=True)
             (Path(tmp) / "rail0").mkdir()
             os.symlink(pci, Path(tmp) / "rail0" / "device")
+            self.assertEqual(nic.tool_device(tmp, "rail0"), "0000:aa:00.0")
+            self.assertEqual(nic.tool_device(tmp, "mlx5_0"), "mlx5_0")
             nic.collect_plane_evidence(
                 [{"name": "rail0", "role": "fabric", "layer": "InfiniBand"}],
                 runner=runner,
@@ -282,7 +257,6 @@ class ToolDeviceTests(unittest.TestCase):
         by_tool = {c[0]: c for c in calls}
         self.assertEqual(by_tool["mlxconfig"][2], "0000:aa:00.0")
         self.assertEqual(by_tool["mlxlink"][2], "0000:aa:00.0")
-        # ibnetdiscover takes the ibdev name.
         self.assertEqual(by_tool["ibnetdiscover"][2], "rail0")
 
     def test_mlxconfig_gets_the_longer_timeout(self) -> None:
@@ -299,17 +273,11 @@ class ToolDeviceTests(unittest.TestCase):
         )
         self.assertEqual(timeouts["mlxconfig"], nic.PLANE_MLXCONFIG_TIMEOUT_S)
         self.assertEqual(timeouts["mlxlink"], nic.PLANE_TOOL_TIMEOUT_S)
-        # A full query can take several seconds without the MST driver.
         self.assertGreaterEqual(nic.PLANE_MLXCONFIG_TIMEOUT_S, 15)
-        # Budget plus one HCA at its timeouts stays inside the Slurm bound.
         worst = nic.PLANE_BUDGET_S + nic.PLANE_MLXCONFIG_TIMEOUT_S + 2 * nic.PLANE_TOOL_TIMEOUT_S
         self.assertLess(worst, nic.SLURM_TIMEOUT_S)
 
-    def test_mlxlink_fields_drop_color_codes(self) -> None:
-        text = "State : \x1b[32mActive\x1b[0m\nSpeed : \x1b[32mIB-NDR\x1b[0m\n"
-        self.assertEqual(nic.parse_mlxlink(text), {"State": "Active", "Speed": "IB-NDR"})
-
-    def test_failure_reason_skips_mstflint_lockfile_warning(self) -> None:
+    def test_failure_reason_strips_warnings_and_ansi(self) -> None:
         raws, _ = nic._parse_k8s_plane(
             "@@PLANE@@ rail0 mlxlink BEGIN\n"
             "Warrning: Failed to create lockfile: /tmp/mstflint_lockfiles/x (parallel access not supported)\n"
@@ -318,10 +286,9 @@ class ToolDeviceTests(unittest.TestCase):
         )
         self.assertEqual(raws["rail0"]["mlxlink"][1], "exit 1: -E- Device is busy")
 
-    def test_failure_reason_skips_color_only_lines(self) -> None:
-        text = "\x1b[31m\n\x1b[0m-E- Failed to open device: \"rail0\", No such file or directory"
+        color_err = '\x1b[31m\n\x1b[0m-E- Failed to open device: "rail0", No such file or directory'
         raws, _ = nic._parse_k8s_plane(
-            "@@PLANE@@ rail0 mlxlink BEGIN\n" + text + "\n@@PLANE@@ rail0 mlxlink END 1"
+            "@@PLANE@@ rail0 mlxlink BEGIN\n" + color_err + "\n@@PLANE@@ rail0 mlxlink END 1"
         )
         reason = raws["rail0"]["mlxlink"][1]
         self.assertNotIn("\x1b", reason)
@@ -329,24 +296,22 @@ class ToolDeviceTests(unittest.TestCase):
 
 
 class K8sPlaneBlockTests(unittest.TestCase):
-    SAMPLE = "\n".join(
-        [
-            "@@PLANEGUID@@\tmlx5_ib0\t0000:0000:0000:00a1",
-            "@@PLANE@@ mlx5_ib0 mlxconfig BEGIN",
-            "         SPLIT_MODE                          SPLIT_2X(1)",
-            "@@PLANE@@ mlx5_ib0 mlxconfig END 0",
-            "@@PLANE@@ mlx5_ib0 mlxlink MISSING",
-            "@@PLANE@@ mlx5_ib0 ibnetdiscover BEGIN",
-            "ibwarn: umad_init failed",
-            "@@PLANE@@ mlx5_ib0 ibnetdiscover END 1",
-            "@@PLANE@@ mlx5_ib1 mlxconfig SKIPPED",
-            "@@PLANE@@ mlx5_rail0 lldp NONETDEV",
-            "@@PLANE@@ mlx5_ib2 mlxlink BEGIN",
-            "@@PLANE@@ mlx5_ib2 mlxlink END 124",
-        ]
-    )
+    SAMPLE = "\n".join([
+        "@@PLANEGUID@@\tmlx5_ib0\t0000:0000:0000:00a1",
+        "@@PLANE@@ mlx5_ib0 mlxconfig BEGIN",
+        "         SPLIT_MODE                          SPLIT_2X(1)",
+        "@@PLANE@@ mlx5_ib0 mlxconfig END 0",
+        "@@PLANE@@ mlx5_ib0 mlxlink MISSING",
+        "@@PLANE@@ mlx5_ib0 ibnetdiscover BEGIN",
+        "ibwarn: umad_init failed",
+        "@@PLANE@@ mlx5_ib0 ibnetdiscover END 1",
+        "@@PLANE@@ mlx5_ib1 mlxconfig SKIPPED",
+        "@@PLANE@@ mlx5_rail0 lldp NONETDEV",
+        "@@PLANE@@ mlx5_ib2 mlxlink BEGIN",
+        "@@PLANE@@ mlx5_ib2 mlxlink END 124",
+    ])
 
-    def test_blocks_parse_to_evidence_raws(self) -> None:
+    def test_blocks_parse_to_evidence_raws_and_rates(self) -> None:
         raws, guids = nic._parse_k8s_plane(self.SAMPLE)
 
         self.assertEqual(guids, {"mlx5_ib0": "0000:0000:0000:00a1"})
@@ -358,10 +323,10 @@ class K8sPlaneBlockTests(unittest.TestCase):
         self.assertEqual(raws["mlx5_ib1"]["mlxconfig"], ("", "skipped (no timeout binary in pod)"))
         self.assertEqual(raws["mlx5_rail0"]["lldp"], ("", "no netdev exposed for this HCA"))
         self.assertEqual(raws["mlx5_ib2"]["mlxlink"], ("", "timeout"))
-
-    def test_rate_raws_from_hca_lines(self) -> None:
-        text = "@@HCA@@\tmlx5_ib0\t800 Gb/sec (4X XDR)\tInfiniBand\t4: ACTIVE\n"
-        self.assertEqual(nic._k8s_rate_raws(text), {"mlx5_ib0": "800 Gb/sec (4X XDR)"})
+        self.assertEqual(
+            nic._k8s_rate_raws("@@HCA@@\tmlx5_ib0\t800 Gb/sec (4X XDR)\tInfiniBand\t4: ACTIVE\n"),
+            {"mlx5_ib0": "800 Gb/sec (4X XDR)"},
+        )
 
 
 class PayloadTests(unittest.TestCase):
@@ -378,25 +343,23 @@ class PayloadTests(unittest.TestCase):
         )
 
     def test_k8s_record_gains_plane_evidence_for_fabric_nics(self) -> None:
-        collector = "\n".join(
-            [
-                "@@TOPO_BEGIN@@",
-                "\tGPU0\tNIC0\tCPU Affinity",
-                "GPU0\t X \tPIX\t0-55",
-                "NIC0\tPIX\t X ",
-                "",
-                "NIC Legend:",
-                "",
-                "  NIC0: mlx5_ib0",
-                "@@TOPO_END@@",
-                "@@HCA@@\tmlx5_ib0\t800 Gb/sec (4X XDR)\tInfiniBand\t4: ACTIVE",
-                "@@PLANEGUID@@\tmlx5_ib0\t0000:0000:0000:00a1",
-                "@@PORT@@\tmlx5_ib0\t0x705\t0x1\t0x9002,0x7fff",
-                "@@PLANE@@ mlx5_ib0 mlxconfig MISSING",
-                "@@PLANE@@ mlx5_ib0 mlxlink MISSING",
-                "@@PLANE@@ mlx5_ib0 ibnetdiscover MISSING",
-            ]
-        ) + "\n"
+        collector = "\n".join([
+            "@@TOPO_BEGIN@@",
+            "\tGPU0\tNIC0\tCPU Affinity",
+            "GPU0\t X \tPIX\t0-55",
+            "NIC0\tPIX\t X ",
+            "",
+            "NIC Legend:",
+            "",
+            "  NIC0: mlx5_ib0",
+            "@@TOPO_END@@",
+            "@@HCA@@\tmlx5_ib0\t800 Gb/sec (4X XDR)\tInfiniBand\t4: ACTIVE",
+            "@@PLANEGUID@@\tmlx5_ib0\t0000:0000:0000:00a1",
+            "@@PORT@@\tmlx5_ib0\t0x705\t0x1\t0x9002,0x7fff",
+            "@@PLANE@@ mlx5_ib0 mlxconfig MISSING",
+            "@@PLANE@@ mlx5_ib0 mlxlink MISSING",
+            "@@PLANE@@ mlx5_ib0 ibnetdiscover MISSING",
+        ]) + "\n"
 
         def runner(command: Any, **kwargs: Any):
             args = command[1:]
@@ -428,6 +391,7 @@ def synthetic_evidence():
         {"mlxconfig": ("SPLIT_MODE SPLIT_2X(1)\n", None)},
     )
 
+
 def synthetic_records(*, include_failed_evidence=True):
     records = [{
         "host": f"synthetic-{index}", "topo_collected": True, "nvlinkExposed": False,
@@ -441,6 +405,7 @@ def synthetic_records(*, include_failed_evidence=True):
     if not include_failed_evidence:
         records[-1].pop("plane_evidence")
     return records
+
 
 @pytest.mark.parametrize("include_failed_evidence", [True, False])
 def test_recovered_fabric_port_has_measured_or_explicitly_missing_evidence(
@@ -461,13 +426,14 @@ def test_recovered_fabric_port_has_measured_or_explicitly_missing_evidence(
         assert "not collected before fabric role aggregation" in evidence["presentation"]["reason"]
         assert evidence["neighbor"]["status"] == "not determined"
 
+
 def test_unpromoted_storage_candidate_is_not_published_as_fabric_evidence():
     records = synthetic_records()
-    # One healthy peer does not meet the two-peer recovery threshold.
-    records.pop(1)
+    records.pop(1)  # one healthy peer is below the two-peer threshold
     topology = nic.aggregate(records)
     assert topology["synthetic-2"][0]["role"] == "storage"
     assert "synthetic-2" not in nic.plane_evidence_by_host(records, topology)
+
 
 def test_local_collector_retains_down_ib_candidates_but_not_active_storage():
     nics = CollectPlaneEvidenceTests.NICS + [
@@ -507,10 +473,7 @@ def test_local_collector_reads_fabric_facts_from_sysfs(tmp_path):
         runner=runner,
         sysfs_root=str(tmp_path),
     )
-
-    assert out[0]["fabric"] == {
-        "lid": "0x705", "smLid": "0x1", "pkeys": ["0x9002", "0x7fff"]
-    }
+    assert out[0]["fabric"] == {"lid": "0x705", "smLid": "0x1", "pkeys": ["0x9002", "0x7fff"]}
 
 
 def test_local_worker_collects_down_port_evidence_before_peer_recovery(monkeypatch):
@@ -524,27 +487,28 @@ def test_local_worker_collects_down_port_evidence_before_peer_recovery(monkeypat
 
     def runner(command, **kwargs):
         if command[0] == "mlxconfig":
-            return subprocess.CompletedProcess(command, 0, "SPLIT_MODE SPLIT_2X(1)\n", "")
+            return completed(command, stdout="SPLIT_MODE SPLIT_2X(1)\n")
         raise FileNotFoundError(command[0])
 
     record = nic.gather(runner=runner)
     assert record["nics"][0]["role"] != "fabric"
     assert record["plane_evidence"][0]["presentation"]["status"] == "ok"
 
+
 def test_kubernetes_keeps_down_port_tool_output_through_peer_recovery():
     def runner(command, **kwargs):
         args = command[1:]
         if args[:2] == ["get", "nodes"]:
-            return subprocess.CompletedProcess(command, 0, json.dumps({"items": [{
+            return completed(command, stdout=json.dumps({"items": [{
                 "metadata": {"name": f"synthetic-{index}"},
                 "status": {"capacity": {"nvidia.com/gpu": "1"}},
-            } for index in range(3)]}), "")
+            } for index in range(3)]}))
         if args[:2] == ["get", "pods"]:
             node = args[args.index("--field-selector") + 1].split("=", 1)[1]
-            return subprocess.CompletedProcess(command, 0, json.dumps({"items": [{
+            return completed(command, stdout=json.dumps({"items": [{
                 "metadata": {"name": f"nvidia-driver-{node}"},
                 "status": {"phase": "Running"},
-            }]}), "")
+            }]}))
         if args[0] == "exec":
             failed = args[3].endswith("-2")
             topo = "" if failed else (
@@ -557,7 +521,7 @@ def test_kubernetes_keeps_down_port_tool_output_through_peer_recovery():
                 "@@PLANE@@ synthetic_ib mlxconfig BEGIN\nSPLIT_MODE SPLIT_2X(1)\n"
                 "@@PLANE@@ synthetic_ib mlxconfig END 0\n"
             )
-            return subprocess.CompletedProcess(command, 0, text, "")
+            return completed(command, stdout=text)
         raise AssertionError(args)
 
     payload = nic.build_check_payload(

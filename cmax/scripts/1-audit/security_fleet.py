@@ -1,25 +1,4 @@
-"""Merge per-host security verdicts into one fleet verdict.
-
-The focused security audit reads one sampled GPU worker in full. A host-level
-minimum (driver, runtime, firmware, kernel) on that one worker says nothing
-about the others, so the collector also reads every GPU host and this module
-reports the worst host for each host-level check.
-
-Input on stdin:
-
-    {
-      "sampled": {"securityVersions": {...}, "security": {...}},
-      "hostsTotal": 3,
-      "hosts": [
-        {"node": "gpu-a", "checked": true,
-         "securityVersions": {...}, "security": {...}},
-        {"node": "gpu-b", "checked": false, "error": "..."}
-      ]
-    }
-
-Output on stdout: {"securityVersions": {...}, "security": {...}}, the sampled
-blocks with each host-level check replaced by its fleet verdict.
-"""
+"""Merge per-host security verdicts from stdin JSON into worst-host fleet verdicts on stdout."""
 
 from __future__ import annotations
 

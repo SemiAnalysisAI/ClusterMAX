@@ -1,14 +1,6 @@
 #!/bin/bash
-# Passive PwnEscape (CVE-2026-99999) facts for one host.
-#
-# `cmax audit security` runs this script on every worker and control-plane
-# host that it can reach, because a sandbox escape on any one host defeats the
-# tenant boundary. The full host-check.sh collects the same facts on the
-# sampled GPU worker. The callers deliver this script over stdin
-# (`bash -s`), so it must not source a sibling file.
-#
-# Nothing here opens a device, sends traffic, or changes a setting.
-# CLUSTERMAX_AUDIT_ROOT re-roots the /proc, /dev, and /sys reads for tests.
+# Passive host-kernel CVE facts for one host (sent over `bash -s`, self-contained).
+# CLUSTERMAX_AUDIT_ROOT re-roots /proc, /dev, and /sys reads for tests.
 
 echo "WORKER_HOSTNAME=$(hostname 2>/dev/null || echo unknown)"
 echo "WORKER_GUEST_KERNEL_RUNNING=$(uname -r 2>/dev/null || echo unknown)"
@@ -19,9 +11,7 @@ else
     printf 'WORKER_OS_ID=unknown\nWORKER_OS_VERSION_ID=unknown\n'
 fi
 
-# Keep this classification identical to the one in host-check.sh. A missing
-# systemd-detect-virt is not a bare-metal reading, and the cpuinfo hypervisor
-# flag can prove only that this host is a guest.
+# Keep identical to host-check.sh.
 detect_pwnescape_virtualization() {
     local root="${CLUSTERMAX_AUDIT_ROOT:-}"
     local virt_type=unknown virt_guest=unknown reading rc
@@ -47,8 +37,7 @@ detect_pwnescape_virtualization() {
 }
 detect_pwnescape_virtualization
 
-# Keep this function identical to collect_pwnescape_facts in host-check.sh.
-# tests/audit/test_pwnescape.py compares the two definitions.
+# Keep identical to host-check.sh (compared by test_pwnescape.py).
 collect_pwnescape_facts() {
     local root="${CLUSTERMAX_AUDIT_ROOT:-}"
     local livepatch=unknown tun=unknown virtio=unknown userns=unknown
@@ -97,14 +86,7 @@ collect_pwnescape_facts() {
 }
 collect_pwnescape_facts
 
-# The same passive reads also establish the other host-kernel CVEs. They add no
-# device opens and no probe traffic; the collector grades them across every
-# worker and control-plane host, not only the sampled GPU worker.
-#
-# Keep these functions identical to their host-check.sh counterparts. The fleet
-# script runs over stdin, so it cannot source a sibling file.
-
-# Keep this function identical to collect_sctp_sendall_facts in host-check.sh.
+# Keep identical to host-check.sh.
 collect_sctp_sendall_facts() {
     local root="${CLUSTERMAX_AUDIT_ROOT:-}"
     local livepatch=unknown sctp=unknown userns=unknown
@@ -219,14 +201,7 @@ collect_kvm_svm_facts() {
 }
 collect_kvm_svm_facts
 
-# Kernel identity facts that a vendor kernel needs for a CVE verdict. The
-# upstream base version of a vendor kernel does not decide a CVE, because the
-# vendor backports the fix into its own release. Record the distribution, the
-# flavor, the ABI, and the source package so the grader can name the exact
-# evidence that a provider must send. Every read here is passive.
-#
-# Keep this function identical to the copy in host-check.sh.
-# tests/audit/test_pwnescape.py compares the two definitions.
+# Keep identical to host-check.sh (compared by test_pwnescape.py).
 collect_kernel_identity_facts() {
     local root="${CLUSTERMAX_AUDIT_ROOT:-}"
     local running flavor="" abi="" distribution=unknown signature=unknown

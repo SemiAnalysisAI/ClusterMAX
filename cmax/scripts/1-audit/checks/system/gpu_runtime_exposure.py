@@ -1,21 +1,5 @@
 #!/usr/bin/env python3
-"""Read GPU runtime exposure facts on each GPU node. No active probes.
-
-The check reads local state only. It sends no request to a service and runs
-no exploit code. It collects these facts:
-
-* MIG mode and MIG instance count per GPU, for the MIG timing side channel
-  reports (Stealthium "Behind Bars" and "Reading the Work").
-* ECC mode on GDDR GPUs, for GPUBreach (GDDR6 Rowhammer).
-* CDI specifications that call nvidia-cdi-hook, and the exec monitoring that
-  covers that hook (NVIDIA Container Toolkit compromise detection).
-* Ray dashboard listeners on port 8265, the dashboard auth mode and the Ray
-  version (ShadowRay 2.0, CVE-2023-48022).
-* AIStore node processes or images (CVE-2026-65162 and later bulletins).
-
-Each topic gets a status of pass, warning, fail, not_applicable or unknown.
-The security CLI grades the AIStore version against the minimum table.
-"""
+"""Read local GPU runtime exposure facts per GPU node (MIG, GDDR ECC, CDI hook monitoring, Ray dashboard, AIStore)."""
 
 from __future__ import annotations
 

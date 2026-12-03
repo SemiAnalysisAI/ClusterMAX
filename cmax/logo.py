@@ -1,37 +1,4 @@
-"""The SemiAnalysis mark as a reusable terminal component.
-
-This module owns one thing: the company mark, reduced to a terminal grid, with
-the color model needed to draw it at any terminal depth. `cmax/banner.py`
-composes it beside the product wordmark, and any other surface that wants the
-mark imports it from here rather than redrawing it.
-
-Provenance. The geometry and both colors were measured from the opaque pixels
-of `dashboard/public/semianalysis-logo.png`, where the mark is the four
-connected shapes that lie outside the wordmark band. Every bar runs at 45
-degrees, each bar is about 14 pixels thick with about 30 pixels between the two
-centers of a pair, and the bars sit in two pairs. The upper pair is blue on the
-left and orange on the right. The lower pair holds the same two diagonals and
-swaps the colors. Do not take the geometry from
-`dashboard/public/semianalysis-icon.svg`. That file is a hand-drawn stand-in
-whose bar directions and colors both differ from the logo it is named for.
-
-Two reductions were made for the terminal, and both are deliberate. First, the
-logo separates the pairs by the width of the word that passes between them.
-Nothing passes between them here, so the pairs are joined into one continuous
-double diagonal and the color still swaps at the join. Second, each ribbon is
-four columns wide against the two-column step per row, so consecutive rows
-overlap by two columns and the ribbon stays solid. A ribbon exactly as wide as
-the step touches the next row only at a corner, and a terminal that spaces its
-cells draws that as a chain of separate squares rather than a bar. A terminal
-cell is about twice as tall as it is wide, so the two-column step per row is
-what 45 degrees means on this grid.
-
-The grid is drawn with the solid block, so it must go only to a stream whose
-encoding can carry one. `Theme.encodable` in `cmax/progress.py` exists because
-one code point outside the terminal's range raises UnicodeEncodeError on write
-and takes the display down. The caller owns that gate, because the caller owns
-the stream.
-"""
+"""Terminal grid and color model for the SemiAnalysis mark."""
 
 from __future__ import annotations
 
@@ -52,12 +19,7 @@ _TRUECOLOR_VALUES = frozenset({"truecolor", "24bit"})
 
 @dataclass(frozen=True)
 class Ink:
-    """One color, expressed at each terminal color depth.
-
-    `xterm256` is the nearest entry in the 216-entry color cube, chosen by
-    red-mean distance. `basic` is the 16-color stand-in for a terminal that has
-    neither of the richer forms.
-    """
+    """One color across truecolor, 256-color, and 16-color terminals."""
 
     name: str
     hex: str
@@ -75,12 +37,7 @@ class Ink:
 
 
 def color_depth(env: dict[str, str] | None = None) -> str:
-    """How much color this terminal accepts.
-
-    A 24-bit sequence sent to a terminal that cannot read it prints the digits
-    as text across the art, so the richer forms are used only when the
-    environment advertises them.
-    """
+    """Return the terminal's advertised color depth (truecolor, 256, or basic)."""
     source = os.environ if env is None else env
     if (source.get("COLORTERM") or "").strip().lower() in _TRUECOLOR_VALUES:
         return TRUECOLOR

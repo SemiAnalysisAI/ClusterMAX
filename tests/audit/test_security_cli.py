@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import contextlib
 import io
 import json
@@ -14,7 +13,6 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
-from urllib.parse import urlsplit
 
 import pytest
 
@@ -33,7 +31,6 @@ TOOLKIT_MINIMUM = {
     "source": {"aId": 5850, "feed": "nvidia-csaf"},
 }
 
-# Synthetic URLs distinguish table lookups from hardcoded production advisories.
 FIXTURE_ADVISORIES = {
     "nvidiaDriver": "https://example.invalid/minimums/driver",
     "nvidiaContainerToolkit": TOOLKIT_MINIMUM["advisory"],
@@ -51,7 +48,6 @@ FIXTURE_ADVISORIES = {
 
 
 def minimum_table(generated: datetime, **components: dict) -> dict:
-    """Build a minimal minimum table shaped like the generated one."""
     return {
         "schemaVersion": 2,
         "generated": generated.strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -143,7 +139,6 @@ def write_minimum_table(directory: Path, table: dict, name: str = "minimums.json
 
 
 def setUpModule() -> None:
-    """Grade every report in this module against a pinned, current minimum table."""
     fresh = write_minimum_table(
         Path(_MINIMUM_FIXTURE.name),
         minimum_table(datetime.now(timezone.utc) - timedelta(days=1)),
@@ -176,21 +171,9 @@ def security_values() -> dict:
                     "version": "not-installed",
                     "minimum": "13.1",
                 },
-                "runc": {
-                    "status": "pass",
-                    "version": "1.3.3",
-                    "minimum": "1.3.3",
-                },
-                "containerd": {
-                    "status": "pass",
-                    "version": "1.7.36",
-                    "minimum": "1.7.36",
-                },
-                "docker": {
-                    "status": "pass",
-                    "version": "29.4.3",
-                    "minimum": "29.4.3",
-                },
+                "runc": {"status": "pass", "version": "1.3.3", "minimum": "1.3.3"},
+                "containerd": {"status": "pass", "version": "1.7.36", "minimum": "1.7.36"},
+                "docker": {"status": "pass", "version": "29.4.3", "minimum": "29.4.3"},
                 "connectxFirmware": {
                     "status": "not_applicable",
                     "minimum": "NVIDIA ConnectX/BlueField only",
@@ -217,10 +200,7 @@ def security_values() -> dict:
                     "status": "host-patch-required",
                 },
                 "bmcIpmi": {"exposed": False},
-                "ufmSecuredBareMetalCloud": {
-                    "applicable": True,
-                    "status": "manual",
-                },
+                "ufmSecuredBareMetalCloud": {"applicable": True, "status": "manual"},
                 "pciePassthrough": {"hostVerificationRequired": True},
                 "virtualization": {"type": "none", "guest": False},
                 "nvlinkBoundary": {
@@ -234,6 +214,10 @@ def security_values() -> dict:
             },
         }
     }
+
+
+def _check(values: dict, check_id: str) -> security.SecurityCheck:
+    return next(c for c in security.evaluate_security(values) if c.id == check_id)
 
 
 class TargetDetectionTests(unittest.TestCase):
@@ -254,104 +238,62 @@ class TargetDetectionTests(unittest.TestCase):
     def test_detection_prefers_slurm_then_kubernetes(self) -> None:
         with mock.patch.dict("os.environ", {"SLURM_JOB_ID": "123"}, clear=True):
             self.assertEqual(security.detect_target().harness, "slurm")
-        # A test host with a working Slurm client would make this pod look
-        # like a Slurm login pod, so pin the login-pod probe.
-        with mock.patch.dict(
-            "os.environ", {"KUBERNETES_SERVICE_HOST": "10.0.0.1"}, clear=True
-        ), mock.patch.object(security, "_slurm_login_pod", return_value=False):
+        with (
+            mock.patch.dict("os.environ", {"KUBERNETES_SERVICE_HOST": "10.0.0.1"}, clear=True),
+            mock.patch.object(security, "_slurm_login_pod", return_value=False),
+        ):
             self.assertEqual(security.detect_target().harness, "k8s")
 
-    def test_standalone_subtypes_are_detected(self) -> None:
-        with mock.patch.dict("os.environ", {}, clear=True):
-            with mock.patch.object(security.shutil, "which", return_value=None):
-                with mock.patch.object(
-                    security, "_inside_container", return_value=True
+    def test_standalone_and_local_target_detection(self) -> None:
+        cases = (
+            (True, False, "Linux", None, None, ("standalone", "container"), False),
+            (False, True, "Linux", None, None, ("standalone", "vm"), False),
+            (False, False, "Linux", None, None, ("standalone", "bare-metal"), False),
+            (False, False, "Darwin", None, None, ("standalone", "local"), False),
+            (False, False, "Darwin", "/usr/bin/sbatch", "local", ("standalone", "local"), True),
+        )
+        for container, vm, system, which, flag, expected, explicit in cases:
+            with self.subTest(expected=expected, explicit=explicit):
+                with (
+                    mock.patch.dict("os.environ", {}, clear=True),
+                    mock.patch.object(security.shutil, "which", return_value=which),
+                    mock.patch.object(security, "_inside_container", return_value=container),
+                    mock.patch.object(security, "_inside_vm", return_value=vm),
+                    mock.patch.object(security.platform, "system", return_value=system),
                 ):
-                    self.assertEqual(security.detect_target().environment, "container")
-                with mock.patch.object(
-                    security, "_inside_container", return_value=False
-                ):
-                    with mock.patch.object(security, "_inside_vm", return_value=True):
-                        self.assertEqual(security.detect_target().environment, "vm")
-                    with mock.patch.object(
-                        security, "_inside_vm", return_value=False
-                    ), mock.patch.object(security.platform, "system", return_value="Linux"):
-                        self.assertEqual(
-                            security.detect_target().environment, "bare-metal"
-                        )
+                    target = security.detect_target(flag)
+                self.assertEqual((target.harness, target.environment), expected)
+                self.assertEqual(target.explicit, explicit)
 
-    def test_macos_is_a_local_machine_instead_of_bare_metal(self) -> None:
-        with mock.patch.dict("os.environ", {}, clear=True), mock.patch.object(
-            security.shutil, "which", return_value=None
-        ), mock.patch.object(
-            security, "_inside_container", return_value=False
-        ), mock.patch.object(
-            security, "_inside_vm", return_value=False
-        ), mock.patch.object(
-            security.platform, "system", return_value="Darwin"
+    def test_vm_detection_systemd_and_dmi_fallback(self) -> None:
+        with (
+            mock.patch.object(security.shutil, "which", return_value="/usr/bin/systemd-detect-virt"),
+            mock.patch.object(security.subprocess, "run", return_value=mock.Mock(returncode=1)),
+            mock.patch.object(security.Path, "read_text", side_effect=AssertionError("DMI fallback must not run")),
+        ):
+            self.assertFalse(security._inside_vm())
+        with (
+            mock.patch.object(security.shutil, "which", return_value="/usr/bin/systemd-detect-virt"),
+            mock.patch.object(security.subprocess, "run", return_value=mock.Mock(returncode=0)),
+        ):
+            self.assertTrue(security._inside_vm())
+        with (
+            mock.patch.object(security.shutil, "which", return_value=None),
+            mock.patch.object(security.Path, "read_text", return_value="KVM virtual machine"),
+        ):
+            self.assertTrue(security._inside_vm())
+
+    def test_harness_environment_overrides(self) -> None:
+        with (
+            mock.patch.dict("os.environ", {"CLUSTERMAX_HARNESS": "standalone"}, clear=True),
+            mock.patch.object(security.shutil, "which", return_value="/usr/bin/sbatch"),
+            mock.patch.object(security, "_inside_container", return_value=False),
+            mock.patch.object(security, "_inside_vm", return_value=True),
         ):
             target = security.detect_target()
-        self.assertEqual((target.harness, target.environment), ("standalone", "local"))
-        self.assertFalse(target.explicit)
-
-    def test_local_override_ignores_installed_cluster_clients(self) -> None:
-        with mock.patch.object(
-            security.shutil, "which", return_value="/usr/bin/sbatch"
-        ), mock.patch.object(
-            security, "_inside_container", return_value=False
-        ), mock.patch.object(
-            security, "_inside_vm", return_value=False
-        ), mock.patch.object(
-            security.platform, "system", return_value="Darwin"
-        ):
-            target = security.detect_target("local")
-        self.assertEqual((target.harness, target.environment), ("standalone", "local"))
-        self.assertTrue(target.explicit)
-
-    def test_systemd_bare_metal_result_overrides_cloud_dmi_strings(self) -> None:
-        completed = mock.Mock(returncode=1)
-        with mock.patch.object(
-            security.shutil, "which", return_value="/usr/bin/systemd-detect-virt"
-        ):
-            with mock.patch.object(security.subprocess, "run", return_value=completed):
-                with mock.patch.object(
-                    security.Path,
-                    "read_text",
-                    side_effect=AssertionError("DMI fallback must not run"),
-                ):
-                    self.assertFalse(security._inside_vm())
-
-    def test_systemd_vm_result_is_detected(self) -> None:
-        completed = mock.Mock(returncode=0)
-        with mock.patch.object(
-            security.shutil, "which", return_value="/usr/bin/systemd-detect-virt"
-        ):
-            with mock.patch.object(security.subprocess, "run", return_value=completed):
-                self.assertTrue(security._inside_vm())
-
-    def test_vm_detection_falls_back_to_dmi_without_systemd(self) -> None:
-        with mock.patch.object(security.shutil, "which", return_value=None):
-            with mock.patch.object(
-                security.Path, "read_text", return_value="KVM virtual machine"
-            ):
-                self.assertTrue(security._inside_vm())
-
-    def test_standalone_environment_override_wins_over_installed_slurm(self) -> None:
-        with mock.patch.dict(
-            "os.environ", {"CLUSTERMAX_HARNESS": "standalone"}, clear=True
-        ):
-            with mock.patch.object(
-                security.shutil, "which", return_value="/usr/bin/sbatch"
-            ):
-                with mock.patch.object(
-                    security, "_inside_container", return_value=False
-                ):
-                    with mock.patch.object(security, "_inside_vm", return_value=True):
-                        target = security.detect_target()
         self.assertEqual((target.harness, target.environment), ("standalone", "vm"))
         self.assertTrue(target.explicit)
 
-    def test_harness_environment_override_is_labeled_explicit(self) -> None:
         with mock.patch.dict("os.environ", {"CLUSTERMAX_HARNESS": "k8s"}, clear=True):
             target = security.detect_target()
         self.assertEqual((target.harness, target.environment), ("k8s", "k8s"))
@@ -373,28 +315,21 @@ class SecurityReportTests(unittest.TestCase):
         self.assertEqual(statuses["nvlink-boundary"], security.NOT_APPLICABLE)
         nvlink = next(check for check in checks if check.id == "nvlink-boundary")
         self.assertIn("no NVLink path", nvlink.assessment)
-        self.assertEqual(
-            sum(security.counts(checks).values()), len(security.CHECK_SPECS)
-        )
+        self.assertEqual(sum(security.counts(checks).values()), len(security.CHECK_SPECS))
 
-    def test_kubernetes_nodes_proxy_reports_permission_evidence(self) -> None:
-        status, observed, assessment = security._kubernetes_nodes_proxy(
-            {
-                "kubernetes_nodes_proxy": {
-                    "status": "fail",
-                    "grants": [
-                        {
-                            "role": "proxy-reader",
-                            "binding": "read-proxy",
-                            "subject": {"kind": "Group", "name": "admins"},
-                            "resourceNames": [],
-                        }
-                    ],
-                    "errors": [],
-                }
+    def test_kubernetes_nodes_proxy_evaluation(self) -> None:
+        status, observed, assessment = security._kubernetes_nodes_proxy({
+            "kubernetes_nodes_proxy": {
+                "status": "fail",
+                "grants": [{
+                    "role": "proxy-reader",
+                    "binding": "read-proxy",
+                    "subject": {"kind": "Group", "name": "admins"},
+                    "resourceNames": [],
+                }],
+                "errors": [],
             }
-        )
-
+        })
         self.assertEqual(status, security.CRITICAL)
         self.assertIn("Group admins", observed)
         self.assertIn("read-proxy", observed)
@@ -402,21 +337,13 @@ class SecurityReportTests(unittest.TestCase):
         self.assertNotIn("reachable", assessment)
         self.assertNotIn("RCE", assessment)
 
-    def test_kubernetes_nodes_proxy_pass_requires_complete_clean_evidence(self) -> None:
         clean = {"status": "pass", "grants": [], "errors": []}
         malformed = {"status": "pass", "grants": [], "errors": ["partial list"]}
-
-        self.assertEqual(
-            security._kubernetes_nodes_proxy({"kubernetes_nodes_proxy": clean})[0],
-            security.PASS,
-        )
-        self.assertEqual(
-            security._kubernetes_nodes_proxy({"kubernetes_nodes_proxy": malformed})[0],
-            security.WARNING,
-        )
+        self.assertEqual(security._kubernetes_nodes_proxy({"kubernetes_nodes_proxy": clean})[0], security.PASS)
+        self.assertEqual(security._kubernetes_nodes_proxy({"kubernetes_nodes_proxy": malformed})[0], security.WARNING)
         self.assertEqual(security._kubernetes_nodes_proxy({})[0], security.WARNING)
 
-    def test_bmc_ipmi_report_names_exposed_nodes_and_privileged_scope(self) -> None:
+    def test_bmc_ipmi_fleet_scope_and_coverage(self) -> None:
         values = security_values()
         values["audit_data"]["security"]["bmcIpmi"] = {
             "exposed": True,
@@ -427,64 +354,16 @@ class SecurityReportTests(unittest.TestCase):
             "nodeCoverageComplete": True,
             "exposedNodes": ["gpu-1", "gpu-2", "cpu-1", "cpu-2"],
         }
-
-        check = next(
-            item
-            for item in security.evaluate_security(values)
-            if item.id == "bmc-ipmi"
-        )
-
-        # The fleet probe ran as root on the host, so an exposed BMC does not
-        # prove tenant reachability. It is a warning, not a critical.
+        check = _check(values, "bmc-ipmi")
         self.assertEqual(check.status, security.WARNING)
         self.assertIn("4/6 worker nodes", check.observed)
         self.assertIn("gpu-1, gpu-2, cpu-1, cpu-2", check.observed)
-        self.assertIn("privileged pod", check.assessment)
-        self.assertIn("ordinary workload pod", check.assessment)
-        self.assertIn("does not establish tenant reachability", check.assessment)
-        self.assertIn("admission control", check.assessment)
+        for fragment in ("privileged pod", "ordinary workload pod", "does not establish tenant reachability", "admission control"):
+            self.assertIn(fragment, check.assessment)
 
         values["audit_data"]["security"]["bmcIpmi"]["ordinaryPodExposureTested"] = True
-        check = next(
-            item
-            for item in security.evaluate_security(values)
-            if item.id == "bmc-ipmi"
-        )
-        self.assertEqual(check.status, security.CRITICAL)
+        self.assertEqual(_check(values, "bmc-ipmi").status, security.CRITICAL)
 
-    def test_bmc_ipmi_grade_depends_on_the_probe_context(self) -> None:
-        cases = (
-            # (bmcIpmi, expected status, observed fragment)
-            ({"exposed": True}, security.CRITICAL, "BMC/IPMI=true"),
-            ({"exposed": False}, security.PASS, "BMC/IPMI=false"),
-            (
-                {"exposed": True, "ipmitoolInstalled": True, "measuredFrom": "privileged-pod"},
-                security.WARNING,
-                "measured as root on the host",
-            ),
-            (
-                {"exposed": False, "ipmitoolInstalled": False, "measuredFrom": "privileged-pod"},
-                security.PASS,
-                "ipmitool absent",
-            ),
-            (
-                {"exposed": False, "ipmitoolInstalled": True, "measuredFrom": "privileged-pod"},
-                security.PASS,
-                "BMC/IPMI=false",
-            ),
-        )
-        for bmc, expected, observed in cases:
-            with self.subTest(bmc=bmc):
-                status, seen, assessment = security._bmc_ipmi(
-                    {"security": {"bmcIpmi": bmc}}
-                )
-                self.assertEqual(status, expected)
-                self.assertIn(observed, seen)
-                if status == security.WARNING:
-                    self.assertIn("admission control", assessment)
-
-    def test_bmc_ipmi_incomplete_fleet_without_exposure_warns(self) -> None:
-        values = security_values()
         values["audit_data"]["security"]["bmcIpmi"] = {
             "exposed": False,
             "accessMode": "administrative-privileged-host-root-pod",
@@ -493,115 +372,59 @@ class SecurityReportTests(unittest.TestCase):
             "nodeCoverageComplete": False,
             "exposedNodes": [],
         }
+        incomplete = _check(values, "bmc-ipmi")
+        self.assertEqual(incomplete.status, security.WARNING)
+        self.assertIn("checked 4/6", incomplete.observed)
+        self.assertIn("Fleet coverage was incomplete", incomplete.assessment)
 
-        check = next(
-            item
-            for item in security.evaluate_security(values)
-            if item.id == "bmc-ipmi"
+    def test_bmc_ipmi_grade_depends_on_the_probe_context(self) -> None:
+        cases = (
+            ({"exposed": True}, security.CRITICAL, "BMC/IPMI=true"),
+            ({"exposed": False}, security.PASS, "BMC/IPMI=false"),
+            ({"exposed": True, "ipmitoolInstalled": True, "measuredFrom": "privileged-pod"}, security.WARNING, "measured as root on the host"),
+            ({"exposed": False, "ipmitoolInstalled": False, "measuredFrom": "privileged-pod"}, security.PASS, "ipmitool absent"),
+            ({"exposed": False, "ipmitoolInstalled": True, "measuredFrom": "privileged-pod"}, security.PASS, "BMC/IPMI=false"),
         )
+        for bmc, expected, observed in cases:
+            with self.subTest(bmc=bmc):
+                status, seen, assessment = security._bmc_ipmi({"security": {"bmcIpmi": bmc}})
+                self.assertEqual(status, expected)
+                self.assertIn(observed, seen)
+                if status == security.WARNING:
+                    self.assertIn("admission control", assessment)
 
-        self.assertEqual(check.status, security.WARNING)
-        self.assertIn("checked 4/6", check.observed)
-        self.assertIn("Fleet coverage was incomplete", check.assessment)
+    def test_fragnesia_observation_and_not_applicable_skip(self) -> None:
+        check = _check(security_values(), "fragnesia")
+        self.assertIn("observed version 6.8.0-58-generic", check.observed)
+        self.assertIn("minimum version 6.8.0-124.124", check.observed)
+        self.assertIn("CVE-2026-46300", check.observed)
 
-    def test_not_applicable_kernel_advisory_is_skipped(self) -> None:
         values = security_values()
         values["audit_data"]["security"]["fragnesia"]["status"] = "not-applicable"
+        skipped = _check(values, "fragnesia")
+        self.assertEqual(skipped.status, security.NOT_APPLICABLE)
+        self.assertIn("does not apply", skipped.assessment)
 
-        fragnesia = next(
-            check
-            for check in security.evaluate_security(values)
-            if check.id == "fragnesia"
+    def test_nvlink_boundary_states(self) -> None:
+        cases = (
+            ("visible", {"nvlinkExposed": True}, None, security.WARNING, ("provider must verify", "whole-host VM", "rack-scale"), ()),
+            ("vm-hidden", {"nvlinkExposed": False, "targetIsVm": True}, {"type": "kvm", "guest": True}, security.WARNING, ("hidden cross-VM boundary",), ("target=VM",)),
+            ("exclusive-domain", {"nvlinkExposed": True, "targetIsVm": True, "domainExclusive": True}, None, security.PASS, ("complete physical NVLink",), ()),
+            ("missing-topology", {"nvlinkExposed": "unknown", "topologyChecked": False}, None, security.WARNING, ("could not be determined",), ()),
+            ("partial-coverage", {"nvlinkExposed": False, "topologyChecked": True, "topologyCoverageComplete": False}, None, security.WARNING, ("did not cover every GPU host",), ()),
         )
-
-        self.assertEqual(fragnesia.status, security.NOT_APPLICABLE)
-        self.assertIn("does not apply", fragnesia.assessment)
-
-    def test_visible_nvlink_requires_provider_partition_verification(self) -> None:
-        values = security_values()
-        values["audit_data"]["security"]["nvlinkBoundary"]["nvlinkExposed"] = True
-        nvlink = next(
-            check
-            for check in security.evaluate_security(values)
-            if check.id == "nvlink-boundary"
-        )
-        self.assertEqual(nvlink.status, security.WARNING)
-        self.assertIn("provider must verify", nvlink.assessment)
-        self.assertIn("whole-host VM", nvlink.assessment)
-        self.assertIn("rack-scale", nvlink.assessment)
-
-    def test_vm_without_a_visible_link_still_requires_host_evidence(self) -> None:
-        values = security_values()
-        boundary = values["audit_data"]["security"]["nvlinkBoundary"]
-        boundary.update({"nvlinkExposed": False, "targetIsVm": True})
-        values["audit_data"]["security"]["virtualization"] = {
-            "type": "kvm",
-            "guest": True,
-        }
-
-        nvlink = next(
-            check
-            for check in security.evaluate_security(values)
-            if check.id == "nvlink-boundary"
-        )
-
-        self.assertEqual(nvlink.status, security.WARNING)
-        self.assertIn("hidden cross-VM boundary", nvlink.assessment)
-        self.assertIn("target=VM", nvlink.observed)
-
-    def test_exclusive_physical_domain_clears_nvlink_warning(self) -> None:
-        values = security_values()
-        boundary = values["audit_data"]["security"]["nvlinkBoundary"]
-        boundary.update(
-            {
-                "nvlinkExposed": True,
-                "targetIsVm": True,
-                "domainExclusive": True,
-            }
-        )
-
-        nvlink = next(
-            check
-            for check in security.evaluate_security(values)
-            if check.id == "nvlink-boundary"
-        )
-
-        self.assertEqual(nvlink.status, security.PASS)
-        self.assertIn("complete physical NVLink", nvlink.assessment)
-
-    def test_missing_topology_result_never_becomes_no_nvlink(self) -> None:
-        values = security_values()
-        boundary = values["audit_data"]["security"]["nvlinkBoundary"]
-        boundary.update({"nvlinkExposed": "unknown", "topologyChecked": False})
-
-        nvlink = next(
-            check
-            for check in security.evaluate_security(values)
-            if check.id == "nvlink-boundary"
-        )
-
-        self.assertEqual(nvlink.status, security.WARNING)
-        self.assertIn("could not be determined", nvlink.assessment)
-
-    def test_no_nvlink_on_one_kubernetes_node_does_not_clear_the_fleet(self) -> None:
-        values = security_values()
-        boundary = values["audit_data"]["security"]["nvlinkBoundary"]
-        boundary.update(
-            {
-                "nvlinkExposed": False,
-                "topologyChecked": True,
-                "topologyCoverageComplete": False,
-            }
-        )
-
-        nvlink = next(
-            check
-            for check in security.evaluate_security(values)
-            if check.id == "nvlink-boundary"
-        )
-
-        self.assertEqual(nvlink.status, security.WARNING)
-        self.assertIn("did not cover every GPU host", nvlink.assessment)
+        for name, boundary_updates, virt, expected_status, assessment_parts, observed_parts in cases:
+            with self.subTest(case=name):
+                values = security_values()
+                values["audit_data"]["security"]["nvlinkBoundary"].update(boundary_updates)
+                if virt is not None:
+                    values["audit_data"]["security"]["virtualization"] = virt
+                nvlink = _check(values, "nvlink-boundary")
+                self.assertEqual(nvlink.status, expected_status)
+                for fragment in assessment_parts:
+                    self.assertIn(fragment, nvlink.assessment)
+                for fragment in observed_parts:
+                    self.assertIn(fragment, nvlink.observed)
 
     def test_connectx_report_names_devices_below_the_minimum(self) -> None:
         values = security_values()
@@ -611,18 +434,10 @@ class SecurityReportTests(unittest.TestCase):
             "devices": [
                 {"device": "mlx5_0", "version": "40.47.2526", "status": "pass"},
                 {"device": "mlx5_4", "version": "22.43.2566", "status": "fail"},
-                {
-                    "device": "mlx5_bond_0",
-                    "version": "26.43.2566",
-                    "status": "fail",
-                },
+                {"device": "mlx5_bond_0", "version": "26.43.2566", "status": "fail"},
             ],
         }
-        check = next(
-            check
-            for check in security.evaluate_security(values)
-            if check.id == "connectx-firmware"
-        )
+        check = _check(values, "connectx-firmware")
         self.assertEqual(check.status, security.CRITICAL)
         self.assertIn("2 of 3 devices below minimum", check.observed)
         self.assertIn("mlx5_4=22.43.2566", check.observed)
@@ -631,18 +446,8 @@ class SecurityReportTests(unittest.TestCase):
 
     def test_connectx_report_warns_for_incomplete_inventory(self) -> None:
         cases = (
-            (
-                "unreadable",
-                [{"device": "unknown", "version": "unknown", "status": "unknown"}],
-                "unknown=unknown",
-                None,
-            ),
-            (
-                "passing-device",
-                [{"device": "mlx5_0", "version": "40.47.2526", "status": "pass"}],
-                "inventory incomplete after 1 collected device",
-                "0 of 1 devices unverified",
-            ),
+            ("unreadable", [{"device": "unknown", "version": "unknown", "status": "unknown"}], "unknown=unknown", None),
+            ("passing-device", [{"device": "mlx5_0", "version": "40.47.2526", "status": "pass"}], "inventory incomplete after 1 collected device", "0 of 1 devices unverified"),
             ("not-collected", None, "not collected", "0 collected devices"),
         )
         for name, devices, included, excluded in cases:
@@ -652,32 +457,21 @@ class SecurityReportTests(unittest.TestCase):
                 if devices is not None:
                     record["devices"] = devices
                 values["audit_data"]["securityVersions"]["connectxFirmware"] = record
-                check = next(
-                    check
-                    for check in security.evaluate_security(values)
-                    if check.id == "connectx-firmware"
-                )
+                check = _check(values, "connectx-firmware")
                 self.assertEqual(check.status, security.WARNING)
                 self.assertIn(included, check.observed)
                 if excluded is not None:
                     self.assertNotIn(excluded, check.observed)
 
     def test_connectx_report_separates_version_evidence_from_exploit_proof(self) -> None:
-        # Synthetic inventory exercises report semantics without hardware access.
         values = security_values()
         values["audit_data"]["securityVersions"]["connectxFirmware"] = {
             "status": "fail",
             "minimum": "GA 46.3008",
             "advisory": FIXTURE_ADVISORIES["connectxFirmware"],
-            "devices": [
-                {"device": "mlx5_0", "version": "32.44.1000", "status": "fail"},
-            ],
+            "devices": [{"device": "mlx5_0", "version": "32.44.1000", "status": "fail"}],
         }
-        checks = [
-            check
-            for check in security.evaluate_security(values)
-            if check.id == "connectx-firmware"
-        ]
+        checks = [c for c in security.evaluate_security(values) if c.id == "connectx-firmware"]
         target = security.SecurityTarget("standalone", "vm")
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
@@ -686,10 +480,7 @@ class SecurityReportTests(unittest.TestCase):
             structured = json.loads((directory / "security-report.json").read_text())
         connectx = checks[0]
         self.assertEqual(connectx.status, security.CRITICAL)
-        self.assertIn(
-            "does not establish VF command-interface access or exploitation",
-            connectx.assessment,
-        )
+        self.assertIn("does not establish VF command-interface access or exploitation", connectx.assessment)
         self.assertNotIn("CVSS:3.1/", connectx.observed)
         self.assertNotIn("CVSS:3.1/", connectx.assessment)
         for text in (
@@ -705,13 +496,9 @@ class SecurityReportTests(unittest.TestCase):
         ):
             with self.subTest(text=text):
                 self.assertIn(text, full)
-        entry = next(
-            item for item in structured["checks"] if item["id"] == "connectx-firmware"
-        )
+        entry = next(item for item in structured["checks"] if item["id"] == "connectx-firmware")
         self.assertEqual(entry["status"], security.CRITICAL)
         self.assertIn("VF", entry["assessment"])
-        # The report body prints only the canonical reference, so the detected
-        # advisory reaches the operator through the structured payload.
         self.assertIn(
             FIXTURE_ADVISORIES["connectxFirmware"],
             [reference["url"] for reference in entry["references"]],
@@ -734,186 +521,105 @@ class SecurityReportTests(unittest.TestCase):
                 after = security.evaluate_security(values)
                 self.assertEqual(security.counts(before), security.counts(after))
                 check = next(c for c in after if c.id == "connectx-firmware")
-                self.assertIn("VF/interface exposure", check.observed)
-                self.assertIn("selected_container_only", check.observed)
-                self.assertIn("1 VF", check.observed)
-                self.assertIn("command access unverified", check.observed)
-        missing = next(
-            c for c in security.evaluate_security(security_values())
-            if c.id == "connectx-firmware"
-        )
+                for fragment in ("VF/interface exposure", "selected_container_only", "1 VF", "command access unverified"):
+                    self.assertIn(fragment, check.observed)
+        missing = _check(security_values(), "connectx-firmware")
         self.assertIn("VF/interface exposure: unknown (no collection evidence)", missing.observed)
 
-    def test_ubuntu_tracker_vulnerability_fails_the_active_kernel_check(self) -> None:
+    def test_guest_kernel_ubuntu_cve_and_inventory_states(self) -> None:
+        # Ubuntu tracker vulnerability failure
         values = security_values()
-        guest_kernel = values["audit_data"]["security"]["guestKernel"]
-        guest_kernel.update(
-            running="5.15.0-185-generic",
-            newestInstalled="5.15.0-185-generic",
-            newerInstalled=False,
-            ubuntuCveStatus="fail",
+        values["audit_data"]["security"]["guestKernel"].update(
+            running="5.15.0-185-generic", newestInstalled="5.15.0-185-generic",
+            newerInstalled=False, ubuntuCveStatus="fail",
             ubuntuVulnerableCves=["CVE-2026-64531", "CVE-2026-64378"],
         )
-        check = next(
-            check
-            for check in security.evaluate_security(values)
-            if check.id == "guest-kernel"
-        )
+        check = _check(values, "guest-kernel")
         self.assertEqual(check.status, security.CRITICAL)
         self.assertIn("CVE-2026-64531, CVE-2026-64378", check.observed)
         self.assertIn("Ubuntu CVE status", check.title)
         self.assertIn("supported Ubuntu kernel fix", check.remediation)
-        self.assertIn(
-            "CVE-2026-64531", {reference.label for reference in check.references}
-        )
+        self.assertIn("CVE-2026-64531", {r.label for r in check.references})
 
-    def test_unfixed_ubuntu_cves_pass_the_active_kernel_check(self) -> None:
+        # Unfixed Ubuntu CVEs pass
         values = security_values()
         values["audit_data"]["security"]["guestKernel"].update(
-            running="7.0.0-44-generic",
-            newestInstalled="7.0.0-44-generic",
-            newerInstalled=False,
-            ubuntuCveStatus="pass",
-            ubuntuVulnerableCves=[],
-            ubuntuUnfixedCves=["CVE-2026-64378"],
+            running="7.0.0-44-generic", newestInstalled="7.0.0-44-generic",
+            newerInstalled=False, ubuntuCveStatus="pass",
+            ubuntuVulnerableCves=[], ubuntuUnfixedCves=["CVE-2026-64378"],
         )
-        check = next(
-            check
-            for check in security.evaluate_security(values)
-            if check.id == "guest-kernel"
-        )
-        self.assertEqual(check.status, security.PASS)
-        self.assertIn("no Ubuntu fix yet for CVE-2026-64378", check.observed)
+        unfixed = _check(values, "guest-kernel")
+        self.assertEqual(unfixed.status, security.PASS)
+        self.assertIn("no Ubuntu fix yet for CVE-2026-64378", unfixed.observed)
 
-    def test_sctp_sendall_vulnerability_fails_the_active_kernel_check(self) -> None:
+        # Unknown Ubuntu tracker status warns
         values = security_values()
         values["audit_data"]["security"]["guestKernel"].update(
-            running="5.15.0-181-generic",
-            newestInstalled="5.15.0-181-generic",
-            newerInstalled=False,
-            ubuntuCveStatus="fail",
-            ubuntuVulnerableCves=["CVE-2026-46227"],
+            running="6.8.0-138-generic", newestInstalled="6.8.0-138-generic",
+            newerInstalled=False, ubuntuCveStatus="unknown", ubuntuVulnerableCves=[],
         )
-        check = next(
-            check
-            for check in security.evaluate_security(values)
-            if check.id == "guest-kernel"
-        )
-        self.assertEqual(check.status, security.CRITICAL)
-        self.assertIn("vulnerable to CVE-2026-46227", check.observed)
-        self.assertIn(
-            "https://ubuntu.com/security/CVE-2026-46227",
-            {reference.url for reference in check.references},
-        )
+        unknown = _check(values, "guest-kernel")
+        self.assertEqual(unknown.status, security.WARNING)
+        self.assertIn("Ubuntu CVE status", unknown.assessment)
 
-    def test_guest_kernel_links_each_vulnerable_cve_from_the_table(self) -> None:
-        # A CVE that the refresh discovered has no fixed reference in the
-        # client. The check links the CVEs that the host fails.
+        # Non-Ubuntu kernel keeps generic check
         values = security_values()
         values["audit_data"]["security"]["guestKernel"].update(
-            running="6.8.0-148-generic",
-            newestInstalled="6.8.0-148-generic",
-            newerInstalled=False,
-            ubuntuCveStatus="fail",
-            ubuntuVulnerableCves=["CVE-2026-98805", "CVE-2026-12345", "not-a-cve"],
+            running="5.14.0-570.12.1.el9_6.x86_64", newestInstalled="5.14.0-570.18.1.el9_6.x86_64",
+            newerInstalled=True, ubuntuCveStatus="not-applicable", ubuntuVulnerableCves=[],
         )
-        check = next(
-            check
-            for check in security.evaluate_security(values)
-            if check.id == "guest-kernel"
-        )
-        cve_links = [
-            (reference.label, reference.url) for reference in check.references
-            if reference.label.startswith("CVE-")
-        ]
-        self.assertEqual(cve_links, [
-            ("CVE-2026-12345", "https://ubuntu.com/security/CVE-2026-12345"),
-            ("CVE-2026-98805", "https://ubuntu.com/security/CVE-2026-98805"),
-        ])
+        non_ubuntu = _check(values, "guest-kernel")
+        self.assertEqual(non_ubuntu.status, security.CRITICAL)
+        self.assertEqual(non_ubuntu.title, "Active kernel version")
+        self.assertNotIn("CVE-2026-64531", {r.label for r in non_ubuntu.references})
 
-    def test_unknown_ubuntu_tracker_status_never_passes(self) -> None:
-        values = security_values()
-        values["audit_data"]["security"]["guestKernel"].update(
-            running="6.8.0-138-generic",
-            newestInstalled="6.8.0-138-generic",
-            newerInstalled=False,
-            ubuntuCveStatus="unknown",
-            ubuntuVulnerableCves=[],
-        )
-        check = next(
-            check
-            for check in security.evaluate_security(values)
-            if check.id == "guest-kernel"
-        )
-        self.assertEqual(check.status, security.WARNING)
-        self.assertIn("Ubuntu CVE status", check.assessment)
-
-    def test_non_ubuntu_kernel_keeps_the_generic_guest_kernel_check(self) -> None:
-        values = security_values()
-        values["audit_data"]["security"]["guestKernel"].update(
-            running="5.14.0-570.12.1.el9_6.x86_64",
-            newestInstalled="5.14.0-570.18.1.el9_6.x86_64",
-            newerInstalled=True,
-            ubuntuCveStatus="not-applicable",
-            ubuntuVulnerableCves=[],
-        )
-        check = next(
-            check
-            for check in security.evaluate_security(values)
-            if check.id == "guest-kernel"
-        )
-        self.assertEqual(check.status, security.CRITICAL)
-        self.assertEqual(check.title, "Active kernel version")
-        self.assertNotIn(
-            "CVE-2026-64531", {reference.label for reference in check.references}
-        )
-
-    def test_guest_kernel_grace_pass_stays_visible_in_the_default_report(self) -> None:
-        values = security_values()
-        values["audit_data"]["security"]["guestKernel"].update(
-            running="6.8.0-137-generic",
-            newestInstalled="6.8.0-137-generic",
-            newerInstalled=False,
-            ubuntuCveStatus="pass",
-            ubuntuVulnerableCves=[],
-            ubuntuCveGracePeriods=[
-                {
-                    "cve": "CVE-2026-64531",
-                    "policy": {
-                        "active": True,
-                        "message": "(passes as fix became available within past 3 days)",
-                    },
-                }
-            ],
-        )
-        checks = security.evaluate_security(values)
-        check = next(check for check in checks if check.id == "guest-kernel")
-        report = security.format_report(
-            checks,
-            security.SecurityTarget("standalone", "vm"),
-            Path("/tmp/report"),
-        )
-        self.assertEqual(check.status, security.PASS)
-        self.assertIs(check.grace_period, True)
-        self.assertIn("active Ubuntu bulletin grace period", check.assessment)
-        self.assertIn("fix became available within past 3 days", check.grace_note)
-        self.assertIn("[guest-kernel]", report)
-
-    def test_unknown_guest_kernel_inventory_never_passes(self) -> None:
+        # Unknown running or newestInstalled inventory warns
         for missing_field in ("running", "newestInstalled"):
             with self.subTest(missing_field=missing_field):
                 values = security_values()
-                guest_kernel = values["audit_data"]["security"]["guestKernel"]
-                guest_kernel[missing_field] = "unknown"
-                guest_kernel["newerInstalled"] = False
-                check = next(
-                    check
-                    for check in security.evaluate_security(values)
-                    if check.id == "guest-kernel"
-                )
-                self.assertEqual(check.status, security.WARNING)
-                self.assertIn("could not list the installed kernel packages", check.assessment)
-                self.assertIn("dpkg-query", check.assessment)
+                gk = values["audit_data"]["security"]["guestKernel"]
+                gk[missing_field] = "unknown"
+                gk["newerInstalled"] = False
+                inv = _check(values, "guest-kernel")
+                self.assertEqual(inv.status, security.WARNING)
+                self.assertIn("could not list the installed kernel packages", inv.assessment)
+                self.assertIn("dpkg-query", inv.assessment)
+
+    def test_guest_kernel_cve_links_and_grace_period(self) -> None:
+        # Links every valid vulnerable CVE sorted, skipping non-CVE strings.
+        values = security_values()
+        values["audit_data"]["security"]["guestKernel"].update(
+            running="6.8.0-148-generic", newestInstalled="6.8.0-148-generic",
+            newerInstalled=False, ubuntuCveStatus="fail",
+            ubuntuVulnerableCves=["CVE-2026-98805", "CVE-2026-46227", "not-a-cve"],
+        )
+        check = _check(values, "guest-kernel")
+        self.assertEqual(check.status, security.CRITICAL)
+        self.assertIn("vulnerable to CVE-2026-98805, CVE-2026-46227", check.observed)
+        cve_links = [(r.label, r.url) for r in check.references if r.label.startswith("CVE-")]
+        self.assertEqual(cve_links, [
+            ("CVE-2026-46227", "https://ubuntu.com/security/CVE-2026-46227"),
+            ("CVE-2026-98805", "https://ubuntu.com/security/CVE-2026-98805"),
+        ])
+
+        # Active grace period stays visible in default report.
+        values = security_values()
+        values["audit_data"]["security"]["guestKernel"].update(
+            running="6.8.0-137-generic", newestInstalled="6.8.0-137-generic",
+            newerInstalled=False, ubuntuCveStatus="pass", ubuntuVulnerableCves=[],
+            ubuntuCveGracePeriods=[{
+                "cve": "CVE-2026-64531",
+                "policy": {"active": True, "message": "(passes as fix became available within past 3 days)"},
+            }],
+        )
+        checks = security.evaluate_security(values)
+        grace = next(c for c in checks if c.id == "guest-kernel")
+        report = security.format_report(checks, security.SecurityTarget("standalone", "vm"), Path("/tmp/report"))
+        self.assertEqual(grace.status, security.PASS)
+        self.assertIs(grace.grace_period, True)
+        self.assertIn("active Ubuntu bulletin grace period", grace.assessment)
+        self.assertIn("fix became available within past 3 days", grace.grace_note)
+        self.assertIn("[guest-kernel]", report)
 
     def test_default_report_shows_every_check_and_observed_versions(self) -> None:
         values = security_values()
@@ -926,9 +632,7 @@ class SecurityReportTests(unittest.TestCase):
         }
         checks = security.evaluate_security(values)
         report = security.format_report(
-            checks,
-            security.SecurityTarget("standalone", "vm"),
-            Path("/tmp/report"),
+            checks, security.SecurityTarget("standalone", "vm"), Path("/tmp/report")
         )
         self.assertIn("# ClusterMAX security audit report", report)
         self.assertIn("3 failed, 22 warnings, 5 passed, 3 skipped", report)
@@ -938,30 +642,15 @@ class SecurityReportTests(unittest.TestCase):
         self.assertIn("[nvidia-driver]", report)
         self.assertIn("FAIL     ", report)
         self.assertEqual(
-            sum(
-                report.count(f"\n{label}")
-                for label in ("PASS", "WARNING", "FAIL", "SKIPPED")
-            ),
+            sum(report.count(f"\n{label}") for label in ("PASS", "WARNING", "FAIL", "SKIPPED")),
             len(security.CHECK_SPECS),
         )
         self.assertIn("PASS     ", report)
-        self.assertIn(
-            "observed version 580.126.09; minimum version 580.159.03", report
-        )
+        self.assertIn("observed version 580.126.09; minimum version 580.159.03", report)
         self.assertNotIn("Recommendation:", report)
         self.assertNotIn("Why:", report)
         self.assertIn("security-report.log", report)
         self.assertIn("run with -vv", report)
-
-    def test_maximum_verbosity_report_omits_the_rerun_hint(self) -> None:
-        checks = security.evaluate_security(security_values())
-        report = security.format_report(
-            checks,
-            security.SecurityTarget("standalone", "vm"),
-            Path("/tmp/report"),
-            verbosity=3,
-        )
-        self.assertNotIn("run with", report)
 
     def test_verbosity_levels_add_requested_details(self) -> None:
         checks = security.evaluate_security(security_values())
@@ -973,48 +662,34 @@ class SecurityReportTests(unittest.TestCase):
         self.assertIn("NVIDIA driver minimum version", one)
         self.assertIn("PASS     ", one)
         self.assertEqual(
-            sum(
-                one.count(f"\n{label}")
-                for label in ("PASS", "WARNING", "FAIL", "SKIPPED")
-            ),
+            sum(one.count(f"\n{label}") for label in ("PASS", "WARNING", "FAIL", "SKIPPED")),
             len(security.CHECK_SPECS),
         )
-        self.assertIn(
-            "observed version 580.126.09; minimum version 580.159.03", one
-        )
+        self.assertIn("observed version 580.126.09; minimum version 580.159.03", one)
         self.assertNotIn("Why:", one)
         self.assertIn("References:", one)
-        self.assertIn(
-            "https://www.clustermax.ai/minimum-versions#nvidiaDriver", one
-        )
+        self.assertIn("https://www.clustermax.ai/minimum-versions#nvidiaDriver", one)
         self.assertNotIn(FIXTURE_ADVISORIES["nvidiaDriver"], one)
         self.assertIn("References:", two)
         self.assertNotIn("Why:", two)
         self.assertNotIn("Recommendation:", two)
         self.assertIn("Why:", three)
         self.assertIn("Recommendation:", three)
-        self.assertIn(
-            "https://www.clustermax.ai/minimum-versions#nvidiaDriver", two
-        )
+        self.assertNotIn("run with", three)
+        self.assertIn("https://www.clustermax.ai/minimum-versions#nvidiaDriver", two)
         self.assertNotIn("NVIDIA GPU driver bulletin", two)
         self.assertNotIn(FIXTURE_ADVISORIES["nvidiaDriver"], two)
         self.assertNotIn(FIXTURE_ADVISORIES["nvidiaDriver"], three)
         self.assertIn("https://docs.kernel.org/driver-api/vfio.html", two)
-        self.assertLess(
-            three.index("PASS     "), three.index("WARNING ")
-        )
-        self.assertLess(
-            three.index("WARNING "), three.index("FAIL    ")
-        )
+        self.assertLess(three.index("PASS     "), three.index("WARNING "))
+        self.assertLess(three.index("WARNING "), three.index("FAIL    "))
 
     def test_checks_include_multiple_labeled_security_references(self) -> None:
-        checks = {
-            check.id: check for check in security.evaluate_security(security_values())
-        }
+        checks = {c.id: c for c in security.evaluate_security(security_values())}
         toolkit = checks["nvidia-container-toolkit"]
         self.assertEqual(toolkit.documentation, toolkit.references[0].url)
         self.assertEqual(
-            [reference.label for reference in toolkit.references],
+            [r.label for r in toolkit.references],
             [
                 "ClusterMAX minimum versions",
                 "NVIDIA Container Toolkit bulletin",
@@ -1027,11 +702,7 @@ class SecurityReportTests(unittest.TestCase):
             "https://www.clustermax.ai/minimum-versions#nvidiaContainerToolkit",
         )
         detailed = security.format_report(
-            [toolkit],
-            security.SecurityTarget("standalone", "container"),
-            Path("/tmp/report"),
-            verbosity=3,
-            color=False,
+            [toolkit], security.SecurityTarget("standalone", "container"), Path("/tmp/report"), verbosity=3, color=False
         )
         self.assertIn(toolkit.documentation, detailed)
         self.assertNotIn("github.com", detailed)
@@ -1042,84 +713,46 @@ class SecurityReportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             missing = Path(tmp) / "absent.json"
             with mock.patch.dict(os.environ, {_MINIMUM_ENV: str(missing)}):
-                scenarios.append(
-                    ("missing table", security.evaluate_security(security_values()))
-                )
+                scenarios.append(("missing table", security.evaluate_security(security_values())))
         for scenario, checks in scenarios:
             for check in checks:
                 with self.subTest(scenario=scenario, check=check.id):
                     self.assertTrue(check.references)
-                    reference_pairs = [
-                        (reference.label, reference.url)
-                        for reference in check.references
-                    ]
-                    self.assertEqual(len(reference_pairs), len(set(reference_pairs)))
+                    pairs = [(r.label, r.url) for r in check.references]
+                    self.assertEqual(len(pairs), len(set(pairs)))
 
     def test_every_minimum_bound_check_links_the_table_advisory(self) -> None:
-        checks = {
-            check.id: check for check in security.evaluate_security(security_values())
-        }
+        checks = {c.id: c for c in security.evaluate_security(security_values())}
         self.assertEqual(
             sorted(security.MINIMUM_BOUND_CHECKS),
-            sorted(
-                check_id
-                for check_id in checks
-                if check_id in security.MINIMUM_BOUND_CHECKS
-            ),
+            sorted(cid for cid in checks if cid in security.MINIMUM_BOUND_CHECKS),
         )
         for check_id, (component, _, label) in security.MINIMUM_BOUND_CHECKS.items():
             expected = FIXTURE_ADVISORIES[component]
             check = checks[check_id]
             if security.minimum_links.security_check_url(check_id) is None:
-                # aistore has no website row yet, so the table bulletin is
-                # its first reference.
                 self.assertEqual(check.references[0].url, expected, check_id)
                 self.assertEqual(check.references[0].label, label, check_id)
                 continue
             website, bulletin = check.references[:2]
-            self.assertEqual(
-                website.url,
-                security.minimum_links.security_check_url(check_id),
-                check_id,
-            )
+            self.assertEqual(website.url, security.minimum_links.security_check_url(check_id), check_id)
             self.assertEqual(website.label, "ClusterMAX minimum versions", check_id)
             self.assertEqual(bulletin.url, expected, check_id)
             self.assertEqual(bulletin.label, label, check_id)
             self.assertEqual(check.documentation, website.url, check_id)
 
-    def test_minimum_backed_remediation_names_the_current_minimum(self) -> None:
-        toolkit = next(
-            check
-            for check in security.evaluate_security(security_values())
-            if check.id == "nvidia-container-toolkit"
-        )
+    def test_minimum_backed_remediation_and_missing_table_fallback(self) -> None:
+        toolkit = _check(security_values(), "nvidia-container-toolkit")
         self.assertIn("1.19.1 or newer", toolkit.remediation)
         self.assertNotIn("1.17.8", toolkit.remediation)
-        self.assertNotIn(
-            "1.17.8", " ".join(reference.url for reference in toolkit.references)
-        )
+        self.assertNotIn("1.17.8", " ".join(r.url for r in toolkit.references))
 
-    def test_unreadable_minimum_table_keeps_a_generic_remediation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             missing = Path(tmp) / "absent.json"
             with mock.patch.dict(os.environ, {_MINIMUM_ENV: str(missing)}):
-                toolkit = next(
-                    check
-                    for check in security.evaluate_security(security_values())
-                    if check.id == "nvidia-container-toolkit"
-                )
-        self.assertIn("published minimum version", toolkit.remediation)
-        self.assertTrue(toolkit.documentation)
-
-    def test_fragnesia_observation_names_versions_and_cves(self) -> None:
-        check = next(
-            check
-            for check in security.evaluate_security(security_values())
-            if check.id == "fragnesia"
-        )
-        self.assertIn("observed version 6.8.0-58-generic", check.observed)
-        self.assertIn("minimum version 6.8.0-124.124", check.observed)
-        self.assertIn("CVE-2026-46300", check.observed)
+                fallback = _check(security_values(), "nvidia-container-toolkit")
+        self.assertIn("published minimum version", fallback.remediation)
+        self.assertTrue(fallback.documentation)
 
     def test_reports_are_saved_at_maximum_detail(self) -> None:
         checks = security.evaluate_security(security_values())
@@ -1135,96 +768,63 @@ class SecurityReportTests(unittest.TestCase):
         self.assertIn("Recommendation:", text)
         self.assertNotIn("\033[", text)
 
+
 class SecurityCliTests(unittest.TestCase):
     def test_security_profile_dispatches_to_the_shared_audit_runner(self) -> None:
         target = security.SecurityTarget("standalone", "vm", True)
-        with mock.patch.object(
-            security, "detect_target", return_value=target
-        ) as detect:
-            with mock.patch.object(
-                target_selection, "prepare_target", return_value=target
-            ) as prepare, mock.patch(
-                "cmax.audit_runner.run", return_value=0
-            ) as run:
-                result = cli.main(
-                    [
-                        "--repo",
-                        "/runtime",
-                        "audit",
-                        "security",
-                        "--vm",
-                    ]
-                )
+        with (
+            mock.patch.object(security, "detect_target", return_value=target) as detect,
+            mock.patch.object(target_selection, "prepare_target", return_value=target) as prepare,
+            mock.patch("cmax.audit_runner.run", return_value=0) as run,
+        ):
+            result = cli.main(["--repo", "/runtime", "audit", "security", "--vm"])
         self.assertEqual(result, 0)
         detect.assert_called_once_with("vm")
         prepare.assert_called_once_with(
-            target,
-            command="cmax audit security",
-            noun="audit",
-            assume_yes=False,
-            run_here=False,
+            target, command="cmax audit security", noun="audit", assume_yes=False, run_here=False
         )
         run.assert_called_once_with(
-            repo="/runtime",
-            verbosity=1,
-            category="security",
-            resolved_target=target,
-            exit_on_fail=True,
+            repo="/runtime", verbosity=1, category="security", resolved_target=target, exit_on_fail=True
         )
 
     def test_security_cancel_stops_before_the_collector(self) -> None:
-        with mock.patch.object(
-            target_selection,
-            "prepare_target",
-            side_effect=target_selection.TargetSelectionCancelled("audit canceled"),
-        ), mock.patch(
-            "cmax.audit_runner.run"
-        ) as run, contextlib.redirect_stderr(io.StringIO()) as error:
+        with (
+            mock.patch.object(
+                target_selection, "prepare_target",
+                side_effect=target_selection.TargetSelectionCancelled("audit canceled"),
+            ),
+            mock.patch("cmax.audit_runner.run") as run,
+            contextlib.redirect_stderr(io.StringIO()) as error,
+        ):
             result = cli.main(["audit", "security"])
-
         self.assertEqual(result, cli.AUDIT_CANCEL_EXIT)
         run.assert_not_called()
         self.assertIn("cmax: audit canceled", error.getvalue())
 
     def test_show_lists_security_checks_without_running(self) -> None:
-        for flag in ("--show",):
-            output = io.StringIO()
-            with self.subTest(flag=flag), mock.patch.object(
-                security,
-                "find_runtime_root",
-                return_value=runtime_paths.package_runtime_root(),
-            ), mock.patch(
-                "cmax.audit_runner.run"
-            ) as run, contextlib.redirect_stdout(output):
-                result = cli.main(["audit", "security", flag])
-            self.assertEqual(result, 0)
-            run.assert_not_called()
-            self.assertIn(
-                "securityVersions.nvidiaDriver.status", output.getvalue()
-            )
-            self.assertIn("[isolation] Security isolation", output.getvalue())
-            self.assertNotIn("[hardware]", output.getvalue())
+        output = io.StringIO()
+        with (
+            mock.patch.object(security, "find_runtime_root", return_value=runtime_paths.package_runtime_root()),
+            mock.patch("cmax.audit_runner.run") as run,
+            contextlib.redirect_stdout(output),
+        ):
+            result = cli.main(["audit", "security", "--show"])
+        self.assertEqual(result, 0)
+        run.assert_not_called()
+        self.assertIn("securityVersions.nvidiaDriver.status", output.getvalue())
+        self.assertIn("[isolation] Security isolation", output.getvalue())
+        self.assertNotIn("[hardware]", output.getvalue())
 
     def test_yaml_output_is_a_resolved_dry_run_of_cmax_config(self) -> None:
         output = io.StringIO()
         repo_root = Path(__file__).resolve().parents[2]
         runtime_root = runtime_paths.package_runtime_root()
-        with mock.patch.object(
-            target_selection, "prepare_target"
-        ) as prepare, mock.patch("cmax.audit_runner.run") as run:
-            with contextlib.redirect_stdout(output):
-                result = cli.main(
-                    [
-                        "--repo",
-                        str(repo_root),
-                        "audit",
-                        "security",
-                        "--vm",
-                        "--dry-run",
-                        "-o",
-                        "yaml",
-                    ]
-                )
+        with (
+            mock.patch.object(target_selection, "prepare_target") as prepare,
+            mock.patch("cmax.audit_runner.run") as run,
+            contextlib.redirect_stdout(output),
+        ):
+            result = cli.main(["--repo", str(repo_root), "audit", "security", "--vm", "--dry-run", "-o", "yaml"])
 
         yaml = load_yaml_module(runtime_root)
         plan = yaml.safe_load(output.getvalue())
@@ -1235,13 +835,8 @@ class SecurityCliTests(unittest.TestCase):
         run.assert_not_called()
         self.assertEqual(plan["version"], configured["version"])
         self.assertEqual(plan["manifest_selection"]["enabled"], ["audit.audit"])
-        self.assertEqual(
-            plan["manifest_selection"]["disabled_count"], configured_tests - 1
-        )
-        self.assertEqual(
-            set(plan["manifest_selection"]["disabled_by_phase"]),
-            set(configured["phase"]),
-        )
+        self.assertEqual(plan["manifest_selection"]["disabled_count"], configured_tests - 1)
+        self.assertEqual(set(plan["manifest_selection"]["disabled_by_phase"]), set(configured["phase"]))
         self.assertEqual(plan["audit_profile"]["target"]["environment"], "vm")
         self.assertEqual(plan["audit_profile"]["target"]["harness"], "standalone")
         self.assertTrue(plan["audit_profile"]["scope"]["checks"]["fabric"])
@@ -1249,82 +844,55 @@ class SecurityCliTests(unittest.TestCase):
         self.assertFalse(plan["audit_profile"]["scope"]["checks"]["system"])
         self.assertEqual(
             set(plan["audit_profile"]["checks"]),
-            {
-                check.key
-                for check in audit_report.list_check_specs(
-                    runtime_root,
-                    category="security",
-                    harness="standalone",
-                )
-            },
+            {c.key for c in audit_report.list_check_specs(runtime_root, category="security", harness="standalone")},
         )
-
-        self.assertEqual(
-            plan["audit_profile"]["artifacts"],
-            ["audit.out", "audit.values.json"],
-        )
+        self.assertEqual(plan["audit_profile"]["artifacts"], ["audit.out", "audit.values.json"])
         self.assertTrue(plan["audit_profile"]["scope"]["standard_report"])
         self.assertNotIn("security_report", plan["audit_profile"]["scope"])
 
     def test_kubernetes_dry_run_enables_the_system_nodes_proxy_check(self) -> None:
         plan = security.build_security_plan(
-            runtime_paths.package_runtime_root(),
-            security.SecurityTarget("k8s", "k8s", True),
+            runtime_paths.package_runtime_root(), security.SecurityTarget("k8s", "k8s", True)
         )
-
         self.assertTrue(plan["audit_profile"]["scope"]["checks"]["system"])
         self.assertIn("kubernetes-nodes-proxy", plan["audit_profile"]["checks"])
         self.assertIn("ingress-nginx-cve-2025-1974", plan["audit_profile"]["checks"])
 
-    def test_custom_output_directory_is_rejected_by_each_live_audit(self) -> None:
-        for profile in ([], ["security"]):
-            with self.subTest(profile=profile), contextlib.redirect_stderr(
-                io.StringIO()
-            ):
+    def test_rejected_audit_flags(self) -> None:
+        for argv in (
+            ["audit", "--output-dir", "security-output"],
+            ["audit", "security", "--output-dir", "security-output"],
+            ["audit", "--exit-zero"],
+        ):
+            with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()):
                 with self.assertRaises(SystemExit):
-                    cli.main(
-                        ["audit", *profile, "--output-dir", "security-output"]
-                    )
+                    cli.main(argv)
 
-    def test_exit_zero_flag_is_rejected_by_full_audit(self) -> None:
-        with contextlib.redirect_stderr(io.StringIO()):
-            with self.assertRaises(SystemExit):
-                cli.main(["audit", "--exit-zero"])
-
-    def test_critical_findings_return_nonzero_exit(self) -> None:
+    def test_security_exit_code_and_exit_zero(self) -> None:
         target = security.SecurityTarget("standalone", "vm", True)
-        with mock.patch.object(security, "detect_target", return_value=target):
-            with mock.patch("cmax.audit_runner.run", return_value=2) as run:
-                result = cli.main(["--repo", "/runtime", "audit", "security", "--vm"])
+        with (
+            mock.patch.object(security, "detect_target", return_value=target),
+            mock.patch("cmax.audit_runner.run", return_value=2) as run,
+        ):
+            result = cli.main(["--repo", "/runtime", "audit", "security", "--vm"])
         self.assertEqual(result, cli.SECURITY_CRITICAL_EXIT)
         run.assert_called_once_with(
-            repo="/runtime",
-            verbosity=1,
-            category="security",
-            resolved_target=target,
-            exit_on_fail=True,
+            repo="/runtime", verbosity=1, category="security", resolved_target=target, exit_on_fail=True
         )
 
-    def test_exit_zero_suppresses_the_critical_exit_code(self) -> None:
-        target = security.SecurityTarget("standalone", "vm", True)
-        with mock.patch.object(security, "detect_target", return_value=target):
-            with mock.patch("cmax.audit_runner.run", return_value=0) as run:
-                result = cli.main(
-                    ["--repo", "/runtime", "audit", "security", "--vm", "--exit-zero"]
-                )
+        with (
+            mock.patch.object(security, "detect_target", return_value=target),
+            mock.patch("cmax.audit_runner.run", return_value=0) as run,
+        ):
+            result = cli.main(["--repo", "/runtime", "audit", "security", "--vm", "--exit-zero"])
         self.assertEqual(result, 0)
         run.assert_called_once_with(
-            repo="/runtime",
-            verbosity=1,
-            category="security",
-            resolved_target=target,
+            repo="/runtime", verbosity=1, category="security", resolved_target=target
         )
 
 
 class AbsentDeviceTests(unittest.TestCase):
-    """A criterion for hardware the machine does not have is not a pass."""
-
-    def test_absent_devices_report_not_applicable_and_leave_the_pass_count(self) -> None:
+    def test_absent_devices_report_not_applicable_and_present_device_passes(self) -> None:
         absent = {
             "securityVersions": {
                 "connectxFirmware": {"status": "not_applicable"},
@@ -1340,96 +908,61 @@ class AbsentDeviceTests(unittest.TestCase):
             with self.subTest(check=check_id):
                 status, observed, _ = evaluate(absent)
                 self.assertEqual(status, security.NOT_APPLICABLE)
-                self.assertNotEqual(status, security.PASS)
                 self.assertIn("no ", observed.lower())
 
-    def test_ufm_profile_without_infiniband_fabric_is_not_a_pass(self) -> None:
-        status, observed, assessment = security._ufm(
-            {
-                "security": {
-                    "ufmSecuredBareMetalCloud": {
-                        "applicable": False,
-                        "status": "not_applicable",
-                    }
-                }
-            }
-        )
-        self.assertEqual(status, security.NOT_APPLICABLE)
-        self.assertNotEqual(status, security.PASS)
-        self.assertEqual(observed, "no native InfiniBand fabric detected")
-        self.assertIn("No native InfiniBand fabric", assessment)
-
-    def test_ufm_profile_on_an_infiniband_fabric_still_grades_its_status(self) -> None:
-        for status_value, expected in (
-            ("pass", security.PASS),
-            ("fail", security.CRITICAL),
-            ("manual", security.WARNING),
-        ):
-            with self.subTest(status=status_value):
-                status, _, _ = security._ufm(
-                    {
-                        "security": {
-                            "ufmSecuredBareMetalCloud": {
-                                "applicable": True,
-                                "status": status_value,
-                            }
-                        }
-                    }
-                )
-                self.assertEqual(status, expected)
-
-    def test_a_present_device_still_passes_on_its_own_merits(self) -> None:
         status, _, _ = security._dpu_host_isolation(
             {"securityVersions": {"dpuHostIsolation": {"status": "pass", "version": "1"}}}
         )
         self.assertEqual(status, security.PASS)
 
-    def test_remediation_does_not_prescribe_zero_trust_in_nic_mode(self) -> None:
+    def test_ufm_profile_grading(self) -> None:
+        status, observed, assessment = security._ufm(
+            {"security": {"ufmSecuredBareMetalCloud": {"applicable": False, "status": "not_applicable"}}}
+        )
+        self.assertEqual(status, security.NOT_APPLICABLE)
+        self.assertEqual(observed, "no native InfiniBand fabric detected")
+        self.assertIn("No native InfiniBand fabric", assessment)
+
+        for status_value, expected in (("pass", security.PASS), ("fail", security.CRITICAL), ("manual", security.WARNING)):
+            with self.subTest(status=status_value):
+                res, _, _ = security._ufm(
+                    {"security": {"ufmSecuredBareMetalCloud": {"applicable": True, "status": status_value}}}
+                )
+                self.assertEqual(res, expected)
+
+    def test_dpu_remediation_and_not_applicable_rendering_and_counts(self) -> None:
         spec = next(s for s in security.CHECK_SPECS if s.id == "dpu-host-isolation")
         self.assertIn("In DPU mode, apply the zero-trust host profile", spec.remediation)
         self.assertIn("In NIC mode, do not apply mlxprivhost zero-trust", spec.remediation)
         self.assertIn("re-image from a trusted BFB", spec.remediation)
 
-    def test_absent_hardware_is_given_no_remediation_to_apply(self) -> None:
-        checks = [
-            security.SecurityCheck(
-                id="dpu-host-isolation", title="BlueField host isolation (RShim)",
-                status=security.NOT_APPLICABLE, observed="no BlueField DPU present",
-                importance="", assessment="No BlueField DPU is present.",
-                remediation="Apply the zero-trust host profile with mlxprivhost.",
-                documentation="", references=(),
-            ),
-            security.SecurityCheck(
-                id="guest-kernel", title="Active kernel version",
-                status=security.CRITICAL, observed="6.8.0-58",
-                importance="", assessment="Reboot required.",
-                remediation="Reboot into the newer kernel.",
-                documentation="", references=(),
-            ),
-        ]
+        na_check = security.SecurityCheck(
+            id="dpu-host-isolation", title="BlueField host isolation (RShim)",
+            status=security.NOT_APPLICABLE, observed="no BlueField DPU present",
+            importance="", assessment="No BlueField DPU is present.",
+            remediation="Apply the zero-trust host profile with mlxprivhost.",
+            documentation="", references=(),
+        )
+        crit_check = security.SecurityCheck(
+            id="guest-kernel", title="Active kernel version",
+            status=security.CRITICAL, observed="6.8.0-58",
+            importance="", assessment="Reboot required.",
+            remediation="Reboot into the newer kernel.",
+            documentation="", references=(),
+        )
         report = security.format_report(
-            checks, security.detect_target("vm"), Path("/tmp/report"), verbosity=3
+            [na_check, crit_check], security.detect_target("vm"), Path("/tmp/report"), verbosity=3
         )
         self.assertNotIn("Apply the zero-trust host profile", report)
         self.assertIn("Reboot into the newer kernel", report)
 
-    def test_not_applicable_is_neither_an_issue_nor_a_pass(self) -> None:
-        checks = [
-            security.SecurityCheck(
-                id="x", title="X", status=security.NOT_APPLICABLE,
-                observed="no device", importance="", assessment="",
-                remediation="", documentation="", references=(),
-            )
-        ]
-        tally = security.counts(checks)
+        tally = security.counts([na_check])
         self.assertEqual(tally[security.NOT_APPLICABLE], 1)
         self.assertEqual(tally[security.PASS], 0)
         self.assertEqual(tally[security.WARNING] + tally[security.CRITICAL], 0)
 
 
 class MinimumFreshnessTests(unittest.TestCase):
-    """The generated minimum table must age out loudly, never silently."""
-
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -1456,7 +989,7 @@ class MinimumFreshnessTests(unittest.TestCase):
             now=now,
         )
 
-    def test_notice_is_absent_at_the_age_limit_and_present_one_day_later(self) -> None:
+    def test_stale_notice_boundaries_wording_and_verbosities(self) -> None:
         self._use(minimum_table(self.generated))
         at_limit = self._report(now=self.generated + timedelta(days=10))
         past_limit = self._report(now=self.generated + timedelta(days=11))
@@ -1465,54 +998,42 @@ class MinimumFreshnessTests(unittest.TestCase):
         self.assertIn("11 days old", past_limit)
         self.assertIn("generated 2026-01-01", past_limit)
 
-    def test_stale_notice_names_the_update_action_and_a_rerun(self) -> None:
-        self._use(minimum_table(self.generated))
-        report = self._report(now=self.generated + timedelta(days=40))
-        self.assertIn("`cmax audit security` to fetch", report)
-        self.assertIn("run the audit again", report)
-        self.assertIn("vulnerable version as a pass", report)
+        stale = self._report(now=self.generated + timedelta(days=40))
+        self.assertIn("`cmax audit security` to fetch", stale)
+        self.assertIn("run the audit again", stale)
+        self.assertIn("vulnerable version as a pass", stale)
+
+        for verbosity in (0, 1, 2, 3):
+            with self.subTest(verbosity=verbosity):
+                self.assertIn(
+                    "Minimum data:",
+                    self._report(now=self.generated + timedelta(days=11), verbosity=verbosity),
+                )
 
     def test_staleness_changes_no_count_and_no_exit_code(self) -> None:
         self._use(minimum_table(self.generated))
         stale_checks = security.evaluate_security(security_values())
         target = security.SecurityTarget("standalone", "vm", True)
-        with mock.patch.object(security, "detect_target", return_value=target):
-            with mock.patch("cmax.audit_runner.run", return_value=0):
-                clean_exit = cli.main(["audit", "security", "--vm"])
+        with (
+            mock.patch.object(security, "detect_target", return_value=target),
+            mock.patch("cmax.audit_runner.run", return_value=0),
+        ):
+            clean_exit = cli.main(["audit", "security", "--vm"])
         self.assertEqual(
             security.counts(stale_checks),
-            {
-                security.PASS: 4,
-                security.WARNING: 22,
-                security.CRITICAL: 4,
-                security.NOT_APPLICABLE: 3,
-            },
+            {security.PASS: 4, security.WARNING: 22, security.CRITICAL: 4, security.NOT_APPLICABLE: 3},
         )
         self.assertEqual(sum(security.counts(stale_checks).values()), 33)
         self.assertEqual(clean_exit, 0)
         report = self._report(now=self.generated + timedelta(days=40), verbosity=3)
         self.assertNotIn("minimum-version-freshness", report)
         self.assertEqual(
-            sum(
-                report.count(f"\n{label}")
-                for label in ("PASS", "WARNING", "FAIL", "SKIPPED")
-            ),
+            sum(report.count(f"\n{label}") for label in ("PASS", "WARNING", "FAIL", "SKIPPED")),
             len(security.CHECK_SPECS),
         )
 
-    def test_notice_is_visible_at_every_verbosity(self) -> None:
-        self._use(minimum_table(self.generated))
-        for verbosity in (0, 1, 2, 3):
-            with self.subTest(verbosity=verbosity):
-                report = self._report(
-                    now=self.generated + timedelta(days=11), verbosity=verbosity
-                )
-                self.assertIn("Minimum data:", report)
-
-    def test_missing_table_shows_the_notice_and_never_stays_silent(self) -> None:
-        patcher = mock.patch.dict(
-            os.environ, {_MINIMUM_ENV: str(self.directory / "absent.json")}
-        )
+    def test_unreadable_table_shows_notice(self) -> None:
+        patcher = mock.patch.dict(os.environ, {_MINIMUM_ENV: str(self.directory / "absent.json")})
         patcher.start()
         self.addCleanup(patcher.stop)
         state = security.minimum_freshness()
@@ -1520,7 +1041,6 @@ class MinimumFreshnessTests(unittest.TestCase):
         self.assertIn("absent.json", state["notice"])
         self.assertIn("Minimum data:", self._report())
 
-    def test_corrupt_table_shows_the_notice_and_never_stays_silent(self) -> None:
         self._use("{ this is not json")
         self.assertIn("could not be read", security.minimum_freshness()["notice"])
         self.assertIn("Minimum data:", self._report())
@@ -1530,9 +1050,7 @@ class MinimumFreshnessTests(unittest.TestCase):
         checks = security.evaluate_security(security_values())
         with tempfile.TemporaryDirectory() as tmp:
             log_dir = Path(tmp)
-            security.write_reports(
-                checks, security.SecurityTarget("standalone", "vm"), log_dir
-            )
+            security.write_reports(checks, security.SecurityTarget("standalone", "vm"), log_dir)
             payload = json.loads((log_dir / "security-report.json").read_text())
         minimum_data = payload["minimum_data"]
         self.assertEqual(minimum_data["generated"], "2026-01-01")
@@ -1586,7 +1104,6 @@ class MinimumFreshnessTests(unittest.TestCase):
 
 
 def fake_generator(**attributes: object) -> types.ModuleType:
-    """Build a stand-in for cmax.minimum_refresh with the agreed contract."""
     module = types.ModuleType("cmax.minimum_refresh")
     for name, value in attributes.items():
         setattr(module, name, value)
@@ -1595,7 +1112,6 @@ def fake_generator(**attributes: object) -> types.ModuleType:
 
 @contextlib.contextmanager
 def installed_generator(module: types.ModuleType | None):
-    """Install a stand-in generator, or remove the generator entirely."""
     import cmax
 
     had_attribute = hasattr(cmax, "minimum_refresh")
@@ -1623,8 +1139,6 @@ def installed_generator(module: types.ModuleType | None):
 
 
 class MinimumRefreshTests(unittest.TestCase):
-    """The security audit does not rebuild the minimum table on the host."""
-
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -1639,160 +1153,99 @@ class MinimumRefreshTests(unittest.TestCase):
 
     def _refresh(self, generator: types.ModuleType | None) -> str:
         output = io.StringIO()
-        with installed_generator(generator):
-            with contextlib.redirect_stdout(output):
-                self.refreshed = security.refresh_minimum_table()
+        with installed_generator(generator), contextlib.redirect_stdout(output):
+            self.refreshed = security.refresh_minimum_table()
         return output.getvalue()
 
     def test_moved_minimums_are_written_and_summarized_old_to_new(self) -> None:
         updated = minimum_table(
             datetime.now(timezone.utc),
-            docker={
-                "kind": "minimum",
-                "minimum": "29.5.0",
-                "source": {"feed": "manual"},
-            },
-            cudaToolkit={
-                "kind": "minimum",
-                "minimum": "13.2",
-                "source": {"feed": "nvidia-csaf"},
-            },
-            dcgm={
-                "kind": "minimum",
-                "minimum": "4.5.3",
-                "source": {"feed": "nvidia-csaf"},
-            },
+            docker={"kind": "minimum", "minimum": "29.5.0", "source": {"feed": "manual"}},
+            cudaToolkit={"kind": "minimum", "minimum": "13.2", "source": {"feed": "nvidia-csaf"}},
+            dcgm={"kind": "minimum", "minimum": "4.5.3", "source": {"feed": "nvidia-csaf"}},
         )
-        printed = self._refresh(
-            fake_generator(build_minimums=lambda **kwargs: updated)
-        )
+        printed = self._refresh(fake_generator(build_minimums=lambda **kwargs: updated))
         self.assertTrue(self.refreshed)
         self.assertIn("docker.minimum: 29.4.3 -> 29.5.0", printed)
         self.assertIn("cudaToolkit.minimum: 13.1 -> 13.2", printed)
         self.assertIn("dcgm.minimum: absent -> 4.5.3", printed)
-        self.assertEqual(
-            json.loads(self.path.read_text())["components"]["docker"]["minimum"],
-            "29.5.0",
-        )
+        self.assertEqual(json.loads(self.path.read_text())["components"]["docker"]["minimum"], "29.5.0")
 
     def test_unchanged_minimums_report_no_change(self) -> None:
         current = json.loads(self.committed)
 
         def build(**kwargs):
             table = json.loads(json.dumps(current))
-            table["generated"] = datetime.now(timezone.utc).strftime(
-                "%Y-%m-%dT%H:%M:%SZ"
-            )
+            table["generated"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             return table
 
         printed = self._refresh(fake_generator(build_minimums=build))
         self.assertIn("no change", printed)
         self.assertNotIn("->", printed)
 
-    def test_generator_failure_keeps_the_committed_table(self) -> None:
-        for name, error in (
-            ("feed-error", RuntimeError("nvidia-csaf feed unreachable")),
-            ("exit-1", SystemExit(1)),
-            ("exit-2", SystemExit(2)),
-        ):
+    def test_generator_failure_empty_or_missing_keeps_the_committed_table(self) -> None:
+        cases = (
+            ("feed-error", fake_generator(build_minimums=mock.Mock(side_effect=RuntimeError("nvidia-csaf feed unreachable"))), ("minimum refresh failed", "nvidia-csaf feed unreachable")),
+            ("exit-1", fake_generator(build_minimums=mock.Mock(side_effect=SystemExit(1))), ("minimum refresh failed",)),
+            ("exit-2", fake_generator(build_minimums=mock.Mock(side_effect=SystemExit(2))), ("minimum refresh failed",)),
+            ("empty-components", fake_generator(build_minimums=lambda **kwargs: {"components": {}}), ("no components",)),
+            ("missing-generator", None, ("minimum generator is unavailable",)),
+        )
+        for name, generator, expected_fragments in cases:
             with self.subTest(failure=name):
-                def build(**kwargs):
-                    raise error
-
-                printed = self._refresh(fake_generator(build_minimums=build))
+                printed = self._refresh(generator)
                 self.assertFalse(self.refreshed)
-                self.assertIn("minimum refresh failed", printed)
-                if name == "feed-error":
-                    self.assertIn("nvidia-csaf feed unreachable", printed)
+                for fragment in expected_fragments:
+                    self.assertIn(fragment, printed)
                 self.assertEqual(self.path.read_text(), self.committed)
 
-    def test_empty_component_table_is_rejected(self) -> None:
-        printed = self._refresh(
-            fake_generator(build_minimums=lambda **kwargs: {"components": {}})
-        )
-        self.assertFalse(self.refreshed)
-        self.assertIn("no components", printed)
-        self.assertEqual(self.path.read_text(), self.committed)
-
-    def test_missing_generator_degrades_to_a_clear_message(self) -> None:
-        printed = self._refresh(None)
-        self.assertFalse(self.refreshed)
-        self.assertIn("minimum generator is unavailable", printed)
-        self.assertEqual(self.path.read_text(), self.committed)
-
-    def test_read_only_install_says_so_and_keeps_the_table(self) -> None:
+    def test_read_only_install_and_default_no_refresh(self) -> None:
         self.path.chmod(0o444)
         self.addCleanup(self.path.chmod, 0o644)
         printed = self._refresh(
-            fake_generator(
-                build_minimums=lambda **kwargs: minimum_table(datetime.now(timezone.utc))
-            )
+            fake_generator(build_minimums=lambda **kwargs: minimum_table(datetime.now(timezone.utc)))
         )
         self.assertFalse(self.refreshed)
         self.assertIn("read-only", printed)
         self.assertIn("pip-installed wheel", printed)
         self.assertEqual(self.path.read_text(), self.committed)
 
-    def test_refresh_is_not_the_default(self) -> None:
         target = security.SecurityTarget("standalone", "vm", True)
-        with mock.patch.object(security, "detect_target", return_value=target):
-            with mock.patch("cmax.audit_runner.run", return_value=0):
-                with mock.patch.object(security, "refresh_minimum_table") as refresh:
-                    result = cli.main(["audit", "security", "--vm"])
-        self.assertEqual(result, 0)
+        with (
+            mock.patch.object(security, "detect_target", return_value=target),
+            mock.patch("cmax.audit_runner.run", return_value=0),
+            mock.patch.object(security, "refresh_minimum_table") as refresh,
+        ):
+            self.assertEqual(cli.main(["audit", "security", "--vm"]), 0)
         refresh.assert_not_called()
 
 
 class PackagedRuntimeTests(unittest.TestCase):
+    def _make_runtime(self, runtime: Path) -> Path:
+        runner = runtime_paths.audit_runner(runtime)
+        runner.parent.mkdir(parents=True)
+        runner.write_text("#!/bin/bash\n")
+        return runtime
 
-    def test_package_directory_is_a_runtime_candidate(self) -> None:
+    def test_runtime_root_resolution_precedence(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            package_runtime = root / "site-packages" / "cmax"
-            runner = runtime_paths.audit_runner(package_runtime)
-            runner.parent.mkdir(parents=True)
-            runner.write_text("#!/bin/bash\n")
-            with mock.patch.dict("os.environ", {}, clear=True):
-                with mock.patch.object(
-                    security.Path, "cwd", return_value=root / "empty"
-                ):
-                    with mock.patch.object(
-                        runtime_paths,
-                        "package_runtime_root",
-                        return_value=package_runtime,
-                    ):
-                        self.assertEqual(
-                            security.find_runtime_root(), package_runtime.resolve()
-                        )
+            package_runtime = self._make_runtime(root / "site-packages" / "cmax")
+            configured = root / "configured-repo"
+            configured_runtime = self._make_runtime(configured / "cmax")
+            explicit = root / "explicit-repo"
+            explicit_runtime = self._make_runtime(explicit / "cmax")
 
-    def test_configured_repo_environment_selects_packaged_runtime(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            repo = Path(tmp) / "configured-repo"
-            runtime = repo / "cmax"
-            runner = runtime_paths.audit_runner(runtime)
-            runner.parent.mkdir(parents=True)
-            runner.write_text("#!/bin/bash\n")
-            with mock.patch.dict(
-                "os.environ", {security.REPO_ENV: str(repo)}, clear=True
+            with (
+                mock.patch.dict("os.environ", {}, clear=True),
+                mock.patch.object(security.Path, "cwd", return_value=root / "empty"),
+                mock.patch.object(runtime_paths, "package_runtime_root", return_value=package_runtime),
             ):
-                self.assertEqual(security.find_runtime_root(), runtime.resolve())
+                self.assertEqual(security.find_runtime_root(), package_runtime.resolve())
 
-    def test_explicit_repo_overrides_configured_repo_environment(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            explicit = Path(tmp) / "explicit-repo"
-            configured = Path(tmp) / "configured-repo"
-            for repo in (explicit, configured):
-                runtime = repo / "cmax"
-                runner = runtime_paths.audit_runner(runtime)
-                runner.parent.mkdir(parents=True)
-                runner.write_text("#!/bin/bash\n")
-            with mock.patch.dict(
-                "os.environ", {security.REPO_ENV: str(configured)}, clear=True
-            ):
-                self.assertEqual(
-                    security.find_runtime_root(str(explicit)),
-                    (explicit / "cmax").resolve(),
-                )
+            with mock.patch.dict("os.environ", {security.REPO_ENV: str(configured)}, clear=True):
+                self.assertEqual(security.find_runtime_root(), configured_runtime.resolve())
+                self.assertEqual(security.find_runtime_root(str(explicit)), explicit_runtime.resolve())
 
 
 def test_manual_ufm_row_reports_sm_port_and_pkey_facts() -> None:
@@ -1818,15 +1271,13 @@ def test_driver_report_keeps_separate_cves_and_source_attribution() -> None:
                            "sources": [{"name": "Stealthium ForgePtr", "url": source}]},
     }
     driver = {"version": "610.57.04", "minimum": "610.57.04", "status": "fail", "cveFindings": cves}
-    check = next(c for c in security.evaluate_security({"securityVersions": {"nvidiaDriver": driver}})
-                 if c.id == "nvidia-driver")
+    check = _check({"securityVersions": {"nvidiaDriver": driver}}, "nvidia-driver")
     assert check.status == security.CRITICAL
     assert "NvRoot (CVE-2026-47591): pass" in check.assessment
     assert "ForgePtr (CVE-2026-47501): fail" in check.assessment
     assert source in [reference.url for reference in check.references]
 
 
-# A privileged pod that cannot reach the BMC is a verified negative.
 @pytest.mark.parametrize("sudo_access", ["blocked", "no-passwordless-sudo"])
 def test_privileged_pod_blocked_bmc_probe_passes(sudo_access: str) -> None:
     bmc = {"exposed": False, "userAccess": "blocked", "sudoAccess": sudo_access, "ipmitoolInstalled": True,
@@ -1834,7 +1285,3 @@ def test_privileged_pod_blocked_bmc_probe_passes(sudo_access: str) -> None:
     status, observed, detail = security._bmc_ipmi({"security": {"bmcIpmi": bmc}})
     assert status == security.PASS
     assert "blocked" in observed and "privileged" in detail
-
-
-if __name__ == "__main__":
-    unittest.main()

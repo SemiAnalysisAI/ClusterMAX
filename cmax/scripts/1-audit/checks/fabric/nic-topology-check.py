@@ -1,75 +1,9 @@
 #!/usr/bin/env python3
-"""NIC topology check + classifier.
+"""NIC topology classifier and read-only fabric plane evidence check.
 
-Emits one check object to stdout:
-
-    {"nic_topology": {"worker-0": [{"name": "mlx5_0", "role": "fabric", ...}], ...},
-     "nic_plane_evidence": {"worker-0": [{"ibdev": "mlx5_0", ...}], ...}}
-
-``nic_plane_evidence`` (present when the host has fabric-role HCAs) carries
-read-only plane evidence:
-per fabric HCA, best-effort mlxconfig / mlxlink / ibnetdiscover / lldptool
-attempts plus the port's width+speed attrs, every derived value tri-state
-(ok / not determined + the exact denial reason). See the "Plane evidence"
-section below.
-
-Self-dispatches by harness (``CLUSTERMAX_AUDIT_HARNESS`` / ``CLUSTERMAX_HARNESS``):
-
-* ``slurm``      - srun one ``--collect-host`` worker per node, aggregate the
-  per-node JSON lines.
-* ``k8s``        - for each GPU node, exec a POSIX-sh collector inside a
-  privileged NVIDIA or AMD GPU Operator system pod. The pod exposes host RDMA
-  sysfs and can omit python3. Parse and classify its raw output on the operator.
-  Mirrors the per-node daemonset exec the k8s collector already uses for its
-  host/storage checks.
-* otherwise      - run the worker on the local host (standalone).
-
-Worker mode (``--collect-host``) emits ONE line of JSON for the current host:
-
-    {"host": "worker-0", "nics": [{"name": "mlx5_0", "role": "fabric", ...}, ...],
-     "topo_collected": true}
-
-Classifies each /sys/class/infiniband HCA as fabric / storage / frontend using
-nvidia-smi topo -m output + per-port rate + link layer. Non-RDMA ethernet NICs
-go straight to frontend.
-
-When the ``nvidia-smi topo -m`` collection fails or times out on a host, the
-check never crashes the audit: classification proceeds without GPU affinity
-(RDMA HCAs then fall back to the storage / frontend heuristics). The
-degradation is recorded instead of silent: the host record carries
-``topo_collected: false`` plus a short ``topo_error`` reason ("timeout", an
-exception class, or "no output (exit N)"), the aggregated payload gains a
-sibling ``nic_topology_status`` key listing only the degraded hosts, and one
-WARNING line goes to stderr. ``nic_topology`` itself keeps its
-host -> NIC-list shape unchanged.
-
-Heuristics:
-  fabric   : RDMA HCA with PIX, PXB, or PHB affinity to >=1 GPU. These are the
-             NICs NCCL_IB_HCA should point at.
-  storage  : RDMA HCA with no close-GPU affinity (NODE / SYS) but high
-             link rate (>= 100 Gb/s). Usually wired to a separate storage
-             fabric (Weka, VAST, Lustre, etc).
-  frontend : non-RDMA NIC, or RDMA NIC running Ethernet at < 100 Gb/s.
-             Internet / control-plane / SSH / package install.
-
-Superchip (GB200/GB300 NVL) affinity fallback: on Grace superchips the GPU
-hangs off NVLink-C2C rather than PCIe, so ``nvidia-smi topo -m`` reports every
-NIC as NODE/SYS and the close-affinity rule can never fire -- whole NVL72
-fleets came back with zero ``fabric`` NICs (every scale-out HCA binned
-``storage``). When the first pass produces no fabric HCA at all,
-``fabric_affinity_fallback()`` recovers the scale-out set from rail naming
-(``mlx5_rail0``, ``rdma_vf_rail2``, ...) or, failing that, from the >=2 ACTIVE
-InfiniBand HCAs tied at the top IB rate >= 200 Gb/s (the planarized 4x800G XDR
-presentation). Bond devices never promote, and the promotion reason records
-that the GPU-affinity signal was unavailable.
-
-Kubernetes harness environment variables:
-
-* ``CLUSTERMAX_GPU_OPERATOR_NAMESPACE`` - GPU operator namespace override (default:
-  autodetected from gpu-operator / gpu-operator-resources / nvidia-gpu-operator /
-  gpu).
-* ``CLUSTERMAX_AUDIT_K8S_MAX_HOST_CHECKS`` - cap the number of GPU nodes checked
-  (default: all GPU nodes).
+Emits {"nic_topology": {...}, "nic_plane_evidence": {...}} to stdout (plus
+"nic_topology_status" when nvidia-smi topo degrades) and self-dispatches across
+slurm, k8s, or standalone harnesses.
 """
 
 from __future__ import annotations
@@ -156,15 +90,7 @@ def _strip_ansi(text: str) -> str:
 
 
 def parse_topo(topo: str) -> tuple[dict, dict]:
-    # nvidia-smi topo -m header: GPU0 GPU1 ... NIC0 NIC1 ... CPU Affinity ...
-    # For each NIC row, look at GPU columns. PIX, PXB, or PHB anywhere =
-    # "close". HGX systems can attach their compute HCAs to the same PCIe host
-    # bridge as a GPU without an intervening PCIe switch, which nvidia-smi
-    # reports as PHB.
-    # Some recent nvidia-smi builds underline the header even when kubectl exec
-    # is non-interactive. Strip CSI formatting before looking for GPU0; without
-    # this the first GPU data row is mistaken for the header and most NICs lose
-    # their GPU affinity.
+    # Strip ANSI CSI escapes and treat PIX/PXB/PHB affinity to any GPU as "close".
     topo = _strip_ansi(topo)
     nic_gpu_affinity: dict = {}
     header = None
@@ -206,21 +132,7 @@ def parse_topo(topo: str) -> tuple[dict, dict]:
 
 
 def fabric_affinity_fallback(hcas: list, assigned: dict) -> dict:
-    """Names of RDMA HCAs to promote to fabric when GPU affinity is degenerate.
-
-    ``assigned`` maps HCA name -> first-pass role. Empty result when the first
-    pass already found any fabric HCA (HGX systems, where PIX/PXB/PHB works).
-    Otherwise -- Grace superchips (GPU on C2C, every NIC NODE/SYS) or hosts
-    where ``nvidia-smi topo -m`` failed -- recover the scale-out set:
-
-    * rail naming: ACTIVE rail-named HCAs at >= 100 Gb/s are the
-      scale-out candidates. DOWN rail PFs behind active VFs stay unpromoted.
-    * planarized IB: else the >= 2 ACTIVE InfiniBand HCAs tied at the top IB
-      rate >= 200 Gb/s. A single
-      IB HCA never promotes: it is as likely a storage NIC.
-
-    Bond devices (``mlx5_bond_*``) never promote. Returns {name: reason}.
-    """
+    """Promote active non-bond rail-named (>=100G) or >=2 top-rate IB (>=200G) HCAs when first-pass found no fabric NIC."""
     if any(role == "fabric" for role in assigned.values()):
         return {}
 
@@ -312,26 +224,10 @@ def classify_nics(topo: str, hcas: list, netdevs: list) -> list:
     return nics
 
 
-# ---------------------------------------------------------------------------
-# Read-only fabric plane evidence.
-#
-# An 800G XDR port reports 4 lanes x 200G in ibv-level attrs whether the cage
-# is cabled 2x400G (dual-plane) or 4x200G (quad-plane), so the plane split is
-# invisible to the classification above. The tools that CAN pin it --
-# mlxconfig (port split / planarized mode), mlxlink (per-lane state, module
-# identity), ibnetdiscover / lldptool (the neighbor on the other end of each
-# lane) -- usually need privileges a tenancy withholds. Per the methodology,
-# every derived value here is tri-state: ok / not determined (with the exact
-# denial reason). "Not determined" is not a failure; the tenant-vs-privileged
-# visibility delta is itself a recorded finding.
-# ---------------------------------------------------------------------------
+# Read-only fabric plane evidence (tri-state ok / not determined with denial reason).
 
 PLANE_TOOL_TIMEOUT_S = 10
-# Without the MST kernel driver (/dev/mst absent, the usual case), MFT reads
-# the device through PCI config space in sysfs, with thousands of config reads
-# and writes per parameter. A full `mlxconfig query` reads every parameter, so
-# it can take several seconds, far longer than mlxlink. It needs its own bound.
-PLANE_MLXCONFIG_TIMEOUT_S = 20
+PLANE_MLXCONFIG_TIMEOUT_S = 20  # Full mlxconfig query over PCI sysfs takes longer than mlxlink
 # Sized for an 8-rail node with each HCA well inside its tool timeouts. The budget is checked before each HCA,
 # so the worst case is 90s + one HCA at its timeouts (20+10+10s) = 130s,
 # inside SLURM_TIMEOUT_S.
@@ -1064,13 +960,7 @@ def k8s_driver_pod(
     return {"name": name, "container": container, "hostRoot": host_root}
 
 
-# Shell collector run inside the GPU system pod. NVIDIA driver pods carry
-# nvidia-smi, and both NVIDIA and AMD pods expose host IB/net sysfs. These pods
-# can omit python3, so the worker cannot run there as Python. This POSIX-sh
-# snippet emits the same raw inputs
-# classify_nics() needs (topo text + per-HCA rate/layer/state + frontend
-# netdevs), tab-delimited, and the orchestrator (which has python3) parses and
-# classifies them. Mirrors the local sysfs reads in _collect_*_local().
+# POSIX-sh collector for GPU operator pods (which may lack python3), emitting raw topo/HCA/netdev rows.
 K8S_COLLECTOR_SH = r'''
 echo @@TOPO_BEGIN@@
 if [ "${CLUSTERMAX_GPU_VENDOR:-nvidia}" = nvidia ]; then
@@ -1094,15 +984,7 @@ for p in /sys/class/net/*; do
   sp=$(cat "$p/speed" 2>/dev/null)
   printf '@@NET@@\t%s\t%s\n' "$n" "$sp"
 done
-# Plane evidence (Tier A/B): high-rate HCAs first, then failed IB candidates.
-# Tools are usually
-# absent or unprivileged in system pods; the orchestrator records the exact
-# reason as tri-state instead of failing. Bounded so a hung tool can never
-# kill the exec and lose the classification above: `timeout 8` per command
-# (`timeout 20` for mlxconfig, whose full query reads PCI config space and
-# can take several seconds without the MST driver), at most 8 HCAs, and tools are
-# SKIPPED outright when the pod image has no timeout(1) to enforce the bound
-# (worst case 8 x (20 + 8 + 8)s = 288s, inside this check's 360s exec window).
+# Plane evidence: bounded to <=8 HCAs with per-tool timeouts; skipped if timeout(1) is absent.
 TO=""; command -v timeout >/dev/null 2>&1 && TO="timeout 8"
 MLXCONFIG_TO=""; [ -n "$TO" ] && MLXCONFIG_TO="timeout 20"
 plane_run() {

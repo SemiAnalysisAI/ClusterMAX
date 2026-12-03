@@ -20,7 +20,6 @@ SECURITY_CATEGORIES = frozenset({"versions", "isolation"})
 
 
 def subset_values(harness: str) -> dict:
-    """Representative audit values covering every reportable check state."""
     return {
         "cluster": {"orchestrator": harness},
         "audit_data": {
@@ -42,25 +41,15 @@ def subset_values(harness: str) -> dict:
                     "minimum": "13.1",
                 },
                 "runc": {"status": "pass", "version": "1.3.3", "minimum": "1.3.3"},
-                "docker": {
-                    "status": "pass",
-                    "version": "29.4.3",
-                    "minimum": "29.4.3",
-                },
+                "docker": {"status": "pass", "version": "29.4.3", "minimum": "29.4.3"},
                 "connectxFirmware": {
                     "status": "not_applicable",
                     "minimum": "NVIDIA ConnectX/BlueField only",
                     "devices": [],
                 },
                 "dcgm": {"status": "pass", "version": "4.6.0", "minimum": "4.5.3"},
-                "dcgmExporter": {
-                    "status": "pass",
-                    "version": "4.9.0",
-                    "minimum": "4.8.2",
-                },
-                # Guard-suppressed: the unknown verdict matches its finding
-                # rule, but no BlueField was observed so the guard keeps the
-                # rule from firing.
+                "dcgmExporter": {"status": "pass", "version": "4.9.0", "minimum": "4.8.2"},
+                # Guard-suppressed when no BlueField is observed.
                 "dpuHostIsolation": {
                     "status": "unknown",
                     "detail": "mlxconfig usually needs root.",
@@ -81,7 +70,6 @@ def subset_values(harness: str) -> dict:
                     "status": "fail",
                     "ubuntuNoblePackageMinimum": "6.8.0-124.124",
                 },
-                # Unverified unknown status: reported as a warning.
                 "januscape": {"status": "unknown"},
                 "bmcIpmi": {"exposed": False},
                 "ufmSecuredBareMetalCloud": {
@@ -92,9 +80,6 @@ def subset_values(harness: str) -> dict:
                 "nvidiaMay2026": {"nvlinkExposed": False},
             },
             "containers": {
-                # Guard-suppressed: the worker check never ran, so the failing
-                # toolkit boolean is inconclusive rather than evidence of
-                # absence.
                 "workerCheckOk": False,
                 "nvidiaContainerToolkit": False,
                 "pyxisRuntimeWorks": False,
@@ -117,7 +102,6 @@ def subset_values(harness: str) -> dict:
     }
 
 
-# Fleet-scoped records from a multi-host audit.
 FLEET_AUDIT = {
     "audit_data": {
         "audit": {"type": "slurm"},
@@ -149,7 +133,6 @@ def _verdicts(checks: list) -> dict[str, tuple]:
 
 
 class SecuritySubsetTests(unittest.TestCase):
-
     def test_security_set_is_the_full_set_filtered_to_security_categories(self) -> None:
         cases = [("subset", None), ("fleet", FLEET_AUDIT), ("report", test_audit_report.audit_values())]
         for path in sorted(FIXTURES.glob("*.json")):
@@ -182,7 +165,6 @@ class SecuritySubsetTests(unittest.TestCase):
                 subset = audit_report.list_check_specs(
                     RUNTIME_ROOT, category="security", harness=harness
                 )
-
                 self.assertTrue(subset)
                 for spec in subset:
                     self.assertIn(spec.key, full)
@@ -193,19 +175,9 @@ class SecuritySubsetTests(unittest.TestCase):
         for harness in HARNESSES:
             with self.subTest(harness=harness):
                 values = subset_values(harness)
-                full = _verdicts(
-                    audit_report.evaluate(
-                        values, RUNTIME_ROOT, category=None, harness=harness
-                    )
-                )
-                subset = _verdicts(
-                    audit_report.evaluate(
-                        values, RUNTIME_ROOT, category="security", harness=harness
-                    )
-                )
+                full = _verdicts(audit_report.evaluate(values, RUNTIME_ROOT, category=None, harness=harness))
+                subset = _verdicts(audit_report.evaluate(values, RUNTIME_ROOT, category="security", harness=harness))
 
-                # A guard-suppressed security check renders as SKIPPED instead
-                # of vanishing, identically in both profiles.
                 key = "securityVersions.dpuHostIsolation.status"
                 self.assertIn(key, full)
                 self.assertIn(key, subset)
@@ -215,58 +187,38 @@ class SecuritySubsetTests(unittest.TestCase):
                     self.assertEqual(full[key][2], "n/a for standalone machines")
                     self.assertEqual(full[key][3], "")
                 else:
-                    # No BlueField was observed, so the skip explains the check
-                    # does not apply instead of demanding verification.
                     self.assertIn("Not applicable", full[key][3])
                     self.assertIn("BlueField", full[key][3])
-                # A guard-suppressed non-security check stays visible in the
-                # full report and is not counted as a pass: the worker check
-                # never ran, so the toolkit value is unverified.
+
                 toolkit = full["containers.nvidiaContainerToolkit"]
                 self.assertEqual(toolkit[1], audit_report.SKIPPED)
                 self.assertIn("unverified", toolkit[3])
                 self.assertNotIn("containers.nvidiaContainerToolkit", subset)
-                # The unverified unknown status is a warning in both profiles.
+
                 januscape_full = full["security.januscape.status"]
                 self.assertEqual(januscape_full[1], audit_report.WARNING)
                 self.assertEqual(januscape_full, subset["security.januscape.status"])
 
     def test_render_grades_with_the_explicit_harness(self) -> None:
-        # The merged values claim a different orchestrator than the operator's
-        # confirmed target; render must follow the explicit harness so the
-        # printed report matches the exit-code evaluation.
         values = subset_values("standalone")
         values["cluster"]["orchestrator"] = "slurm"
         with tempfile.TemporaryDirectory() as tmp:
             values_path = Path(tmp) / "audit.values.json"
             values_path.write_text(json.dumps(values))
-
             report = audit_report.render(
-                values_path,
-                RUNTIME_ROOT,
-                rules_root=RUNTIME_ROOT,
-                verbosity=1,
-                harness="standalone",
+                values_path, RUNTIME_ROOT, rules_root=RUNTIME_ROOT, verbosity=1, harness="standalone"
             )
             fallback = audit_report.render(
-                values_path,
-                RUNTIME_ROOT,
-                rules_root=RUNTIME_ROOT,
-                verbosity=1,
+                values_path, RUNTIME_ROOT, rules_root=RUNTIME_ROOT, verbosity=1
             )
 
         expected = audit_report.format_report(
-            audit_report.evaluate(values, RUNTIME_ROOT, harness="standalone"),
-            verbosity=1,
+            audit_report.evaluate(values, RUNTIME_ROOT, harness="standalone"), verbosity=1
         )
         self.assertEqual(report, expected)
-        # Without the pass-through, render falls back to the recorded
-        # orchestrator and grades a different check set.
         self.assertNotEqual(report, fallback)
         self.assertIn("Observed: n/a for standalone machines", report)
-        self.assertNotIn(
-            "This check does not apply to the standalone audit target.", report
-        )
+        self.assertNotIn("This check does not apply to the standalone audit target.", report)
 
     def test_runner_prints_and_exits_from_the_same_harness(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -274,8 +226,6 @@ class SecuritySubsetTests(unittest.TestCase):
             runner = runtime_paths.audit_runner(runtime)
             runner.parent.mkdir(parents=True)
             runner.write_text("#!/bin/sh\n")
-            # The collector records a different orchestrator than the
-            # operator's confirmed target.
             recorded = json.dumps({"cluster": {"orchestrator": "standalone"}})
 
             def finish_audit(*args, **kwargs):
@@ -285,18 +235,10 @@ class SecuritySubsetTests(unittest.TestCase):
 
             with (
                 mock.patch.object(security, "find_runtime_root", return_value=runtime),
-                mock.patch.object(
-                    audit_runner, "_audit_dir", return_value=Path(tmp) / "audit"
-                ),
-                mock.patch.object(
-                    audit_runner.progress, "run_with_progress", side_effect=finish_audit
-                ),
-                mock.patch.object(
-                    audit_runner.audit_report, "render", return_value="report"
-                ) as render,
-                mock.patch.object(
-                    audit_runner.audit_report, "evaluate", return_value=[]
-                ) as evaluate,
+                mock.patch.object(audit_runner, "_audit_dir", return_value=Path(tmp) / "audit"),
+                mock.patch.object(audit_runner.progress, "run_with_progress", side_effect=finish_audit),
+                mock.patch.object(audit_runner.audit_report, "render", return_value="report") as render,
+                mock.patch.object(audit_runner.audit_report, "evaluate", return_value=[]) as evaluate,
             ):
                 result = audit_runner.run(
                     category="security",
@@ -309,15 +251,4 @@ class SecuritySubsetTests(unittest.TestCase):
         self.assertEqual(evaluate.call_args.kwargs["harness"], "slurm")
         self.assertEqual(render.call_args.kwargs["environment"], "slurm")
         self.assertEqual(evaluate.call_args.kwargs["environment"], "slurm")
-        self.assertEqual(
-            render.call_args.kwargs["harness"],
-            evaluate.call_args.kwargs["harness"],
-        )
-        self.assertEqual(
-            render.call_args.kwargs["category"],
-            evaluate.call_args.kwargs["category"],
-        )
-
-
-if __name__ == "__main__":
-    unittest.main()
+        self.assertEqual(render.call_args.kwargs["category"], evaluate.call_args.kwargs["category"])

@@ -1,18 +1,5 @@
 #!/usr/bin/env python3
-"""Select the test files that cover a set of changed paths.
-
-A test covers a source file when it names the file or imports its module. A
-change to a source file selects its tests and the tests of the source files
-that use it directly (shell ``.``/``source``, script paths, top-level imports).
-Unknown paths select the full suite. Pushes to master and the nightly run use
-the full suite, so a dependency this misses still fails within a day.
-
-Usage:
-    select_tests.py [--base REF] [PATH ...]
-
-Prints one test path per line, ``ALL`` for the full suite, or nothing when no
-test is affected.
-"""
+"""Select test files covering changed paths (prints paths, `ALL`, or nothing). Usage: select_tests.py [--base REF] [PATH ...]"""
 
 from __future__ import annotations
 

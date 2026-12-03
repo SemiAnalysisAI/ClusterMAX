@@ -1,24 +1,16 @@
 """Fleet coverage for the host-kernel CVEs that share passive facts."""
 
-import importlib.util
-import json
-import os
 from pathlib import Path
-import subprocess
 import sys
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tests/audit"))
 import bashtest
 
-
+ROOT = Path(__file__).resolve().parents[2]
 WORKLOAD = ROOT / "cmax/scripts/1-audit"
 sys.path.insert(0, str(WORKLOAD))
-SPEC = importlib.util.spec_from_file_location("host_fleet", WORKLOAD / "host_fleet.py")
-host_fleet = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(host_fleet)
+host_fleet = bashtest.load_python_script(WORKLOAD / "host_fleet.py", "host_fleet")
 
 
 def facts(version="6.8.0-140-generic", **extra):
@@ -74,23 +66,30 @@ def test_clean_worker_and_control_plane_pass_the_shared_checks():
     assert value["sctpSendall"]["scope"] == "fleet"
 
 
-def test_one_below_minimum_sctp_host_fails_the_fleet():
-    value = host_fleet.grade_fleet(
-        [host("gpu-1"), host("gpu-2", version="6.8.0-135-generic")], CONTROL, "136"
-    )
-    assert value["sctpSendall"]["status"] == "fail"
-    assert value["sctpSendall"]["failingNodes"] == ["gpu-2"]
-    assert "gpu-2" in value["sctpSendall"]["reason"]
-
-
-def test_one_below_floor_fragnesia_host_fails_the_fleet():
-    value = host_fleet.grade_fleet(
-        [host("gpu-1"), host("gpu-2", WORKER_FRAGNESIA_ABI="135", WORKER_FRAGNESIA_STATUS="fail")],
-        CONTROL,
-        "136",
-    )
-    assert value["fragnesia"]["status"] == "fail"
-    assert value["fragnesia"]["failingNodes"] == ["gpu-2"]
+@pytest.mark.parametrize(
+    ("key", "overrides", "extra_checks"),
+    [
+        ("sctpSendall", {"version": "6.8.0-135-generic"}, lambda r: "gpu-2" in r["reason"]),
+        ("fragnesia", {"WORKER_FRAGNESIA_ABI": "135", "WORKER_FRAGNESIA_STATUS": "fail"}, lambda r: True),
+        (
+            "januscape",
+            {
+                "WORKER_NESTED_CPU_EXPOSED": "true",
+                "WORKER_KVM_DEVICE": "true",
+                "WORKER_NESTED_MODULE": "kvm_amd",
+                "WORKER_NESTED_ENABLED": "true",
+                "WORKER_JANUSCAPE_EXPOSED": "true",
+                "WORKER_JANUSCAPE_STATUS": "fail",
+            },
+            lambda r: r["exposed"] is True,
+        ),
+    ],
+)
+def test_one_failing_host_fails_the_fleet(key, overrides, extra_checks):
+    value = host_fleet.grade_fleet([host("gpu-1"), host("gpu-2", **overrides)], CONTROL, "136")
+    assert value[key]["status"] == "fail"
+    assert value[key]["failingNodes"] == ["gpu-2"]
+    assert extra_checks(value[key])
 
 
 def test_fragnesia_grace_period_keeps_a_below_floor_host_from_failing():
@@ -105,38 +104,27 @@ def test_fragnesia_grace_period_keeps_a_below_floor_host_from_failing():
     assert any("grace period" in entry["reason"] for entry in value["fragnesia"]["hosts"])
 
 
-def test_nested_kvm_host_exposes_januscape_and_fails_the_fleet():
-    value = host_fleet.grade_fleet(
-        [host("gpu-1"), host(
-            "gpu-2",
-            WORKER_NESTED_CPU_EXPOSED="true",
-            WORKER_KVM_DEVICE="true",
-            WORKER_NESTED_MODULE="kvm_amd",
-            WORKER_NESTED_ENABLED="true",
-            WORKER_JANUSCAPE_EXPOSED="true",
-            WORKER_JANUSCAPE_STATUS="fail",
-        )], CONTROL, "136"
-    )
-    assert value["januscape"]["status"] == "fail"
-    assert value["januscape"]["exposed"] is True
-    assert value["januscape"]["failingNodes"] == ["gpu-2"]
-
-
-def test_unread_host_and_hidden_control_plane_block_every_pass():
-    value = host_fleet.grade_fleet([host("gpu-1"), host("gpu-2", checked=False)], CONTROL, "136")
+@pytest.mark.parametrize(
+    ("hosts", "control", "check"),
+    [
+        (
+            [host("gpu-1"), host("gpu-2", checked=False)],
+            CONTROL,
+            lambda v: v["januscape"]["exposed"] == "unknown" and v["sctpSendall"]["unassessedNodes"] == ["gpu-2"],
+        ),
+        (
+            [host("gpu-1")],
+            {"discovered": False},
+            lambda v: "control-plane" in v["sctpSendall"]["reason"],
+        ),
+    ],
+)
+def test_coverage_gaps_block_passes(hosts, control, check):
+    value = host_fleet.grade_fleet(hosts, control, "136")
     assert value["sctpSendall"]["status"] == "coverage-incomplete"
     assert value["fragnesia"]["status"] == "coverage-incomplete"
     assert value["januscape"]["status"] == "coverage-incomplete"
-    assert value["januscape"]["exposed"] == "unknown"
-    assert value["sctpSendall"]["unassessedNodes"] == ["gpu-2"]
-
-
-def test_control_plane_absence_blocks_the_fleet():
-    value = host_fleet.grade_fleet([host("gpu-1")], {"discovered": False}, "136")
-    assert value["sctpSendall"]["status"] == "coverage-incomplete"
-    assert value["fragnesia"]["status"] == "coverage-incomplete"
-    assert value["januscape"]["status"] == "coverage-incomplete"
-    assert "control-plane" in value["sctpSendall"]["reason"]
+    assert check(value)
 
 
 def test_host_fact_script_reports_the_shared_facts(tmp_path):
@@ -167,10 +155,8 @@ def test_host_fact_script_reports_the_shared_facts(tmp_path):
     assert collected["WORKER_NESTED_ENABLED"] == "true"
     assert collected["WORKER_JANUSCAPE_EXPOSED"] == "true"
     graded = host_fleet.grade_fleet(
-        [{"node": "gpu-1", "role": "worker", "checked": True,
-          "facts": run.stdout},
-         {"node": "cp-1", "role": "control-plane", "checked": True,
-          "facts": run.stdout}],
+        [{"node": "gpu-1", "role": "worker", "checked": True, "facts": run.stdout},
+         {"node": "cp-1", "role": "control-plane", "checked": True, "facts": run.stdout}],
         CONTROL,
         "136",
     )

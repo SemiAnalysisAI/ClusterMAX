@@ -1,46 +1,22 @@
 #!/bin/bash
-# =============================================================================
-# SLURM Cluster Audit Script
-# =============================================================================
-# Audits SLURM cluster configuration, GPU setup, networking, storage, and
-# container support. Outputs JSON for tracking multiple clusters over time.
-#
-# Usage:
-#   ./cluster-audit-slurm.sh [options]
-#
-# Options:
-#   --name <name>      Custom cluster name for output file
-#   --output-dir <dir> Directory for JSON output (default: ./audit-results)
-#   --json-only        Output JSON to stdout only, no file
-#   --help             Show this help message
-#
-# Requirements:
-#   - Run on SLURM head node with sinfo/scontrol access
-#   - jq installed for JSON processing
-#   - Optional: sudo access for some checks
-# =============================================================================
+# SLURM Cluster Audit Script — audits SLURM config, GPU, fabric, storage, and containers.
 
 set -o pipefail
 
-# Directory of this collector; host-check.sh is a sibling, shared by
-# all harness collectors so the node-level check is defined once.
 WORKLOAD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=/dev/null
 . "$WORKLOAD_DIR/audit-common.sh"
 # shellcheck source=/dev/null
 . "$WORKLOAD_DIR/security-fleet.sh"
 
-# Colors for terminal output
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
 CYAN='\033[0;36m'
 BOLD='\033[1m'
-NC='\033[0m' # No Color
+NC='\033[0m'
 
-# Formatting functions
-# Parse command line arguments
 CUSTOM_NAME=""
 OUTPUT_DIR=""
 JSON_ONLY="false"
@@ -60,7 +36,15 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         --help)
-            head -30 "$0" | tail -20
+            cat <<'EOF'
+Usage: ./cluster-audit-slurm.sh [options]
+
+Options:
+  --name <name>      Custom cluster name for output file
+  --output-dir <dir> Directory for JSON output (default: ./audit-results)
+  --json-only        Output JSON to stdout only, no file
+  --help             Show this help message
+EOF
             exit 0
             ;;
         *)
@@ -70,16 +54,13 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-# Check for jq
 if ! command -v jq &> /dev/null; then
     echo "Error: jq is required but not installed."
     echo "Install with: sudo apt install jq"
     exit 1
 fi
 
-# Check for SLURM
-# sinfo/scontrol may be group-restricted on some clusters; srun/sbatch are usually world-executable.
-# We proceed as long as at least srun is available; sinfo/scontrol calls degrade gracefully.
+# sinfo/scontrol may be group-restricted; proceed when srun is available and degrade gracefully.
 SINFO_OK="false"
 SCONTROL_OK="false"
 if command -v sinfo &>/dev/null && sinfo --version &>/dev/null 2>&1; then
@@ -90,26 +71,14 @@ else
     echo "Error: No SLURM commands accessible. Run this on a SLURM login node."
     exit 1
 fi
-# Check scontrol availability. In SLURM 25.x `scontrol show version` is not
-# valid syntax (it expects an entity like nodes/partition/job); use `--version`
-# which is supported across all SLURM versions and exits 0 when scontrol works.
+# Use --version (valid on SLURM 25.x where `scontrol show version` is invalid).
 if command -v scontrol &>/dev/null && scontrol --version &>/dev/null 2>&1; then
     SCONTROL_OK="true"
 fi
 
-# Helper: read a value from slurm.conf when scontrol is unavailable
 SLURM_CONF_FILE="${SLURM_CONF:-/etc/slurm/slurm.conf}"
-slurm_conf_get() {
-    # Usage: slurm_conf_get KEY
-    grep -m1 "^${1}=" "$SLURM_CONF_FILE" 2>/dev/null | cut -d= -f2- | tr -d ' ' || echo ""
-}
 
-# slurm_constrain_devices - print the ConstrainDevices value: yes, no, or unknown.
-# ConstrainDevices is a cgroup.conf option. With "yes", the task/cgroup plugin
-# lets a job open only the GPU device files in its allocation. `scontrol show
-# config` prints the cgroup.conf values. When that output has no value, read
-# cgroup.conf beside slurm.conf. Slurm documents "no" as the default, so a
-# readable cgroup.conf that does not set the option gives "no".
+# Print ConstrainDevices from scontrol output or cgroup.conf (yes, no, or unknown).
 slurm_constrain_devices() {
     local value file
     value=$(awk '$1 == "ConstrainDevices" && $2 == "=" { print tolower($3); exit }' \
@@ -131,10 +100,7 @@ slurm_constrain_devices() {
     esac
 }
 
-# slurm_gpu_device_isolation_status TASK_PLUGIN CONSTRAIN_DEVICES - print pass,
-# fail, or unknown. Slurm restricts a job to its allocated GPU devices only when
-# TaskPlugin includes task/cgroup and ConstrainDevices is "yes". Without both,
-# CUDA_VISIBLE_DEVICES is advisory and a job can open every GPU on its node.
+# Print pass/fail/unknown for GPU device isolation (requires task/cgroup + ConstrainDevices=yes).
 slurm_gpu_device_isolation_status() {
     local task_plugin="${1:-}" constrain_devices="${2:-unknown}"
     case "$task_plugin" in
@@ -151,57 +117,32 @@ slurm_gpu_device_isolation_status() {
     fi
 }
 
-# Wrapper: sinfo that falls back to sudo snodes / slurm.conf parsing
-run_sinfo() {
-    if [[ "$SINFO_OK" == "true" ]]; then
-        sinfo "$@" 2>/dev/null
-    elif command -v sudo &>/dev/null && sudo -n /usr/local/bin/snodes &>/dev/null 2>&1; then
-        sudo -n /usr/local/bin/snodes 2>/dev/null
-    fi
-}
-
-# Wrapper: scontrol that falls back to slurm.conf
-run_scontrol() {
-    if [[ "$SCONTROL_OK" == "true" ]]; then
-        scontrol "$@" 2>/dev/null
-    fi
-}
-
-# Nested srun checks must share an existing allocation when this audit is run
-# from preflight or another runner. Without --overlap they can block behind the
-# parent shell step and report false failures.
+# Share an existing allocation with --overlap so nested srun steps do not block.
 AUDIT_SRUN_FLAGS=()
 if [[ -n "${SLURM_JOB_ID:-}" ]]; then
     AUDIT_SRUN_FLAGS=(--jobid="$SLURM_JOB_ID" --overlap)
 fi
 
-# Build SLURM_CONFIG_FULL: try scontrol first; if restricted, transform slurm.conf into
-# the same "KEY = VALUE" format that all subsequent grep/awk patterns expect.
 if [[ "$SCONTROL_OK" == "true" ]]; then
     SLURM_CONFIG_FULL=$(scontrol show config 2>/dev/null || echo "")
 else
-    # Transform KEY=VALUE → KEY = VALUE so existing grep "^KEY" | awk '{print $3}' patterns work
+    # Normalize KEY=VALUE to KEY = VALUE to match `scontrol show config` output.
     SLURM_CONFIG_FULL=$(grep -v '^\s*#\|^\s*$' "${SLURM_CONF_FILE}" 2>/dev/null \
         | sed 's/[[:space:]]*=[[:space:]]*/  =  /g' || echo "")
 fi
 
-# Timestamps
 AUDIT_TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 AUDIT_TIMESTAMP_FILE=$(date +"%Y%m%d-%H%M%S")
 
-# =============================================================================
 # SECTION 1: SLURM Version & Cluster Identity
-# =============================================================================
 print_header "1. SLURM VERSION & CLUSTER IDENTITY"
 
-# Get SLURM version
 SLURM_VERSION=$(sinfo --version 2>/dev/null | head -1 || srun --version 2>/dev/null | head -1 || echo "unknown")
 SLURM_VERSION_NUM=$(echo "$SLURM_VERSION" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || echo "0.0.0")
 
 print_section "SLURM Version"
 print_info "Version: ${SLURM_VERSION}"
 
-# Get cluster name from SLURM config
 CLUSTER_NAME=$(echo "$SLURM_CONFIG_FULL" | grep "^ClusterName" | awk '{print $3}' || echo "unknown")
 CONTROL_MACHINE=$(echo "$SLURM_CONFIG_FULL" | grep "^SlurmctldHost" | awk '{print $3}' | head -1 || echo "unknown")
 SLURM_USER=$(echo "$SLURM_CONFIG_FULL" | grep "^SlurmUser" | awk '{print $3}' || echo "slurm")
@@ -210,43 +151,31 @@ print_section "Cluster Identity"
 print_info "Cluster Name: ${CLUSTER_NAME}"
 print_info "Control Machine: ${CONTROL_MACHINE}"
 if [[ -z "${SLURM_JOB_ID:-}" ]]; then
-    # Many worker checks fan out only inside an allocation. Without one they
-    # report unknown, so tell the user how to get full worker evidence.
     print_warn "SLURM_JOB_ID is not set: worker fan-out checks will report unknown"
     print_detail "Run the audit inside an allocation, for example: salloc -N2 --gres=gpu:1 cmax audit"
 fi
 print_info "SLURM User: ${SLURM_USER}"
 print_info "Hostname: $(hostname)"
 
-# Check SLURM daemons. A local `pgrep` only sees daemons on this host, but the
-# control plane frequently runs elsewhere: a dedicated controller node, or a pod
-# on Slurm-on-Kubernetes clusters (soperator / Slinky / SUNK), where the login
-# node this audit runs on has neither slurmctld nor slurmdbd. Before warning,
-# ask Slurm itself (`scontrol ping` for slurmctld, `sacctmgr ping` / a live
-# accounting query for slurmdbd) so a remote-but-healthy control plane is
-# reported as running instead of a false "not running" / "not detected" warning.
+# Check SLURM daemons locally first, then via scontrol/sacctmgr for remote controllers.
 print_section "SLURM Services"
 SLURMCTLD_RUNNING=$(pgrep -x slurmctld &>/dev/null && echo "true" || echo "false")
 SLURMD_RUNNING="false"
 SLURMD_CHECK_SCOPE="unverified"
 SLURMDBD_RUNNING=$(pgrep -x slurmdbd &>/dev/null && echo "true" || echo "false")
 
-# slurmctld: local process first, otherwise reachable via `scontrol ping`.
 if [[ "$SLURMCTLD_RUNNING" == "true" ]]; then
     print_info "slurmctld: Running (local process)"
-elif [[ "$SCONTROL_OK" == "true" ]] && scontrol ping 2>/dev/null | grep -q 'UP'; then
+elif [[ "$SCONTROL_OK" == "true" ]] && _ctld_ping=$(scontrol ping 2>/dev/null) && grep -q 'UP' <<< "$_ctld_ping"; then
     SLURMCTLD_RUNNING="true"
-    CTLD_HOST=$(scontrol ping 2>/dev/null | grep -m1 'UP' | sed -E 's/.* at ([^ ]+) .*/\1/')
+    CTLD_HOST=$(grep -m1 'UP' <<< "$_ctld_ping" | sed -E 's/.* at ([^ ]+) .*/\1/')
     print_info "slurmctld: Running (reachable via scontrol ping${CTLD_HOST:+ at ${CTLD_HOST}}; controller on a separate node/pod)"
 else
     print_warn "slurmctld: Not running here and not reachable via scontrol ping"
 fi
 
-# slurmd is a compute-node daemon. The worker check below records its state.
 print_detail "slurmd: check deferred until the compute-node check"
 
-# slurmdbd: local process, else reachable via accounting; only warn when
-# accounting_storage/slurmdbd is configured but the daemon cannot be reached.
 DBD_CONFIGURED=$(echo "$SLURM_CONFIG_FULL" | grep -i "AccountingStorageType" | grep -qi "slurmdbd" && echo "true" || echo "false")
 if [[ "$SLURMDBD_RUNNING" == "true" ]]; then
     print_info "slurmdbd: Running (local process)"
@@ -262,7 +191,6 @@ else
     print_detail "slurmdbd: Not configured (no accounting_storage/slurmdbd)"
 fi
 
-# The compute-node check below determines the cluster egress location.
 print_section "Server Location"
 GEO_REGION=""
 GEO_CITY=""
@@ -273,12 +201,9 @@ GEO_LOC=""
 GEO_CHECK_SCOPE="unverified"
 print_detail "Location check deferred until the compute-node check"
 
-# =============================================================================
 # SECTION 2: Node Inventory
-# =============================================================================
 print_header "2. NODE INVENTORY"
 
-# Get node information - use scontrol if available, else parse snodes + slurm.conf
 NODES_JSON="[]"
 TOTAL_NODES=0; IDLE_NODES=0; ALLOCATED_NODES=0; DOWN_NODES=0; TOTAL_CPUS=0; TOTAL_MEMORY_GB=0
 POWERED_DOWN_NODES=0
@@ -287,34 +212,24 @@ GPU_INVENTORY_TOTAL=0
 
 if [[ "$SCONTROL_OK" == "true" ]]; then
     NODES_JSON=$(scontrol_node_inventory "$(scontrol show nodes -o 2>/dev/null)")
-    # Count states with exact token matching. A substring test on "DOWN" also
-    # matches the POWERED_DOWN / POWERING_DOWN power-save flags, which made
-    # idle cloud nodes report as down or drained.
     NODE_STATE_SUMMARY=$(count_slurm_node_states "$NODES_JSON" 2>/dev/null || echo "{}")
-    TOTAL_NODES=$(echo "$NODE_STATE_SUMMARY" | jq -r '.total // 0')
-    IDLE_NODES=$(echo "$NODE_STATE_SUMMARY" | jq -r '.idle // 0')
-    ALLOCATED_NODES=$(echo "$NODE_STATE_SUMMARY" | jq -r '.allocated // 0')
-    DOWN_NODES=$(echo "$NODE_STATE_SUMMARY" | jq -r '.downDrained // 0')
-    POWERED_DOWN_NODES=$(echo "$NODE_STATE_SUMMARY" | jq -r '.poweredDown // 0')
-    TOTAL_CPUS=$(echo "$NODES_JSON" | jq '[.[].cpus] | add // 0')
-    TOTAL_MEMORY_GB=$(echo "$NODES_JSON" | jq '([.[].memory] | add // 0) / 1024 | floor')
+    read -r TOTAL_NODES IDLE_NODES ALLOCATED_NODES DOWN_NODES POWERED_DOWN_NODES < <(
+        jq -r '[.total // 0, .idle // 0, .allocated // 0, .downDrained // 0, .poweredDown // 0] | @tsv' <<< "$NODE_STATE_SUMMARY"
+    )
+    read -r TOTAL_CPUS TOTAL_MEMORY_GB < <(
+        jq -r '[([.[].cpus] | add // 0), (([.[].memory] | add // 0) / 1024 | floor)] | @tsv' <<< "$NODES_JSON"
+    )
     GPU_NODE_SUMMARY=$(summarize_gpu_nodes "$NODES_JSON" 2>/dev/null || echo "{}")
-    GPU_NODE_COUNT=$(echo "$GPU_NODE_SUMMARY" | jq -r '.nodeCount // 0')
-    GPUS_PER_NODE=$(echo "$GPU_NODE_SUMMARY" | jq -r '.perNode // 0')
-    GPU_INVENTORY_TOTAL=$(echo "$GPU_NODE_SUMMARY" | jq -r '.totalGpus // 0')
-    GPU_TOTAL_CPUS=$(echo "$GPU_NODE_SUMMARY" | jq -r '.totalCpus // 0')
-    GPU_TOTAL_MEMORY_GB=$(echo "$GPU_NODE_SUMMARY" | jq -r '.totalMemoryGB // 0')
+    read -r GPU_NODE_COUNT GPUS_PER_NODE GPU_INVENTORY_TOTAL GPU_TOTAL_CPUS GPU_TOTAL_MEMORY_GB < <(
+        jq -r '[.nodeCount // 0, .perNode // 0, .totalGpus // 0, .totalCpus // 0, .totalMemoryGB // 0] | @tsv' <<< "$GPU_NODE_SUMMARY"
+    )
 else
-    # Use sudo snodes wrapper output
     SNODES_OUT=$(sudo -n /usr/local/bin/snodes 2>/dev/null || echo "")
     if [[ -n "$SNODES_OUT" ]]; then
-        # Strip the sinfo state suffix before the comparison. "idle~" is a
-        # power-saved idle node, not a down node.
         SNODES_SUMMARY=$(count_snodes_states "$SNODES_OUT" 2>/dev/null || echo "{}")
-        TOTAL_NODES=$(echo "$SNODES_SUMMARY" | jq -r '.total // 0')
-        IDLE_NODES=$(echo "$SNODES_SUMMARY" | jq -r '.idle // 0')
-        ALLOCATED_NODES=$(echo "$SNODES_SUMMARY" | jq -r '.allocated // 0')
-        DOWN_NODES=$(echo "$SNODES_SUMMARY" | jq -r '.downDrained // 0')
+        read -r TOTAL_NODES IDLE_NODES ALLOCATED_NODES DOWN_NODES < <(
+            jq -r '[.total // 0, .idle // 0, .allocated // 0, .downDrained // 0] | @tsv' <<< "$SNODES_SUMMARY"
+        )
         NODES_JSON=$(snodes_inventory "$SNODES_OUT" 2>/dev/null || echo "[]")
     fi
 fi
@@ -362,15 +277,14 @@ else
         [[ "$def" == "YES" ]] && DEFAULT_PARTITION="$part"
     done < <(grep "^PartitionName=" "$SLURM_CONF_FILE" 2>/dev/null || \
              grep -r "^PartitionName=" /etc/slurm/ 2>/dev/null)
-    # Also show snodes partition list
-    sudo -n /usr/local/bin/snodes 2>/dev/null | tail -n +2 | awk '{print $1}' | sort -u | while read -r p; do
-        print_detail "  snodes partition: ${p}"
-    done
+    if [[ -n "$SNODES_OUT" ]]; then
+        tail -n +2 <<< "$SNODES_OUT" | awk '{print $1}' | sort -u | while read -r p; do
+            print_detail "  snodes partition: ${p}"
+        done
+    fi
 fi
 
-# Identify a partition whose nodes all advertise GPU GRES. Broad partitions
-# such as "all" may contain both CPU and GPU nodes; selecting the first row
-# containing "gpu" can therefore send no-GRES checks to CPU-only nodes.
+# Pick a partition whose nodes all advertise GPU GRES so no-GRES checks do not land on CPU nodes.
 GPU_PARTITION="${CLUSTERMAX_GPU_PARTITION:-${GPU_PARTITION:-}}"
 GPU_PARTITION_SOURCE="override"
 SINFO_NODE_PARTITION_ROWS=""
@@ -384,8 +298,8 @@ if [[ -z "$GPU_PARTITION" && -n "${SLURM_JOB_PARTITION:-}" ]]; then
     GPU_PARTITION_SOURCE="allocation"
 fi
 if [[ -z "$GPU_PARTITION" ]]; then
-    # From snodes: look for partition with GB3 nodes (B300) or GPU in name
-    GPU_PARTITION=$(sudo -n /usr/local/bin/snodes 2>/dev/null | tail -n +2 | awk '{print $1}' | grep -i "gpu\|b3\|gb3\|group" | sed 's/\*//' | head -1 || echo "")
+    SNODES_OUT="${SNODES_OUT:-$(sudo -n /usr/local/bin/snodes 2>/dev/null || echo "")}"
+    GPU_PARTITION=$(tail -n +2 <<< "$SNODES_OUT" | awk '{print $1}' | grep -i "gpu\|b3\|gb3\|group" | sed 's/\*//' | head -1 || echo "")
     GPU_PARTITION_SOURCE="snodes"
 fi
 if [[ -n "$GPU_PARTITION" ]]; then
@@ -394,26 +308,18 @@ else
     print_warn "GPU Partition: none detected"
 fi
 
-# A nested srun step is already constrained to its parent allocation. Passing
-# another partition can conflict when the allocation was obtained through a
-# broad partition such as "all", so only add -p when launching without one.
+# Only add -p outside an existing allocation (nested steps already inherit it).
 GPU_SRUN_SCOPE_ARGS=()
 if [[ -z "${SLURM_JOB_ID:-}" && -n "$GPU_PARTITION" ]]; then
     GPU_SRUN_SCOPE_ARGS=(-p "$GPU_PARTITION")
 fi
 
-# =============================================================================
-# SECTION 2.5: WORKER NODE CHECK
-# Run a single srun job to collect all GPU/IB/software facts from a compute node.
-# Everything that depends on the actual hardware (GPU, IB HCAs, DCGM) must come
-# from here - the head/login node typically has no GPU and a management NIC only.
-# =============================================================================
+# SECTION 2.5: Worker Node Check (via srun)
 print_header "2.5. WORKER NODE CHECK (via srun)"
 
 WORKER_CHECK_OK="false"
 WORKER_HOSTNAME="none"
 
-# Initialize all worker variables to "unknown" so later sections degrade cleanly
 WORKER_GPU_MODEL="unknown"
 WORKER_DRIVER_VERSION="unknown"
 WORKER_CUDA_VERSION="unknown"
@@ -428,11 +334,6 @@ WORKER_AMD_DMABUF="unknown"
 WORKER_GDRCOPY_LIB="not-found"
 WORKER_GDRCOPY_GDRDRV="false"
 WORKER_GDRCOPY_DEV="false"
-# PCIe ACS (Access Control Services). ACS ON for a switch on the GPU<->backend-NIC
-# path forces P2P traffic through the CPU root complex and breaks GPUDirect RDMA,
-# slowing NCCL/RCCL collectives. We only care about the switches attached to the
-# backend NICs and GPUs - ACS on unrelated bridges is fine. host-check.sh scopes
-# this to the shared GPU<->NIC PCIe switches; the fields below are path-scoped.
 WORKER_ACS_CHECK_OK="false"
 WORKER_ACS_SUPPORTED="false"
 WORKER_ACS_BRIDGES="0"
@@ -517,17 +418,8 @@ if [[ -n "$GPU_PARTITION" ]]; then
     print_section "Checking compute node via srun (partition: ${GPU_PARTITION})"
     print_detail "Running single srun job to gather GPU, IB, and software facts..."
 
-    # Deliver the check to the worker over srun's stdin (bash -s), reading it
-    # from the login node. Staging to a file under $HOME assumed a shared
-    # filesystem mounted on every compute node; that does not hold on
-    # Slurm-on-Kubernetes, where each node is a pod with its own ephemeral
-    # overlay (the login pod's $HOME is not the worker's). host-check.sh is
-    # self-contained for exactly this delivery, and the K8s audit ships it the
-    # same way (cluster-audit-k8s.sh: `bash -s < host-check.sh`).
-    #
-    # Requesting GPU GRES is mandatory: without it, mixed partitions can place
-    # this hardware check on a CPU-only node. Inside an allocation it requests
-    # the job's GPUs, so NVLink between them is visible.
+    # Deliver host-check.sh over srun stdin (no shared $HOME required) and request
+    # GPU GRES so mixed partitions schedule onto a GPU node with NVLink visible.
     WORKER_CHECK_ERR=$(mktemp)
     WORKER_CHECK_OUTPUT=$(srun "${AUDIT_SRUN_FLAGS[@]}" \
         "${GPU_SRUN_SCOPE_ARGS[@]}" \
@@ -694,9 +586,7 @@ if [[ -n "$WORKER_NVME_DEVICES" ]]; then
 fi
 WORKER_NVME_DEVS_JSON+="]"
 
-# =============================================================================
 # SECTION 3: GPU Configuration
-# =============================================================================
 print_header "3. GPU CONFIGURATION"
 
 # Compute node OS / image. The "image management" criterion covers offering
@@ -747,31 +637,20 @@ if [[ "$WORKER_CHECK_OK" == "true" ]]; then
     print_detail "Memory BW GB/s: per socket=${WORKER_MEM_BW_PER_SOCKET_GBS:-unknown}, per logical core=${WORKER_MEM_BW_PER_CORE_GBS:-unknown}"
 fi
 
-# GPU totals from SLURM GRES. Prefer scontrol's per-node Gres counts.
-# Mixed clusters may include CPU-only nodes, so GPU node count and per-node
-# shape must come from the GRES-bearing subset rather than TOTAL_NODES.
-# The worker check requests one GPU to obtain hardware facts, so a count of
-# one from that check is not node inventory. HGX-style nodes default to eight
-# GPUs; set CLUSTERMAX_GPUS_PER_NODE for clusters with another node shape.
+# GPU totals from SLURM GRES (GRES-bearing subset only; default 8 GPUs/node).
 TOTAL_GPUS="$GPU_INVENTORY_TOTAL"
 DEFAULT_GPUS_PER_NODE="${CLUSTERMAX_GPUS_PER_NODE:-8}"
 if [[ "$TOTAL_GPUS" -eq 0 && "$SINFO_OK" == "true" ]]; then
-    # sinfo -N prints one row per node and partition, so a node in several
-    # partitions is counted once per partition; dedupe on node name. Capture the
-    # count right after gpu[:type]: the pattern must stop there and not walk
-    # into socket-affinity suffixes such as gpu:B300:4(S:0-1) - the old
-    # greedy `gpu[^,]*:` parse read the socket index, reporting 0 GPUs on
-    # every node.
+    # Dedupe sinfo -N rows across partitions and stop before socket-affinity suffixes.
     SINFO_GPU_ROWS=$(sinfo -N -o "%N %G" --noheader 2>/dev/null | awk '!seen[$1]++')
     TOTAL_GPUS=$(echo "$SINFO_GPU_ROWS" | grep -oP 'gpu(?::[A-Za-z0-9_.-]+)?:\K[0-9]+' | paste -sd+ | bc 2>/dev/null || echo "0")
     if [[ "$GPU_NODE_COUNT" -eq 0 ]]; then
         GPU_NODE_COUNT=$(echo "$SINFO_GPU_ROWS" | grep -cP 'gpu(?::[A-Za-z0-9_.-]+)?:[0-9]+' || true)
     fi
 elif [[ "$TOTAL_GPUS" -eq 0 ]]; then
-    # Count GPUs from gres.conf
     TOTAL_GPUS=$(grep -h "^Name=gpu" /etc/slurm/gres.conf /etc/slurm/*.conf 2>/dev/null | grep -oP 'Count=\K[0-9]+' | paste -sd+ | bc 2>/dev/null || echo "0")
 fi
-[[ -z "$TOTAL_GPUS" || "$TOTAL_GPUS" == "" ]] && TOTAL_GPUS=0
+[[ -z "$TOTAL_GPUS" ]] && TOTAL_GPUS=0
 if [[ "$GPUS_PER_NODE" -eq 0 && "$TOTAL_GPUS" -gt 0 && "$GPU_NODE_COUNT" -gt 0 ]]; then
     GPUS_PER_NODE=$(( TOTAL_GPUS / GPU_NODE_COUNT ))
 fi
@@ -831,23 +710,7 @@ else
     print_warn "No GPUs detected in SLURM GRES configuration"
 fi
 
-# Check GPUDirect RDMA - must come from worker node.
-#
-# Only the dma_buf path PASSES. dma_buf is the Linus Torvalds-blessed
-# upstream Linux interface, shipped natively in the nvidia-open kernel
-# module (default on driver 565+ open builds) and what NVIDIA currently
-# recommends.
-#
-# The legacy out-of-tree nvidia_peermem module has been moved to
-# deprecated mode by NVIDIA. A cluster running ONLY nvidia_peermem is
-# behind the recommended config and should be flagged: GPUDirect RDMA is
-# functional today, but on the deprecated path. Treat as FAIL with a
-# clear "deprecated path, migrate to nvidia-open" note.
-#
-# Result categories:
-#   PASS  - dma_buf detected (with or without nvidia_peermem also loaded)
-#   FAIL  - only nvidia_peermem detected (legacy / deprecated)
-#   FAIL  - neither path detected (totally missing)
+# GPUDirect RDMA: only dma_buf passes; legacy nvidia_peermem alone fails.
 print_section "GPUDirect RDMA"
 if [[ "$WORKER_CHECK_OK" == "true" ]]; then
     if [[ "$WORKER_NVIDIA_DMABUF" == "true" || "$WORKER_NVIDIA_OPEN" == "true" ]]; then
@@ -894,33 +757,7 @@ else
     fi
 fi
 
-# PCIe ACS (Access Control Services) - paired with GPUDirect RDMA above.
-#
-# ACS forces peer-to-peer PCIe transactions up through the CPU root complex.
-# When it is ON for a switch on the GPU<->backend-NIC path, GPUDirect RDMA can
-# no longer take the direct GPU<->PCIe-switch<->NIC route - traffic is rerouted
-# through the root complex and NCCL/RCCL collectives get dramatically slower
-# (or hang). On bare metal we want ACS DISABLED on those switches. This is the
-# classic footgun SemiAnalysis calls out in ClusterMAX: "not disabling ACS, or
-# not enabling GPUDirect RDMA" is listed as a critical failure.
-#
-# Scope (per review): we ONLY flag the PCIe switches attached to the backend
-# NICs and GPUs - i.e. the bridges that are a shared ancestor of both a GPU and
-# a backend RDMA NIC. ACS on unrelated bridges (management NICs, boot storage,
-# etc.) is fine and we deliberately do not flag it. host-check.sh resolves this
-# topology from sysfs and sets WORKER_ACS_SCOPED=true when it could; if it could
-# not resolve the GPU<->NIC topology it sets WORKER_ACS_SCOPED=false and we only
-# WARN (never fail) because we cannot tell which bridges matter.
-#   ClusterMAX 2.0: https://newsletter.semianalysis.com/p/clustermax-20-the-industry-standard
-#   Criteria:       https://www.clustermax.ai/slurm
-#   NCCL docs:      https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/troubleshooting.html
-#   AMD (switch):   https://docs.amd.com/r/en-US/ug1801-ai-nic-pollara-400-ops-guide
-#
-# Result categories:
-#   PASS    - ACS disabled on all GPU<->NIC path switches (ACS_ENABLED_COUNT == 0)
-#   FAIL    - ACS enabled on a GPU<->NIC path switch (GPUDirect RDMA at risk)
-#   PASS    - no ACS-capable switch on the GPU<->NIC path (nothing to disable)
-#   UNKNOWN - topology not resolvable, or lspci -vvv unreadable (no root)
+# PCIe ACS (path-scoped to GPU<->backend-NIC shared switches).
 print_section "PCIe ACS (Access Control Services)"
 ACS_ENABLED="unknown"
 ACS_SUPPORTED="${WORKER_ACS_SUPPORTED:-false}"
@@ -1054,14 +891,7 @@ if [[ "$WORKER_CHECK_OK" == "true" ]]; then
     if [[ -n "$WORKER_ROCM_VERSION" ]]; then
         print_info "ROCm: ${WORKER_ROCM_VERSION}"
     fi
-    # AMD GPUDirect RDMA grading. Mirrors the NVIDIA rule: only dma_buf
-    # passes. amd_peermem is on the same deprecation path as
-    # nvidia_peermem; ROCm 6+ routes RDMA through dma_buf via in-tree
-    # amdgpu, which is the recommended path.
-    #
-    #   PASS  - dma_buf via amdgpu detected (regardless of amd_peermem)
-    #   FAIL  - only amd_peermem detected (legacy / deprecated)
-    #   FAIL  - neither path detected (totally missing)
+    # AMD GPUDirect RDMA: only dma_buf passes; legacy amd_peermem alone fails.
     if [[ "$AMD_GPUS_PRESENT" == "true" ]]; then
         if [[ "${WORKER_AMD_DMABUF:-unknown}" == "true" ]]; then
             AMD_PEERMEM_LOADED="true"
@@ -1147,15 +977,7 @@ else
     print_warn "AMD stack: UNTESTED (worker check unavailable)"
 fi
 
-# Per-GPU-class idle power ceiling, in watts. This is the KNOWN-GOOD idle
-# threshold table: a single flat 150 W ceiling false-warns on newer parts whose
-# static power is higher. Idle draw scales with the part: Hopper (H100/H200)
-# idles ~50-90 W; Blackwell SXM (B200/B300) ~120-180 W; Grace-Blackwell
-# superchips (GB200/GB300) idle ~150-200 W at P0 with SM clocks gated low
-# (measured: NVIDIA GB300 idles ~170 W at P0 / 120 MHz, 1400 W limit). The
-# ceiling below is "clearly abnormal" per class (measured idle plus headroom);
-# above it usually means a stuck workload or clocks pinned high. Raise a class
-# here when a new part idles higher; do not lower the flat default.
+# Per-GPU-class idle power ceiling (watts) above normal static draw.
 gpu_idle_power_ceiling() {
     # $1 = GPU model string (spaces already converted to dashes, any case).
     local m
@@ -1290,10 +1112,7 @@ print_section "NCU Profiling Permissions (NVreg_RestrictProfilingToAdminUsers)"
 NCU_PROFILING_ENABLED="unknown"
 NCU_PROFILING_CONF_FOUND="false"
 
-# This is a property of the driver as configured/loaded on the COMPUTE node, so
-# read it from the worker check. The head/login node usually has no NVIDIA
-# driver loaded, so a head-node check reports a false RESTRICTED. The live
-# counter test (hardwareCounterAccess) is authoritative; this is the config.
+# Worker-side driver profiling config (live counter test below is authoritative).
 if [[ "$WORKER_CHECK_OK" == "true" ]]; then
     NCU_PROFILING_ENABLED="${WORKER_NCU_PROFILING_ENABLED:-unknown}"
     if [[ "$NCU_PROFILING_ENABLED" == "true" ]]; then
@@ -1315,10 +1134,7 @@ else
     print_warn "NCU profiling: skipped (worker check unavailable; not checking head node)"
 fi
 
-# NCU Hardware Counter Access (live test on compute node)
-# Config checks above verify NVreg_RestrictProfilingToAdminUsers is set.
-# This section runs ncu with hardware counter metrics on the compute node
-# to confirm end-to-end access (config can be correct while access still fails).
+# Live NCU hardware counter test on compute node.
 print_section "NCU Hardware Counter Access (Live Test)"
 NCU_COUNTER_ACCESS="unknown"
 
@@ -1363,31 +1179,7 @@ else
     print_warn "Hardware counters: UNTESTED (worker check unavailable)"
 fi
 
-# perf top / perf stat access (Linux performance counters on compute node)
-# perf is essential for CPU-side profiling - identifying bottlenecks in data
-# loading, preprocessing, kernel launch overhead, and host-device sync.
-#
-# Access issues typically come down to:
-#   1. perf_event_paranoid - controls who can use perf events:
-#      -1 = no restrictions (allow all)
-#       0 = allow raw tracepoint access for non-root
-#       1 = allow non-root per-process monitoring (default on many distros)
-#       2 = allow non-root per-process only, no kernel profiling
-#       3 = no perf event access for non-root at all (Ubuntu default since ~20.04)
-#   2. kptr_restrict - hides kernel symbol addresses from non-root:
-#      0 = visible to all
-#      1 = hidden from non-root (perf top shows [unknown] for kernel functions)
-#      2 = always hidden
-#      Also need linux-tools-$(uname -r) and possibly linux-image-$(uname -r)-dbgsym
-#   3. Container/VM - host perf subsystem may not be accessible; need --privileged
-#      or CAP_SYS_ADMIN / CAP_PERFMON (Linux 5.8+). With Pyxis/enroot: pass via
-#      --container-mounts or srun flags.
-#   4. SELinux/AppArmor - can block perf access even if paranoid is permissive.
-#
-# Quick fix (temporary):
-#   sudo sysctl -w kernel.perf_event_paranoid=-1
-#   sudo sysctl -w kernel.kptr_restrict=0
-# Persistent: add to /etc/sysctl.conf or /etc/sysctl.d/99-perf.conf
+# perf access (Linux performance counters)
 print_section "perf Access (Linux Performance Counters)"
 PERF_INSTALLED="false"
 PERF_EVENT_PARANOID="unknown"
@@ -1448,10 +1240,7 @@ else
     print_warn "perf access: UNTESTED (worker check unavailable)"
 fi
 
-# =============================================================================
 # SECTION 4: NVIDIA HPC SDK & Software Stack
-# Primary source: worker node check. Head-node checks are secondary/fallback.
-# =============================================================================
 print_header "4. NVIDIA HPC SDK & SOFTWARE STACK"
 
 # NVCC / CUDA - use worker check (compute node is authoritative)
@@ -1568,10 +1357,7 @@ else
     print_warn "NVIDIA HPC SDK: skipped (worker check unavailable; not checking head node)"
 fi
 
-# Head-vs-worker consistency (additive; the worker check above stays
-# authoritative). This extra login-node glance exists only to flag a split
-# install - present on one node class and absent on the other - which is an
-# operator-visible inconsistency worth calling out while access is live.
+# Head-vs-worker consistency (worker check stays authoritative).
 NVHPC_ON_WORKERS="${WORKER_NVHPC_INSTALLED:-false}"
 NVHPC_ON_HEAD="false"
 if [[ -d "/opt/nvidia/hpc_sdk" ]] || find /opt -maxdepth 4 -type d -name "hpc_sdk" 2>/dev/null | grep -q .; then
@@ -1611,8 +1397,9 @@ if [[ "$WORKER_CHECK_OK" == "true" ]]; then
     fi
 else
     print_warn "Worker check unavailable - searching for NCCL on HEAD NODE (may not reflect compute)"
-    NCCL_LIB=$(find_host_nccl_candidates | grep -v "\.so\." | head -1 || echo "")
-    [[ -z "$NCCL_LIB" ]] && NCCL_LIB=$(find_host_nccl_candidates | head -1 || echo "")
+    _nccl_hits=$(find_host_nccl_candidates || true)
+    NCCL_LIB=$(printf '%s\n' "$_nccl_hits" | grep -v "\.so\." | head -1 || true)
+    [[ -z "$NCCL_LIB" ]] && NCCL_LIB=$(printf '%s\n' "$_nccl_hits" | head -1 || true)
     if [[ -n "$NCCL_LIB" ]]; then
         NCCL_INSTALLED="true"
         NCCL_PATH="$NCCL_LIB"
@@ -1708,11 +1495,7 @@ fi
 if [[ -n "$HPCX_OPT_PATH" ]]; then
     HPCX_PATH="$HPCX_OPT_PATH"
     if [[ "$HPCX_IN_PATH" == "false" || "$HPCX_IN_PATH" == "" ]]; then
-        # HPC-X installed but not on the default PATH is normal, not a failure.
-        # HPC-X ships an mpirun that users opt into by sourcing hpcx-init.sh or
-        # loading a module, and the sanctioned launcher on this cluster is
-        # srun --mpi=pmix (see the srun MPI plugins check below). The capability
-        # is present; it just is not auto-sourced into every login shell.
+        # HPC-X off default PATH is normal; users load it or launch with srun --mpi=pmix.
         print_info "HPC-X installed at ${HPCX_PATH} (not on the default PATH on compute nodes)"
         print_detail "Load it when needed: source ${HPCX_OPT_PATH}/hpcx-init.sh  (or 'module load hpcx' where a module exists)"
         print_detail "For process launch, srun --mpi=pmix is the recommended path on this cluster; see the srun MPI plugins check below"
@@ -1724,9 +1507,6 @@ elif [[ "$HPCX_IN_PATH" == "false" || "$HPCX_IN_PATH" == "" ]]; then
 fi
 
 # srun --mpi=list / PMIx integration
-# Validates that the MPI implementation is wired into SLURM via PMIx so users
-# can launch with `srun --mpi=pmix` instead of relying on `mpirun` for process
-# launch. PMIx is the standard interconnect.
 print_section "srun MPI plugins (--mpi=list)"
 SRUN_MPI_LIST=""
 # null = unknown: srun missing or --mpi=list failed, so no pmix verdict.
@@ -1755,9 +1535,7 @@ else
     if [[ -n "$SRUN_MPI_LIST" ]]; then print_detail "  $(head -1 <<< "$SRUN_MPI_LIST")"; fi
 fi
 
-# =============================================================================
 # SECTION 5: Module System (Lmod)
-# =============================================================================
 print_header "5. MODULE SYSTEM"
 
 print_section "Lmod"
@@ -1771,44 +1549,43 @@ if [[ -n "$MODULE_CMD" ]] || type module &>/dev/null 2>&1; then
     LMOD_INSTALLED="true"
     print_info "module command: Available (works without sourcing any profile)"
 
-    # Try to get module version
     LMOD_VERSION=$(module --version 2>&1 | grep -oP 'Version \K[0-9.]+' || echo "unknown")
     print_info "Lmod Version: ${LMOD_VERSION}"
 
-    # Show sample of available modules
+    MODULE_AVAIL_FULL=$(module avail 2>&1 || true)
     print_detail "Sample of available modules (module avail | head -30):"
-    MODULE_AVAIL_OUT=$(module avail 2>&1 | head -30 || echo "  (unable to list modules)")
+    MODULE_AVAIL_OUT=$(head -30 <<< "$MODULE_AVAIL_FULL")
+    [[ -z "$MODULE_AVAIL_OUT" ]] && MODULE_AVAIL_OUT="  (unable to list modules)"
     while IFS= read -r modline; do
         print_detail "  ${modline}"
     done <<< "$MODULE_AVAIL_OUT"
 
-    # Count available modules
-    MODULE_COUNT=$(module avail 2>&1 | grep -c "/" || echo "0")
+    MODULE_COUNT=$(grep -c "/" <<< "$MODULE_AVAIL_FULL" || true)
+    MODULE_COUNT="${MODULE_COUNT:-0}"
     print_info "Available modules: ~${MODULE_COUNT}"
 
-    # Check for key modules
-    if module avail 2>&1 | grep -qi "cuda"; then
+    if grep -qi "cuda" <<< "$MODULE_AVAIL_FULL"; then
         HAS_CUDA_MODULE="true"
         print_info "CUDA module: Available"
     else
         print_warn "CUDA module: Not found - users will need manual PATH setup"
     fi
 
-    if module avail 2>&1 | grep -qi "hpcx\|hpc-x\|hpc_x"; then
+    if grep -qi "hpcx\|hpc-x\|hpc_x" <<< "$MODULE_AVAIL_FULL"; then
         HAS_HPCX_MODULE="true"
         print_info "HPC-X module: Available"
     else
         print_warn "HPC-X module: Not found"
     fi
 
-    if module avail 2>&1 | grep -qi "nccl"; then
+    if grep -qi "nccl" <<< "$MODULE_AVAIL_FULL"; then
         HAS_NCCL_MODULE="true"
         print_info "NCCL module: Available"
     else
         print_warn "NCCL module: Not found"
     fi
 
-    if module avail python 2>&1 | grep -qi python; then
+    if grep -qi "python" <<< "$MODULE_AVAIL_FULL"; then
         print_info "Python modules: Available"
     else
         print_warn "Python modules: Not found"
@@ -1818,7 +1595,6 @@ else
     print_detail "Install from: https://github.com/TACC/Lmod"
 fi
 
-# Test module without login shell (should work by default for users)
 print_section "Module Shell Availability"
 MODULE_NO_LOGIN=$(bash --norc --noprofile -c 'module avail 2>&1 | head -5' 2>/dev/null | head -5 || echo "")
 if [[ -n "$MODULE_NO_LOGIN" && ! "$MODULE_NO_LOGIN" =~ "command not found" ]]; then
@@ -1828,9 +1604,7 @@ else
     print_detail "Test: bash --norc --noprofile -c 'module avail'"
 fi
 
-# =============================================================================
 # SECTION 6: Container Support
-# =============================================================================
 print_header "6. CONTAINER SUPPORT"
 
 pyxis_cli_is_available() {
@@ -1897,12 +1671,7 @@ DOCKER_VERSION_OK="false"
 NVIDIA_CONTAINER_TOOLKIT="false"
 NVIDIA_CT_VERSION="unknown"
 NVIDIA_CT_VERSION_OK="false"
-# Operational recommendations come from the generated minimum table, the same
-# source the security grading reads. They were hardcoded here and in
-# cluster-audit-standalone.sh, and the NVIDIA Container Toolkit literal (1.19.0)
-# fell below the minimum version the June 2026 bulletin set (1.19.1, CVE-2026-24260),
-# so the audit recommended a version its own security check fails. The two
-# verdicts stay separate; only the duplicated literal is gone.
+# Operational minimums come from the generated version table.
 DOCKER_RECOMMENDED_MIN=$(minimum_version components.docker.minimum)
 NVIDIA_CT_RECOMMENDED_MIN=$(minimum_version components.nvidiaContainerToolkit.minimum)
 if [[ "$DOCKER_RECOMMENDED_MIN" == "unknown" || "$NVIDIA_CT_RECOMMENDED_MIN" == "unknown" ]]; then
@@ -1923,13 +1692,7 @@ ENROOT_IMPORT_WORKS="false"
 SINGULARITY_INSTALLED="false"
 SINGULARITY_VERSION="unknown"
 
-# Honor the same worker-step TMPDIR opt-in as the bench launcher
-# (CLUSTERMAX_STEP_TMPDIR in bench/harnesses/slurm/default.sbatch). On
-# clusters whose worker /tmp is an overlayfs pod root, enroot's aufs2ovlfs
-# cannot create OCI whiteouts there (mknod returns EPERM), so image imports
-# fail and these checks would report a broken container runtime that the
-# actual campaign, running with the same knob, does not have. Forward the
-# knob explicitly: a restrictive SLURM_EXPORT_ENV would otherwise strip it.
+# Forward CLUSTERMAX_STEP_TMPDIR explicitly (needed when worker /tmp is overlayfs).
 AUDIT_STEP_TMPDIR_EXPORT_ARGS=()
 if [[ -n "${CLUSTERMAX_STEP_TMPDIR:-}" ]]; then
     AUDIT_STEP_TMPDIR_EXPORT_ARGS=(--export="ALL,CLUSTERMAX_STEP_TMPDIR=${CLUSTERMAX_STEP_TMPDIR},TMPDIR=${CLUSTERMAX_STEP_TMPDIR}")
@@ -2010,44 +1773,28 @@ else
     print_warn "Worker container check skipped (no GPU partition or check script unavailable) - Docker / NVIDIA runtime unverified from this vantage; not evidence of absence"
 fi
 
-# An accepted --container-image flag is not enough: execute a campaign image on
-# a GPU worker to prove that Pyxis and its Enroot runtime work end-to-end.
-#
-# Do not use a Docker Hub library image here. Some Pyxis/Enroot installations
-# can authenticate against Docker Hub but receive a 401 for the subsequent
-# library manifest request. That is a registry-specific failure, not evidence
-# that Pyxis cannot launch the NGC images used by this suite.
+# Run a campaign image (not a Docker Hub library image, which can 401 on manifests)
+# on a GPU worker to verify Pyxis and Enroot end-to-end.
 if pyxis_worker_test_should_run "$PYXIS_CLI_AVAILABLE" "$GPU_PARTITION"; then
     PYXIS_RUNTIME_ATTEMPTED="true"
     print_section "Pyxis Worker Runtime Test"
     PYXIS_CHECK_IMAGE="$(select_pyxis_check_image)"
     PYXIS_CHECK_TIMEOUT_S="${CLUSTERMAX_PYXIS_CHECK_TIMEOUT_S:-600}"
     PYXIS_CHECK_JOB_NAME="cmax-audit-pyxis-${AUDIT_TIMESTAMP_FILE}-$$"
-    # AUDIT_STEP_TMPDIR_EXPORT_ARGS (defined above the container check) also
-    # applies here: Pyxis reads the job's TMPDIR for enroot extraction and
-    # ignores a job-level ENROOT_TEMP_PATH.
     if [[ -n "${CLUSTERMAX_STEP_TMPDIR:-}" ]]; then
         print_detail "Check TMPDIR: ${CLUSTERMAX_STEP_TMPDIR} (CLUSTERMAX_STEP_TMPDIR)"
     fi
+    _pyxis_cmd=(srun "${AUDIT_SRUN_FLAGS[@]}" "${GPU_SRUN_SCOPE_ARGS[@]}" "${AUDIT_STEP_TMPDIR_EXPORT_ARGS[@]}"
+        --job-name="$PYXIS_CHECK_JOB_NAME" -N1 --ntasks=1 --gres=gpu:1 --time=10:00
+        --container-image="$PYXIS_CHECK_IMAGE"
+        --no-container-mount-home --container-remap-root --no-container-entrypoint /bin/true)
     if command -v timeout >/dev/null 2>&1; then
-        if PYXIS_CHECK_OUTPUT=$(timeout --signal=TERM --kill-after=30s "$PYXIS_CHECK_TIMEOUT_S" \
-            srun "${AUDIT_SRUN_FLAGS[@]}" "${GPU_SRUN_SCOPE_ARGS[@]}" "${AUDIT_STEP_TMPDIR_EXPORT_ARGS[@]}" \
-            --job-name="$PYXIS_CHECK_JOB_NAME" -N1 --ntasks=1 --gres=gpu:1 --time=10:00 \
-            --container-image="$PYXIS_CHECK_IMAGE" \
-            --no-container-mount-home --container-remap-root --no-container-entrypoint /bin/true 2>&1); then
-            PYXIS_CHECK_RC=0
-        else
-            PYXIS_CHECK_RC=$?
-        fi
+        _pyxis_cmd=(timeout --signal=TERM --kill-after=30s "$PYXIS_CHECK_TIMEOUT_S" "${_pyxis_cmd[@]}")
+    fi
+    if PYXIS_CHECK_OUTPUT=$("${_pyxis_cmd[@]}" 2>&1); then
+        PYXIS_CHECK_RC=0
     else
-        if PYXIS_CHECK_OUTPUT=$(srun "${AUDIT_SRUN_FLAGS[@]}" "${GPU_SRUN_SCOPE_ARGS[@]}" "${AUDIT_STEP_TMPDIR_EXPORT_ARGS[@]}" \
-            --job-name="$PYXIS_CHECK_JOB_NAME" -N1 --ntasks=1 --gres=gpu:1 --time=10:00 \
-            --container-image="$PYXIS_CHECK_IMAGE" \
-            --no-container-mount-home --container-remap-root --no-container-entrypoint /bin/true 2>&1); then
-            PYXIS_CHECK_RC=0
-        else
-            PYXIS_CHECK_RC=$?
-        fi
+        PYXIS_CHECK_RC=$?
     fi
     # A timed-out top-level srun can leave its allocation running after the
     # client exits. Clean only this uniquely named check. Inside an existing
@@ -2085,16 +1832,9 @@ else
     print_warn "Pyxis: container flags unavailable or no GPU partition for worker test"
 fi
 
-# Head-vs-worker consistency for container runtimes (additive; the worker check
-# above stays authoritative). These lightweight login-node checks exist only to
-# flag a split install between node classes, which operators need called out
-# while access is live. Only meaningful when the worker check actually ran.
+# Head-vs-worker consistency for container runtimes (worker check stays authoritative).
 if [[ "$CONTAINER_WORKER_CHECK_OK" == "true" ]]; then
-    # NVIDIA Container Toolkit. Mirror container-check.sh's worker-side
-    # detection exactly (command names on PATH, package managers, then a
-    # configured Docker nvidia runtime), so the head-node check never disagrees
-    # with the worker purely because it checked fewer signals. That mismatch
-    # would raise a false split-install warning.
+    # Mirror container-check.sh's NVIDIA Container Toolkit detection to avoid false mismatches.
     NVIDIA_CT_ON_WORKERS="${WORKER_CONTAINER_NVIDIA_TOOLKIT_INSTALLED:-false}"
     NVIDIA_CT_ON_HEAD="false"
     NCT_HEAD_NVIDIA_RUNTIME_CONFIGURED="false"
@@ -2133,9 +1873,7 @@ if [[ "$CONTAINER_WORKER_CHECK_OK" == "true" ]]; then
     fi
 fi
 
-# =============================================================================
 # SECTION 7: Networking & InfiniBand
-# =============================================================================
 print_header "7. NETWORKING & INFINIBAND"
 print_detail "NOTE: IB device checks use WORKER NODE data from check (compute node HCAs, not head node management NIC)"
 
@@ -2333,15 +2071,7 @@ else
     print_detail "No IB devices to check for RoCE"
 fi
 
-# NIC Fabric Classification
-# Confirms each NIC is recorded as InfiniBand or RoCE (or EFA / Ethernet),
-# and labels the fabric class so downstream consumers can spot misconfigured
-# clusters (e.g., NDR cabled at HDR speeds, RoCE NIC reported as native IB).
-# Classes:
-#   InfiniBand: SDR/DDR/QDR/FDR/EDR/HDR/NDR/XDR + raw Gb/sec (HDR100 noted)
-#   Ethernet:  ${rate}GbE [+ RoCEv2 when GID type indicates it]
-#   AWS EFA:   PCI vendor 0x1d0f -> "EFA <rate>G"
-#   Otherwise: "other" with link_layer + rate captured for triage.
+# NIC Fabric Classification (InfiniBand, Ethernet/RoCEv2, AWS EFA, or other).
 print_section "NIC Fabric Classification"
 
 # classify_nic_fabric link_layer rate_raw vendor_id roce_flag -> fabric class
@@ -2515,12 +2245,11 @@ if [[ "$WORKER_CHECK_OK" == "true" ]]; then
         print_warn "ibhosts returned 0 results on compute node (ibhosts not installed or fabric unreachable)"
     fi
 else
-    # Head-node fallback
-    IBHOSTS_OUT=$(ibhosts 2>/dev/null | head -20 || echo "")
-    if [[ -n "$IBHOSTS_OUT" ]]; then
-        IBHOSTS_COUNT=$(ibhosts 2>/dev/null | wc -l || echo "0")
+    IBHOSTS_FULL=$(ibhosts 2>/dev/null || echo "")
+    if [[ -n "$IBHOSTS_FULL" ]]; then
+        IBHOSTS_COUNT=$(wc -l <<< "$IBHOSTS_FULL" | tr -d ' ')
         print_warn "ibhosts on HEAD NODE: ${IBHOSTS_COUNT} hosts (may be management fabric, not HPC)"
-        echo "$IBHOSTS_OUT" | head -5 | while IFS= read -r line; do print_detail "  ${line}"; done
+        head -5 <<< "$IBHOSTS_FULL" | while IFS= read -r line; do print_detail "  ${line}"; done
     else
         print_warn "ibhosts not available; cannot verify tenant isolation"
     fi
@@ -2646,12 +2375,11 @@ if [[ -n "$TOPOLOGY_CONF" && "$TOPOLOGY_CONF" != "(null)" ]]; then
         fi
     done
 
-    # Prefer live data from scontrol; fall back to reading the located file directly
-    # (useful when scontrol is restricted for end-users).
+    # Prefer live data from scontrol; fall back to the located topology file.
     TOPO_OUTPUT=""
     TOPO_SOURCE=""
-    if [[ "$SCONTROL_OK" == "true" ]] && scontrol show topo &>/dev/null 2>&1; then
-        TOPO_OUTPUT=$(scontrol show topo 2>/dev/null || echo "")
+    if [[ "$SCONTROL_OK" == "true" ]] && _topo_live=$(scontrol show topo 2>/dev/null); then
+        TOPO_OUTPUT="$_topo_live"
         TOPO_SOURCE="scontrol show topology"
     elif [[ -n "$TOPO_FILE" ]]; then
         TOPO_OUTPUT=$(cat "$TOPO_FILE" 2>/dev/null || echo "")
@@ -2666,13 +2394,7 @@ if [[ -n "$TOPOLOGY_CONF" && "$TOPOLOGY_CONF" != "(null)" ]]; then
 
     if [[ -n "$TOPO_OUTPUT" ]]; then
         [[ -n "$TOPO_SOURCE" ]] && print_detail "Topology source: ${TOPO_SOURCE}"
-        # Count topology units across formats. topology/tree conf + scontrol use
-        # SwitchName; topology/block conf + scontrol use BlockName (this was
-        # previously not counted, so a valid topology/block config with defined
-        # blocks reported 0 units and false-warned); topology.yaml lists switches
-        # (tree) / blocks (block) as '- switch:' / '- block:' list items (the bare
-        # 'block:'/'tree:' plugin-type keys are NOT counted).
-        # grep -c prints '0' and exits non-zero on no match, so coerce to a single int.
+        # Count switches/blocks across topology.conf, scontrol, and topology.yaml.
         _topo_count() { local n; n=$(printf '%s\n' "$1" | grep -cE "$2"); printf '%s' "${n:-0}"; }
         TOPO_SWITCHES=$(_topo_count "$TOPO_OUTPUT" "SwitchName")
         TOPO_BLOCKS=$(_topo_count "$TOPO_OUTPUT" "BlockName")
@@ -2750,25 +2472,24 @@ else
     print_detail "Verify the live topology with: scontrol show topology"
 fi
 
-# =============================================================================
 # SECTION 8: Storage & Filesystem (Head Node Drive Config)
-# =============================================================================
 print_header "8. STORAGE & FILESYSTEM"
 
-# --- Head node boot drive ---
 print_section "Boot Drive (head node)"
 HEAD_BOOT_DEV=""
 HEAD_BOOT_FSTYPE=""
 HEAD_BOOT_SIZE=""
 
+_root_df=$(df -PTh / 2>/dev/null | tail -1)
+read -r _df_dev _df_fstype _df_size _ <<< "$_root_df"
 if command -v findmnt &>/dev/null; then
     HEAD_BOOT_DEV=$(findmnt -n -o SOURCE / 2>/dev/null || echo "unknown")
     HEAD_BOOT_FSTYPE=$(findmnt -n -o FSTYPE / 2>/dev/null || echo "unknown")
 else
-    HEAD_BOOT_DEV=$(df / 2>/dev/null | tail -1 | awk '{print $1}')
-    HEAD_BOOT_FSTYPE=$(df -T / 2>/dev/null | tail -1 | awk '{print $2}')
+    HEAD_BOOT_DEV="$_df_dev"
+    HEAD_BOOT_FSTYPE="$_df_fstype"
 fi
-HEAD_BOOT_SIZE=$(df -h / 2>/dev/null | tail -1 | awk '{print $2}')
+HEAD_BOOT_SIZE="$_df_size"
 HEAD_BOOT_DEV="${HEAD_BOOT_DEV:-unknown}"
 HEAD_BOOT_FSTYPE="${HEAD_BOOT_FSTYPE:-unknown}"
 HEAD_BOOT_SIZE="${HEAD_BOOT_SIZE:-unknown}"
@@ -2776,10 +2497,13 @@ print_info "Device: ${HEAD_BOOT_DEV}"
 print_info "Filesystem: ${HEAD_BOOT_FSTYPE}"
 print_info "Size: ${HEAD_BOOT_SIZE}"
 
-# --- Head node block devices ---
 print_section "Block Devices (head node)"
 HEAD_BLKDEV_JSON="["
 HEAD_BLKDEV_FIRST="true"
+HEAD_NVME_COUNT=0
+HEAD_NVME_TOTAL_GB=0
+HEAD_NVME_DEVS_JSON="["
+HEAD_NVME_FIRST="true"
 
 if command -v lsblk &>/dev/null; then
     while IFS= read -r line; do
@@ -2805,54 +2529,37 @@ if command -v lsblk &>/dev/null; then
 
         [[ "$HEAD_BLKDEV_FIRST" == "true" ]] && HEAD_BLKDEV_FIRST="false" || HEAD_BLKDEV_JSON+=","
         HEAD_BLKDEV_JSON+="{\"name\":\"${NAME}\",\"type\":\"${TYPE}\",\"size\":\"${size_human}\",\"sizeBytes\":${SIZE:-0},\"transport\":\"${transport}\",\"mountpoint\":\"${MOUNTPOINT}\",\"fstype\":\"${FSTYPE}\",\"classification\":\"${classification}\"}"
+
+        if [[ "$NAME" == nvme* ]]; then
+            HEAD_NVME_COUNT=$(( HEAD_NVME_COUNT + 1 ))
+            HEAD_NVME_TOTAL_GB=$(( HEAD_NVME_TOTAL_GB + ${SIZE:-0} / 1073741824 ))
+            [[ "$HEAD_NVME_FIRST" == "true" ]] && HEAD_NVME_FIRST="false" || HEAD_NVME_DEVS_JSON+=","
+            HEAD_NVME_DEVS_JSON+="\"${NAME}\""
+        fi
     done < <(lsblk -d -b -o NAME,TYPE,SIZE,MOUNTPOINT,FSTYPE,TRAN -P -n 2>/dev/null)
 else
     print_warn "lsblk not available on head node"
 fi
 HEAD_BLKDEV_JSON+="]"
-
-# --- Head node NVMe drives ---
-print_section "NVMe Drives (head node)"
-HEAD_NVME_COUNT=0
-HEAD_NVME_TOTAL_GB=0
-HEAD_NVME_DEVS_JSON="["
-
-if command -v lsblk &>/dev/null; then
-    HEAD_NVME_FIRST="true"
-    while IFS= read -r line; do
-        [[ -z "$line" ]] && continue
-        NAME="" SIZE=""
-        eval "$line" 2>/dev/null || continue
-        [[ "$NAME" != nvme* ]] && continue
-        HEAD_NVME_COUNT=$(( HEAD_NVME_COUNT + 1 ))
-        HEAD_NVME_TOTAL_GB=$(( HEAD_NVME_TOTAL_GB + ${SIZE:-0} / 1073741824 ))
-        [[ "$HEAD_NVME_FIRST" == "true" ]] && HEAD_NVME_FIRST="false" || HEAD_NVME_DEVS_JSON+=","
-        HEAD_NVME_DEVS_JSON+="\"${NAME}\""
-    done < <(lsblk -d -b -o NAME,SIZE -P -n 2>/dev/null)
-fi
 HEAD_NVME_DEVS_JSON+="]"
 
+print_section "NVMe Drives (head node)"
 if [[ $HEAD_NVME_COUNT -gt 0 ]]; then
     print_info "${HEAD_NVME_COUNT} NVMe device(s), ${HEAD_NVME_TOTAL_GB} GB total"
 else
     print_info "No NVMe devices on head node"
 fi
 
-# --- Head node shared mounts ---
 print_section "Shared Filesystems (head node)"
 SHARED_FS=()
 HEAD_SHARED_MOUNTS_JSON="["
 HEAD_SMNT_FIRST="true"
 
-# Scan via findmnt for shared filesystem types
 if command -v findmnt &>/dev/null; then
     while read -r target source fstype opts; do
         [[ -z "$target" ]] && continue
         SHARED_FS+=("${target}:${fstype}")
-        df_line=$(df -h "$target" 2>/dev/null | tail -1)
-        df_size=$(echo "$df_line" | awk '{print $2}')
-        df_used=$(echo "$df_line" | awk '{print $3}')
-        df_avail=$(echo "$df_line" | awk '{print $4}')
+        read -r _ df_size df_used df_avail _ < <(df -Ph "$target" 2>/dev/null | tail -1)
         print_info "${target}: ${fstype} (${df_size})"
         print_detail "Source: ${source}"
         [[ "$HEAD_SMNT_FIRST" == "true" ]] && HEAD_SMNT_FIRST="false" || HEAD_SHARED_MOUNTS_JSON+=","
@@ -2861,7 +2568,6 @@ if command -v findmnt &>/dev/null; then
         -n -o TARGET,SOURCE,FSTYPE,OPTIONS 2>/dev/null || true)
 fi
 
-# Also scan well-known paths
 declare -A HEAD_SEEN_MOUNTS=()
 for entry in "${SHARED_FS[@]}"; do
     mnt="${entry%%:*}"
@@ -2871,14 +2577,9 @@ done
 for mnt in /home /scratch /data /shared /work /projects /lustre /gpfs /weka /beegfs; do
     [[ -n "${HEAD_SEEN_MOUNTS[$mnt]:-}" ]] && continue
     if [[ -d "$mnt" ]] && mountpoint -q "$mnt" 2>/dev/null; then
-        fstype=$(df -T "$mnt" 2>/dev/null | tail -1 | awk '{print $2}')
+        read -r source_dev fstype df_size df_used df_avail _ < <(df -PTh "$mnt" 2>/dev/null | tail -1)
         case "$fstype" in
             nfs|nfs4|lustre|gpfs|wekafs|cephfs|glusterfs|beegfs|panfs|fuse.weka|fuse.lustre|fuse.ceph)
-                source_dev=$(df "$mnt" 2>/dev/null | tail -1 | awk '{print $1}')
-                df_line=$(df -h "$mnt" 2>/dev/null | tail -1)
-                df_size=$(echo "$df_line" | awk '{print $2}')
-                df_used=$(echo "$df_line" | awk '{print $3}')
-                df_avail=$(echo "$df_line" | awk '{print $4}')
                 opts=""
                 command -v findmnt &>/dev/null && opts=$(findmnt -n -o OPTIONS "$mnt" 2>/dev/null || echo "")
                 print_info "${mnt}: ${fstype} (${df_size})"
@@ -2918,9 +2619,7 @@ else
     print_warn "Home directory not accessible"
 fi
 
-# =============================================================================
 # SECTION 9: Health Checks & Monitoring
-# =============================================================================
 print_header "9. HEALTH CHECKS & MONITORING"
 
 # SLURM Health Check
@@ -3072,11 +2771,7 @@ TASK_PROLOG=$(echo "$SLURM_CONFIG_FULL" | grep "TaskProlog" | awk '{print $3}')
 [[ -n "$EPILOG" && "$EPILOG" != "(null)" ]] && print_info "Epilog: ${EPILOG}" || print_detail "Epilog: Not configured"
 [[ -n "$TASK_PROLOG" && "$TASK_PROLOG" != "(null)" ]] && print_info "TaskProlog: ${TASK_PROLOG}"
 
-# Prolog runtime: AUDIT-CRITERIA expects a full-GPU-node `srun ... --pty bash` to
-# return in under 30 s. We emulate with a non-pty srun that just runs `true`,
-# which exercises the same prolog path. Request the audited per-node GPU count:
-# a fixed gpu:8 is unsatisfiable on 4-GPU nodes (e.g. GB300). Any fallback
-# remains GPU-constrained so mixed partitions cannot place it on a CPU node.
+# Measure prolog runtime via a GPU-constrained `srun ... true` (target: <30s).
 PROLOG_RUNTIME_SEC="unmeasured"
 PROLOG_FAST="unknown"
 if [[ -n "$GPU_PARTITION" && "$WORKER_CHECK_OK" == "true" ]]; then
@@ -3170,7 +2865,8 @@ fi
 if [[ "$NHC_CHECK_SCOPE" == "worker" ]]; then
     [[ "$NHC_CONF_LINES" -gt 0 ]] && print_info "/etc/nhc/nhc.conf: ${NHC_CONF_LINES} active checks (compute node ${WORKER_HOSTNAME})"
 elif [[ -f /etc/nhc/nhc.conf ]]; then
-    NHC_CONF_LINES=$(grep -cv -E '^\s*(#|$)' /etc/nhc/nhc.conf 2>/dev/null || echo 0)
+    NHC_CONF_LINES=$(grep -cv -E '^\s*(#|$)' /etc/nhc/nhc.conf 2>/dev/null || true)
+    NHC_CONF_LINES="${NHC_CONF_LINES:-0}"
     [[ "$NHC_CONF_LINES" -gt 0 ]] && print_info "/etc/nhc/nhc.conf: ${NHC_CONF_LINES} active checks (head-node fallback)"
 fi
 
@@ -3232,14 +2928,8 @@ fi
 # serves its own host's metrics and answers no tenancy question.
 collect_monitoring_evidence "${LISTENING}"$'\n'"$(worker_monitoring_addresses "${WORKER_MONITORING_LISTENING:-}" "${WORKER_HOSTNAME:-}")"
 
-# Slurm on Kubernetes runs the head node as a pod. The GPU Operator runs
-# dcgm-exporter as a DaemonSet in other pods on the GPU nodes, so this pod has
-# no listener on :9400 and no systemd unit. Query the exporter Service and
-# count it only when it serves DCGM metrics. Cluster search domains in
-# resolv.conf identify a pod: `su -` login shells drop KUBERNETES_SERVICE_HOST.
-# CLUSTERMAX_DCGM_EXPORTER_URL sets the URL for other namespaces or exporters.
-# Run this after worker scope resolution so its positive service evidence is
-# not overwritten by a worker socket scan that cannot see a DaemonSet pod.
+# On Slurm on Kubernetes, query the GPU Operator dcgm-exporter Service (after worker
+# scope resolution so a host socket scan does not overwrite positive service evidence).
 DCGM_EXPORTER_EVIDENCE="on compute node ${WORKER_HOSTNAME}"
 if [[ "$DCGM_EXPORTER_DETECTED" != "true" ]] && command -v curl &>/dev/null; then
     DCGM_EXPORTER_URL="${CLUSTERMAX_DCGM_EXPORTER_URL:-}"
@@ -3310,9 +3000,7 @@ esac
     print_detail "UnkillableStepProgram: not configured (stuck steps remain stuck)"
 [[ -n "$SUSPEND_PROGRAM" && "$SUSPEND_PROGRAM" != "(null)" ]] && print_info "SuspendProgram: ${SUSPEND_PROGRAM}"
 
-# =============================================================================
 # SECTION 10: Access & Authentication
-# =============================================================================
 print_header "10. ACCESS & AUTHENTICATION"
 
 print_section "SSH Configuration"
@@ -3511,8 +3199,6 @@ command -v groupadd &>/dev/null && GROUPADD_AVAILABLE="true"
 [[ "$USERADD_AVAILABLE"  == "true" ]] && print_info "useradd: $(command -v useradd)"   || print_warn "useradd: not found"
 [[ "$GROUPADD_AVAILABLE" == "true" ]] && print_info "groupadd: $(command -v groupadd)" || print_warn "groupadd: not found"
 
-# External IDP (Okta / Google / GitHub via OIDC, LDAP, SSSD).
-# Heuristic: SSSD running -> external IDP integration likely. PAM modules also flag this.
 print_section "External IDP / SSO Integration"
 IDP_DETECTED="false"
 IDP_TYPE="none"
@@ -3521,21 +3207,20 @@ if systemctl is-active sssd &>/dev/null || pgrep sssd &>/dev/null; then
     IDP_TYPE="sssd"
     print_info "SSSD: active (likely backed by LDAP/AD/IPA — check /etc/sssd/sssd.conf)"
 fi
-if [[ -d /etc/sssd ]] && grep -hE '^id_provider' /etc/sssd/sssd.conf /etc/sssd/conf.d/*.conf 2>/dev/null | head -1 | grep -q .; then
+if [[ -d /etc/sssd ]]; then
     IDP_PROVIDER=$(grep -hE '^id_provider' /etc/sssd/sssd.conf /etc/sssd/conf.d/*.conf 2>/dev/null | head -1 | awk -F= '{print $2}' | tr -d ' ')
     [[ -n "$IDP_PROVIDER" ]] && print_detail "SSSD id_provider: ${IDP_PROVIDER}"
 fi
-if grep -rqE 'pam_oauth2|pam_okta|pam_oidc|pam_google_auth|pam_ldap' /etc/pam.d/ 2>/dev/null; then
+_pam_matches=$(grep -rhE 'pam_oauth2|pam_okta|pam_oidc|pam_google_auth|pam_ldap' /etc/pam.d/ 2>/dev/null || true)
+if [[ -n "$_pam_matches" ]]; then
     IDP_DETECTED="true"
     [[ "$IDP_TYPE" == "none" ]] && IDP_TYPE="pam"
-    PAM_MODS=$(grep -rhE 'pam_oauth2|pam_okta|pam_oidc|pam_google_auth|pam_ldap' /etc/pam.d/ 2>/dev/null | awk '{print $3}' | sort -u | tr '\n' ',' | sed 's/,$//')
+    PAM_MODS=$(awk '$3 != "" {print $3}' <<< "$_pam_matches" | sort -u | paste -sd, -)
     print_info "PAM IDP modules: ${PAM_MODS}"
 fi
 [[ "$IDP_DETECTED" == "false" ]] && print_warn "No external IDP integration detected (local /etc/passwd auth only)"
 
-# =============================================================================
 # SECTION 11: SLURM Default Resource Limits
-# =============================================================================
 print_header "11. SLURM DEFAULT RESOURCE LIMITS"
 
 print_section "CPU & Memory Defaults"
@@ -3703,17 +3388,14 @@ if [[ -n "$GPU_PARTITION" && "$GPU_PARTITION" != "none" ]]; then
     fi
 fi
 
-# =============================================================================
 # SECTION 12: GitHub Source
-# =============================================================================
 print_header "12. GITHUB SOURCE"
 
 print_section "Git Remote"
-SCRIPT_DIR_GIT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-GIT_REMOTE_RAW=$(git -C "$SCRIPT_DIR_GIT" remote get-url origin 2>/dev/null || echo "")
+GIT_REMOTE_RAW=$(git -C "$WORKLOAD_DIR" remote get-url origin 2>/dev/null || echo "")
 GIT_REMOTE=$(sanitize_git_remote_url "$GIT_REMOTE_RAW")
-GIT_COMMIT=$(git -C "$SCRIPT_DIR_GIT" rev-parse --short HEAD 2>/dev/null || echo "unknown")
-GIT_BRANCH=$(git -C "$SCRIPT_DIR_GIT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")
+GIT_COMMIT=$(git -C "$WORKLOAD_DIR" rev-parse --short HEAD 2>/dev/null || echo "unknown")
+GIT_BRANCH=$(git -C "$WORKLOAD_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")
 
 if [[ -n "$GIT_REMOTE" ]]; then
     if echo "$GIT_REMOTE" | grep -q "github.com"; then
@@ -3726,9 +3408,7 @@ else
     print_warn "Git remote: Not configured or not a git repository"
 fi
 
-# =============================================================================
 # SECTION 13: Summary
-# =============================================================================
 print_header "13. SUMMARY"
 
 print_section "Cluster Overview"
@@ -3773,24 +3453,14 @@ echo "  NVMe (worker):         ${WORKER_NVME_COUNT} drives, ${WORKER_NVME_TOTAL_
 echo "  Shared Filesystems:    ${#SHARED_FS[@]} detected"
 echo ""
 
-# =============================================================================
 # GENERATE JSON OUTPUT
-# =============================================================================
 
-# Vendor gate for the security version minimums. Gate on the vendor alone, the
-# way cluster-audit-k8s.sh passes GPU_VENDOR unconditionally.
-#
-# This deliberately does NOT also require DRIVER_VERSION to be unknown. That
-# clause made the gate depend on the AMD driver promotion not existing on this
-# harness: porting the k8s reconciliation block here for AMD parity, which is a
-# natural next step, would silently flip an AMD cluster back to "nvidia" and
-# grade an amdgpu version against NVIDIA's driver minimums.
+# Gate security version minimums on vendor alone (matches cluster-audit-k8s.sh).
 SECURITY_GPU_VENDOR="nvidia"
 if [[ "${AMD_GPUS_PRESENT:-false}" == "true" ]]; then
     SECURITY_GPU_VENDOR="amd"
 fi
-# On Slurm on Kubernetes the exporter version exists only in its image tag,
-# which the port 9400 scan cannot read.
+# On Slurm on Kubernetes the exporter version exists only in its image tag.
 if [[ "$SECURITY_GPU_VENDOR" == "nvidia" ]]; then
     dcgm_exporter_from_kubectl slurm
 fi
@@ -3799,31 +3469,20 @@ SECURITY_VERSION_AUDIT_JSON=$(build_security_version_audit \
     "$SECURITY_RUNC_VERSION" "$SECURITY_DOCKER_VERSION" "$SECURITY_GPU_VENDOR" \
     "" "" "$SECURITY_CONTAINERD_VERSION")
 
-# Determine cluster name for file
 if [[ -n "$CUSTOM_NAME" ]]; then
     AUDIT_CLUSTER_NAME="$CUSTOM_NAME"
 else
     AUDIT_CLUSTER_NAME=$(echo "$CLUSTER_NAME" | sed 's/[^a-zA-Z0-9._-]/_/g' | cut -c1-64)
 fi
 
-# Build JSON
 AUDIT_TYPE="slurm"
 JSON_OUTPUT=$(build_audit_json)
-# Read every other host that a security verdict depends on. `cmax audit` and
-# `cmax audit security` both run this collector, so they grade one evidence set.
 merge_security_fleet slurm "$WORKER_CHECK_OUTPUT"
 
-# Output JSON
 if [[ "$JSON_ONLY" == "true" ]]; then
     echo "$JSON_OUTPUT" | jq .
 else
-    # Save to file
-    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    if [[ -n "$OUTPUT_DIR" ]]; then
-        RESULTS_DIR="$OUTPUT_DIR"
-    else
-        RESULTS_DIR="${SCRIPT_DIR}/audit-results"
-    fi
+    RESULTS_DIR="${OUTPUT_DIR:-${WORKLOAD_DIR}/audit-results}"
 
     mkdir -p "$RESULTS_DIR"
     OUTPUT_FILE="${RESULTS_DIR}/${AUDIT_TIMESTAMP_FILE}_${AUDIT_CLUSTER_NAME}.json"

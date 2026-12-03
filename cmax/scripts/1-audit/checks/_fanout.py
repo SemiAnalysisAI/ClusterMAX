@@ -1,13 +1,5 @@
 #!/usr/bin/env python3
-"""Provide shared support for node fan-out in audit checks.
-
-The Slurm helpers build a command that reads Python source from standard input
-and put labeled srun output back together. The Kubernetes helpers discover GPU
-nodes and apply a callable to each node. The check modules own subprocess
-execution, mechanisms for individual nodes, result aggregation, and error
-messages. This module stays pure so tests can validate each command and
-node-selection rule without a live cluster.
-"""
+"""Shared Slurm and Kubernetes node fan-out helpers for audit checks."""
 
 from __future__ import annotations
 
@@ -16,11 +8,9 @@ import os
 import re
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Callable, Mapping, Optional
+from typing import Any, Callable, Mapping
 
-# (node) -> (record | None, error | None). ``node`` is whatever k8s_gpu_nodes
-# produced; the caller's closure decides how to reach and check it.
-PerNode = Callable[[Any], "tuple[Optional[dict[str, Any]], Optional[str]]"]
+PerNode = Callable[[Any], tuple[dict[str, Any] | None, str | None]]
 MAX_K8S_FANOUT_WORKERS = 8
 
 
@@ -39,21 +29,7 @@ _SRUN_LABEL = re.compile(r"^ *(\d+): ?(.*)$")
 
 
 def join_srun_labeled_output(stdout: str) -> str:
-    """Undo srun's chunking of ``srun --label`` output, one line per task line.
-
-    Measured on Slurm 26.05 with 16 tasks: a 1120-byte JSON line arrived as a
-    1024-byte chunk, then another task's whole line, then the remaining 96
-    bytes, which lost both records. Each label line carries one chunk, so a
-    chunk of exactly SRUN_IO_CHUNK bytes continues on that task's next chunk;
-    anything shorter ends the task's line. A full chunk that already parses
-    as JSON ends the line too, so a line of exactly one chunk is not merged
-    into the next one.
-
-    Input with no labeled line (a k8s exec, a test stub, a single task
-    without --label) is returned unchanged. An unlabeled line beside labeled
-    ones is kept as its own line. SUNK prints one such line, "Job N: SUNK job
-    dashboard: <url>", before the task output.
-    """
+    """Reassemble 1024-byte `srun --label` stdout chunks into complete lines per task."""
     lines = [line for line in stdout.splitlines() if line.strip()]
     if not lines:
         return stdout
@@ -236,15 +212,7 @@ def slurm_gpus_per_node(
     env: Mapping[str, str] = os.environ,
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
 ) -> int | None:
-    """Return the GPUs every node of the current job holds, or None.
-
-    A job step only sees GPUs it requests. A step launched without ``--gres``
-    inside an allocation that holds every GPU, for example ``salloc
-    --exclusive``, sees no GPU at all, so nvidia-smi reports "No devices were
-    found". Checks that read GPUs must request the job's GPUs. With different
-    counts per node, the smallest one is used, so the step can start on every
-    node.
-    """
+    """Return the minimum GPU count per node in the current Slurm job, or None."""
     job_id = str(env.get("SLURM_JOB_ID") or "").strip()
     if not job_id:
         return None
@@ -281,13 +249,7 @@ def slurm_python_command(
     worker_args: list[str],
     gpus_per_node: int | None = None,
 ) -> list[str]:
-    """Build an srun command that does not require a shared checkout.
-
-    Slurm broadcasts standard input to each task. The caller supplies the
-    source through standard input, so no controller path reaches a compute node.
-    Checks that read GPUs pass ``gpus_per_node`` (see slurm_gpus_per_node) so
-    the step can see them.
-    """
+    """Build an srun command that reads Python worker source from stdin across nodes."""
     gres = [f"--gres=gpu:{gpus_per_node}"] if gpus_per_node and gpus_per_node > 0 else []
     # --label lets join_srun_labeled_output put each task's chunks back in
     # order. Without it, a record longer than one srun I/O chunk can arrive

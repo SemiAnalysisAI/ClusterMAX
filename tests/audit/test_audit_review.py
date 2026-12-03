@@ -127,28 +127,17 @@ class AuditCommandTests(unittest.TestCase):
         )
         self.assertEqual(result, "2: runc detail")
 
-    def test_empty_structured_audit_has_an_empty_summary(self) -> None:
-        result, _ = audit_review.execute_command(
-            "summary", self.artifacts, []
-        )
-
-        self.assertIn("No classifiable audit checks were found.", result)
-
-    def test_summary_hint_stays_in_the_saved_review(self) -> None:
-        result, _ = audit_review.execute_command(
-            "summary", self.artifacts, self.checks
-        )
-
+    def test_summary_variants(self) -> None:
+        result, _ = audit_review.execute_command("summary", self.artifacts, self.checks)
         self.assertIn("run 'cmax audit review -vv'", result)
         self.assertNotIn("run 'cmax audit -vv'", result)
 
-    def test_raw_only_audit_summary_reports_missing_values(self) -> None:
-        raw_only = audit_review.AuditArtifacts(None, self.artifacts.raw)
-        result, _ = audit_review.execute_command("summary", raw_only, [])
+        empty, _ = audit_review.execute_command("summary", self.artifacts, [])
+        self.assertIn("No classifiable audit checks were found.", empty)
 
-        self.assertEqual(
-            result, "Structured audit values are unavailable. Use 'raw'."
-        )
+        raw_only = audit_review.AuditArtifacts(None, self.artifacts.raw)
+        missing, _ = audit_review.execute_command("summary", raw_only, [])
+        self.assertEqual(missing, "Structured audit values are unavailable. Use 'raw'.")
 
     def test_scripted_commands_do_not_start_the_prompt(self) -> None:
         output = io.StringIO()
@@ -162,34 +151,19 @@ class AuditCommandTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("values:", output.getvalue())
 
-    def test_vvv_prints_remediation_without_the_raw_log(self) -> None:
+    def test_vvv_output_for_structured_and_raw_only_audits(self) -> None:
         output = io.StringIO()
-        rc = audit_review.run(
-            self.artifacts,
-            RUNTIME_ROOT,
-            verbosity=3,
-            interactive=False,
-            output=output,
-        )
-
+        rc = audit_review.run(self.artifacts, RUNTIME_ROOT, verbosity=3, interactive=False, output=output)
         self.assertEqual(rc, 0)
         self.assertIn("Recommendation:", output.getvalue())
         self.assertNotIn("runc detail", output.getvalue())
         self.assertNotIn("-vvv", output.getvalue())
 
-    def test_vvv_prints_a_raw_only_audit(self) -> None:
-        output = io.StringIO()
+        raw_output = io.StringIO()
         raw_only = audit_review.AuditArtifacts(None, self.artifacts.raw)
-        rc = audit_review.run(
-            raw_only,
-            RUNTIME_ROOT,
-            verbosity=3,
-            interactive=False,
-            output=output,
-        )
-
+        rc = audit_review.run(raw_only, RUNTIME_ROOT, verbosity=3, interactive=False, output=raw_output)
         self.assertEqual(rc, 0)
-        self.assertIn("runc detail", output.getvalue())
+        self.assertIn("runc detail", raw_output.getvalue())
 
 
 class AuditReviewCliTests(unittest.TestCase):

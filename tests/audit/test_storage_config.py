@@ -2,25 +2,22 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
 from unittest import mock
 
-CHECK_PATH = (
-    Path(__file__).resolve().parents[2]
-    / "cmax" / "scripts" / "1-audit" / "checks" / "system" / "storage_config.py"
+import bashtest
+
+AUDIT_SCRIPTS = Path(__file__).resolve().parents[2] / "cmax" / "scripts" / "1-audit"
+storage = bashtest.load_python_script(
+    AUDIT_SCRIPTS / "checks" / "system" / "storage_config.py", "storage_config_under_test"
 )
-spec = importlib.util.spec_from_file_location("storage_config_under_test", CHECK_PATH)
-assert spec and spec.loader
-storage = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(storage)
+audit_findings = bashtest.load_python_script(AUDIT_SCRIPTS / "audit_findings.py", "audit_findings")
 
 DF = """Filesystem     Type  Size  Used Avail Use% Mounted on
 /dev/nvme0n1p1 ext4  100G   50G   50G  50% /
@@ -35,9 +32,6 @@ def report(host: str, *, home_pct: int = 40, scratch: str = "mgs@tcp:/fs lustre 
 
 class StorageConfigTests(unittest.TestCase):
     def assert_error_is_visible_in_finding(self, payload: dict, expected: str) -> None:
-        sys.path.insert(0, str(CHECK_PATH.parents[2]))
-        import audit_findings
-
         findings = audit_findings.detect_findings({"audit_data": {"storage_config": payload}})
         finding, = [f for f in findings if f.key == "storage_config.status"]
         self.assertIn(expected, finding.detected)
@@ -241,7 +235,3 @@ class StorageConfigTests(unittest.TestCase):
         self.assertIsNone(report["error"])
         self.assertEqual(report["df"][0]["fstype"], "ext4")
         self.assertIn("\ufffd", report["df"][0]["target"])
-
-
-if __name__ == "__main__":
-    unittest.main()

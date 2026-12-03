@@ -16,19 +16,21 @@ def facts(**values) -> host_role.HostFacts:
     return host_role.HostFacts(**values)
 
 
-def answers(*values: str):
+def answers(*values):
     remaining = iter(values)
     prompts: list[str] = []
 
     def read(prompt: str) -> str:
         prompts.append(prompt)
-        return next(remaining)
+        value = next(remaining)
+        if isinstance(value, BaseException):
+            raise value
+        return value
 
     read.prompts = prompts
     return read
 
 
-# Each case copies the signals of one host type seen in collected audit logs.
 ROLE_CASES = {
     "slurm login node": (facts(commands=SLURM_CLIENT), host_role.SLURM_LOGIN),
     "slurm login node inside salloc": (
@@ -204,6 +206,9 @@ def test_controller_lookup_is_skipped_when_slurmd_is_visible() -> None:
 
 
 COMPUTE = host_role.HostRole(host_role.SLURM_COMPUTE, ("slurmd is running",))
+LOGIN_POD = host_role.HostRole(
+    host_role.SLURM_LOGIN, ("scontrol is in PATH",), ("Kubernetes pod", "container")
+)
 STANDALONE = security.SecurityTarget("standalone", "bare-metal", False)
 EXPLICIT_STANDALONE = security.SecurityTarget("standalone", "bare-metal", True)
 
@@ -243,73 +248,179 @@ def test_standalone_on_a_compute_node_stops_without_a_terminal() -> None:
     assert "pass the target flag, --run-here, or --yes" in str(error.value)
 
 
-def test_yes_accepts_the_mismatch_without_a_terminal() -> None:
-    output = io.StringIO()
-    with mock.patch.object(security, "local_environment", return_value="bare-metal"):
-        selected = target_selection.prepare_audit_target(
-            STANDALONE,
-            command="cmax audit --standalone",
-            assume_yes=True,
-            stream=output,
-            environ={},
-            interactive=False,
-            host_role=COMPUTE,
-        )
-    assert selected == STANDALONE
-    assert "Host role check: accepted with --yes" in output.getvalue()
-
-
-def test_run_here_overrides_the_guard() -> None:
-    selected, text = prepare(run_here=True)
-
-    assert selected == STANDALONE
-    assert "Host role check: accepted with --run-here" in text
-
-
-def test_explicit_target_warns_and_runs() -> None:
-    selected, text = prepare(target=EXPLICIT_STANDALONE)
-
-    assert selected == EXPLICIT_STANDALONE
-    assert "This host looks like a Slurm compute node" in text
-    assert "Host role check: accepted with the target flag" in text
+@pytest.mark.parametrize(
+    ("target", "kwargs", "phrase"),
+    [
+        (STANDALONE, {"assume_yes": True, "interactive": False}, "Host role check: accepted with --yes"),
+        (STANDALONE, {"assume_yes": True, "interactive": True}, "Host role check: accepted with --yes"),
+        (STANDALONE, {"run_here": True, "interactive": False}, "Host role check: accepted with --run-here"),
+        (EXPLICIT_STANDALONE, {"interactive": False}, "Host role check: accepted with the target flag"),
+    ],
+)
+def test_host_role_mismatch_overrides(target, kwargs, phrase: str) -> None:
+    reader = answers()
+    selected, text = prepare(target=target, reader=reader, **kwargs)
+    assert selected == target
+    assert phrase in text
+    assert reader.prompts == []
 
 
 def test_explicit_target_skips_the_mismatch_menu_in_a_terminal() -> None:
     reader = answers("y")
-
     selected, text = prepare(target=EXPLICIT_STANDALONE, interactive=True, reader=reader)
-
     assert selected == EXPLICIT_STANDALONE
     assert len(reader.prompts) == 1
     assert reader.prompts[0].startswith("Run this audit?")
     assert "Host role check: accepted with the target flag" in text
 
 
-def test_interactive_run_asks_twice() -> None:
-    reader = answers("c", "y")
-
+def test_interactive_run_asks_twice_and_ignores_unknown_answers() -> None:
+    reader = answers("y", "invalid", "c", "y")
     selected, _text = prepare(interactive=True, reader=reader)
-
     assert selected == STANDALONE
-    assert reader.prompts == [
+    assert reader.prompts[-2:] == [
         "Host role mismatch: [Enter] cancel, [c] continue here, [r] detection looks wrong: ",
         "Run a standalone audit on this compute node anyway? [y/N]: ",
     ]
+    assert len(reader.prompts) == 4
 
 
-def test_interactive_second_confirmation_defaults_to_no() -> None:
+@pytest.mark.parametrize("values", [("",), ("c", ""), ("c", "n"), (EOFError(),), ("c", KeyboardInterrupt())])
+def test_interactive_guard_cancels_without_running(values) -> None:
     with pytest.raises(target_selection.TargetSelectionCancelled):
-        prepare(interactive=True, reader=answers("c", ""))
+        prepare(interactive=True, reader=answers(*values))
 
 
-def test_interactive_yes_skips_the_mismatch_questions() -> None:
-    reader = answers()
+def test_report_preview_is_a_local_allowlist_and_does_not_confirm() -> None:
+    output = io.StringIO()
+    role = host_role.HostRole(
+        host_role.SLURM_COMPUTE,
+        ("slurmd is running", "SLURMD_NODENAME=private-host", "token=secret"),
+        ("Kubernetes pod", "private-cluster"),
+    )
+    host_role.report_preview("standalone", role, stream=output)
+    report = output.getvalue()
+    assert "slurmd is running" in report
+    assert "private-host" not in report
+    assert "private-cluster" not in report
+    assert "secret" not in report
+    assert "nothing has been uploaded" in report
+    assert host_role.ISSUE_URL in report
 
-    selected, text = prepare(interactive=True, reader=reader, assume_yes=True)
+    ask = answers("r", "")
+    with mock.patch.object(host_role.subprocess, "run") as run:
+        with pytest.raises(target_selection.TargetSelectionCancelled):
+            prepare(interactive=True, reader=ask)
+    run.assert_not_called()
+    assert len(ask.prompts) == 2
 
-    assert selected == STANDALONE
-    assert reader.prompts == []
-    assert "Host role check: accepted with --yes" in text
+
+def test_mixed_cluster_preflight_behavior() -> None:
+    # Unreachable K8s leaves Slurm as the only interface (both non-interactive and interactive).
+    with mock.patch.object(target_selection, "_slurm_details", return_value=()), mock.patch.object(
+        target_selection, "_kubernetes_details", side_effect=target_selection.TargetSelectionError("unreachable")
+    ):
+        selected, text = prepare(security.SecurityTarget("slurm", "slurm"), role=LOGIN_POD, interactive=False)
+        assert selected.harness == "slurm"
+        assert "only reachable interface" in text
+        ask = answers("y")
+        prepare(security.SecurityTarget("slurm", "slurm"), role=LOGIN_POD, interactive=True, reader=ask)
+        assert len(ask.prompts) == 1
+
+    # Explicit interface does not probe the other scheduler.
+    with mock.patch.object(target_selection, "_slurm_details", return_value=()), mock.patch.object(
+        target_selection, "_kubernetes_details"
+    ) as kubernetes:
+        prepare(security.SecurityTarget("slurm", "slurm", True), role=LOGIN_POD, interactive=False)
+    kubernetes.assert_not_called()
+
+    # Non-interactive mixed cluster without --yes refuses.
+    with mock.patch.object(target_selection, "_slurm_details", return_value=()), mock.patch.object(
+        target_selection, "_kubernetes_details", return_value=()
+    ):
+        with pytest.raises(target_selection.TargetSelectionError, match="Select --slurm or --k8s"):
+            prepare(security.SecurityTarget("slurm", "slurm"), role=LOGIN_POD, interactive=False)
+
+    # Mixed compute pod still asks double confirmation after interface choice.
+    compute_pod = host_role.HostRole(COMPUTE.kind, COMPUTE.evidence, ("Kubernetes pod",))
+    ask = answers("s", "c", "y")
+    with mock.patch.object(target_selection, "_slurm_details", return_value=()), mock.patch.object(
+        target_selection, "_kubernetes_details", return_value=()
+    ):
+        prepare(security.SecurityTarget("slurm", "slurm"), role=compute_pod, interactive=True, reader=ask)
+    assert len(ask.prompts) == 3
+
+
+@pytest.mark.parametrize("answer,harness", [("s", "slurm"), ("k", "k8s")])
+def test_mixed_cluster_asks_for_interface_and_shows_context(answer: str, harness: str) -> None:
+    with mock.patch.object(target_selection, "_slurm_details", return_value=()), mock.patch.object(
+        target_selection, "_kubernetes_details", return_value=()
+    ):
+        selected, text = prepare(
+            security.SecurityTarget("slurm", "slurm"), role=LOGIN_POD, interactive=True, reader=answers(answer, "y")
+        )
+    assert selected.harness == harness
+    assert selected.explicit
+    assert "Both Slurm and Kubernetes are reachable" in text
+    assert "Host role: Slurm login node" in text
+    assert "Runtime context: Kubernetes pod, container" in text
+
+
+@pytest.mark.parametrize("answer", ["", EOFError(), KeyboardInterrupt()])
+def test_mixed_cluster_can_cancel(answer) -> None:
+    with mock.patch.object(target_selection, "_slurm_details", return_value=()), mock.patch.object(
+        target_selection, "_kubernetes_details", return_value=()
+    ), pytest.raises(target_selection.TargetSelectionCancelled):
+        prepare(security.SecurityTarget("slurm", "slurm"), role=LOGIN_POD, interactive=True, reader=answers(answer))
+
+
+@pytest.mark.parametrize(
+    ("interactive", "harness", "role"),
+    [
+        (False, "slurm", LOGIN_POD),
+        (True, "slurm", LOGIN_POD),
+        (False, "k8s", LOGIN_POD),
+        (True, "k8s", LOGIN_POD),
+        (False, "slurm", host_role.HostRole(COMPUTE.kind, COMPUTE.evidence, ("Kubernetes pod",))),
+    ],
+)
+def test_yes_keeps_auto_detected_interface_on_mixed_cluster(interactive: bool, harness: str, role) -> None:
+    ask = answers()
+    with mock.patch.object(target_selection, "_slurm_details", return_value=()), mock.patch.object(
+        target_selection, "_kubernetes_details", return_value=()
+    ):
+        selected, text = prepare(
+            security.SecurityTarget(harness, harness), role=role,
+            interactive=interactive, assume_yes=True, reader=ask,
+        )
+    assert selected.harness == harness
+    assert ask.prompts == []
+    assert f"auto-detected {harness}, accepted with --yes" in text
+
+
+def test_runtime_context_classification() -> None:
+    role = host_role.classify(host_role.HostFacts(
+        environ={"SLURMD_NODENAME": "private-host", "KUBERNETES_SERVICE_HOST": "private-ip"},
+        processes=frozenset({"slurmd"}), paths=frozenset({"/.dockerenv"}),
+    ))
+    assert role.kind == host_role.SLURM_COMPUTE
+    assert role.context == ("Kubernetes pod", "container")
+    assert "private-host" not in role.summary
+
+    # Service account mount marks a pod even without KUBERNETES_SERVICE_HOST.
+    pod_facts = host_role.collect(
+        {}, which=lambda name: f"/usr/bin/{name}" if name == "sbatch" else None,
+        exists=lambda path: path in host_role.POD_PATHS, processes=(),
+    )
+    pod_role = host_role.classify(pod_facts)
+    assert pod_role.kind == host_role.SLURM_LOGIN
+    assert pod_role.context == ("Kubernetes pod",)
+    assert host_role.may_have_both_interfaces(pod_role)
+
+    container_role = host_role.classify(host_role.HostFacts(
+        environ={}, processes=frozenset(), paths=frozenset({"/.dockerenv"}),
+    ))
+    assert container_role.context == ("container",)
 
 
 def test_slurm_audit_from_a_compute_node_is_guarded() -> None:
@@ -373,17 +484,21 @@ def test_auto_detected_host_type_has_no_mismatch_warning() -> None:
     assert "Warning" not in details
 
 
-def test_cli_passes_run_here() -> None:
+@pytest.mark.parametrize("flag", ["--run-here", "--allow-cluster-node"])
+def test_cli_passes_run_here(flag: str, capsys) -> None:
     target = security.SecurityTarget("standalone", "bare-metal", True)
     with mock.patch.object(security, "detect_target", return_value=target), mock.patch.object(
         target_selection, "prepare_target", return_value=target
     ) as prepared, mock.patch("cmax.audit_runner.run", return_value=0):
-        result = cli.main(
-            ["--repo", "/runtime", "audit", "--standalone", "--run-here"]
-        )
-
+        result = cli.main(["--repo", "/runtime", "audit", "--standalone", flag])
     assert result == 0
     assert prepared.call_args.kwargs["run_here"] is True
+    if flag == "--allow-cluster-node":
+        with pytest.raises(SystemExit):
+            cli.main(["audit", "--help"])
+        text = capsys.readouterr().out
+        assert "--run-here" in text
+        assert "--allow-cluster-node" not in text
 
 
 @pytest.mark.parametrize(
@@ -452,29 +567,11 @@ def test_slinky_roles_and_guards(case: str) -> None:
         assert (host_role.guard(harness, role) is not None) is expected_guard
 
 
-# The guard applies to every cmax command, not only the audit.
-
-
-def test_old_option_name_sets_run_here(capsys) -> None:
-    target = security.SecurityTarget("standalone", "bare-metal", False)
-    with mock.patch.object(security, "detect_target", return_value=target), mock.patch.object(
-        target_selection, "prepare_target", return_value=target
-    ) as prepared, mock.patch("cmax.audit_runner.run", return_value=0):
-        assert cli.main(["--repo", "/runtime", "audit", "--allow-cluster-node"]) == 0
-    assert prepared.call_args.kwargs["run_here"] is True
-
-    with pytest.raises(SystemExit):
-        cli.main(["audit", "--help"])
-    text = capsys.readouterr().out
-    assert "--run-here" in text
-    assert "--allow-cluster-node" not in text
-
-
 def test_every_cli_command_has_the_host_role_guard() -> None:
     assert cli.host_role_unguarded_commands(cli.build_parser()) == []
 
 
-def test_a_new_command_without_the_guard_is_reported() -> None:
+def test_unguarded_command_and_stale_exemption_are_reported() -> None:
     parser = cli.build_parser()
     commands = next(
         action for action in parser._actions
@@ -486,15 +583,12 @@ def test_a_new_command_without_the_guard_is_reported() -> None:
 
     assert cli.host_role_unguarded_commands(parser) == ["cmax bench"]
     assert guarded.parse_args([]).host_role_noun == "burn-in"
-
-
-def test_a_stale_exemption_is_reported() -> None:
     with mock.patch.object(
         cli, "HOST_ROLE_EXEMPT_COMMANDS", cli.HOST_ROLE_EXEMPT_COMMANDS | {"cmax gone"}
     ):
-        unguarded = cli.host_role_unguarded_commands(cli.build_parser())
-
-    assert unguarded == ["cmax gone (exempt, but no such command)"]
+        assert cli.host_role_unguarded_commands(cli.build_parser()) == [
+            "cmax gone (exempt, but no such command)"
+        ]
 
 
 def test_target_flags_match_the_cli() -> None:

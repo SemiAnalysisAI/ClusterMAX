@@ -1,28 +1,4 @@
-"""Discover the observability backends a tenant can reach, without configuration.
-
-Finds candidate metrics/dashboard backends for `cmax.obs_check` from evidence
-already on the machine, so `CLUSTERMAX_OBS_TARGETS` is optional, and names the
-platform behind each one.
-
-Three vantages, in descending order of confidence:
-
-1. **Audit evidence** - the monitoring-stack block of `audit.values.json`
-   (`healthChecks.monitoringStack`), which the Slurm and standalone collectors
-   fill from listening sockets, systemd units, and process names.
-2. **Node-local sockets and processes** - `ss -tln` (or `netstat -tln`) plus
-   `ps -eo comm=` on this host. A backend that listens on this node is reachable
-   from this node, which is exactly the tenant vantage the check cares about.
-3. **Kubernetes Services** - `kubectl get svc -A`, matched by name against the
-   known backend families and resolved to in-cluster DNS.
-
-Only QUERY endpoints become targets. A per-node exporter (`node-exporter`,
-`dcgm-exporter`) publishes its own host's metrics and answers no tenancy
-question, so its port is recorded as platform evidence and never checked.
-
-Discovery is read-only: it reads local files and runs read-only `ss` / `ps` /
-`kubectl get` commands. It never opens a socket to a backend; the caller
-(`cmax.obs_check`) owns every network request and its budget.
-"""
+"""Read-only discovery of reachable observability query backends from audit evidence, local sockets/processes, and Kubernetes Services."""
 
 from __future__ import annotations
 
@@ -54,12 +30,7 @@ EXPORTER_PORTS: dict[int, str] = {
     9400: "dcgm-exporter",
 }
 
-# Process `comm` names that identify a backend. Matched exactly first, then by
-# prefix plus a BUILD SUFFIX only, because the VictoriaMetrics binaries carry one
-# (`victoria-metrics-prod`, `vmselect-prod`). A bare prefix match is wrong:
-# `ps -eo comm=` truncates to 15 characters, so `prometheus-node-exporter`
-# arrives as `prometheus-node` and would otherwise read as a Prometheus server
-# and invent a query target on a node that only runs an exporter.
+# Matched exactly first, then by prefix + build suffix (avoids matching truncated `prometheus-node-exporter`).
 PROCESS_PLATFORMS: dict[str, str] = {
     "prometheus": "prometheus",
     "grafana": "grafana",
@@ -71,8 +42,7 @@ PROCESS_PLATFORMS: dict[str, str] = {
     "cortex": "cortex",
 }
 
-# Query-component names, not Helm release prefixes. An embedded "prometheus"
-# token can name an entire chart whose other Services are only scrape targets.
+# Query-component names only (excludes generic Helm release prefixes).
 SERVICE_NAME_PLATFORMS: tuple[tuple[str, str], ...] = (
     (r"(?:^|-)vmselect(?:-(?:cluster|server))?$", "vmselect"),
     (r"(?:^|-)vmsingle(?:-(?:cluster|server))?$", "victoriametrics"),
@@ -84,13 +54,7 @@ SERVICE_NAME_PLATFORMS: tuple[tuple[str, str], ...] = (
     (r"(?:^|-)prometheus(?:-(?:operated|server|k8s))?$", "prometheus"),
 )
 
-# Service name substrings that mean "not a query endpoint", checked BEFORE the
-# include list. A Service named `kube-prom-prometheus-node-exporter` or
-# `grafana-agent` contains an include token but serves no query API, so checking
-# it spends the request budget and reports the wrong product. The socket and
-# process vantages already exclude these; this keeps the Kubernetes vantage in
-# step. `-operator` uses a leading hyphen so `prometheus-operated`, which IS the
-# real Prometheus Service, still matches.
+# Checked before SERVICE_NAME_PLATFORMS; leading hyphen on `-operator` preserves `prometheus-operated`.
 SERVICE_NAME_EXCLUDE: tuple[str, ...] = (
     "exporter",
     "-agent",

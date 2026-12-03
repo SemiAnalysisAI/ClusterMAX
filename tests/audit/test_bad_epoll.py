@@ -1,6 +1,5 @@
-"""Offline Bad Epoll checks: no cluster contact and no exploit execution."""
+"""Offline Bad Epoll and Fragnesia checks."""
 
-import importlib.util
 import json
 from pathlib import Path
 import shlex
@@ -10,18 +9,17 @@ import sys
 import pytest
 
 from cmax import audit_report, security
+from cmax.audit_profiles import profile_includes
 
 WORKLOAD = Path(__file__).resolve().parents[2] / "cmax/scripts/1-audit"
 sys.path.insert(0, str(WORKLOAD))
-spec = importlib.util.spec_from_file_location("bad_epoll", WORKLOAD / "bad_epoll.py")
-bad_epoll = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(bad_epoll)
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bashtest
 
+bad_epoll = bashtest.load_python_script(WORKLOAD / "bad_epoll.py", "bad_epoll")
+
 
 def table():
-    # Frozen fixtures, deliberately independent of daily minimum refreshes.
     doc = {"schemaVersion": 2, "components": {
         component: {"packages": {"linuxBadEpoll": {
             "cve": "CVE-2026-46242", "package": package,
@@ -40,7 +38,8 @@ def table():
                                   ("linuxFragnesiaNvidia617", "linux-nvidia-6.17", "6.17.0-1021.21")):
         doc["components"]["ubuntuNoble"]["packages"][name] = {
             "cve": "CVE-2026-46300", "package": package, "fixed": fixed, "status": "released",
-            "relatedCves": ["CVE-2026-43284", "CVE-2026-43500"]}
+            "relatedCves": ["CVE-2026-43284", "CVE-2026-43500"],
+        }
     doc["components"]["ubuntuResolute"] = {"packages": {
         "linuxBadEpoll": {
             "cve": "CVE-2026-46242", "package": "linux",
@@ -68,6 +67,25 @@ def facts(abi=137, release="24.04", upload=None):
     )
 
 
+def resolute_facts(abi=28, upload=None, flavor="generic"):
+    version = f"7.0.0-{abi}.{upload or abi}"
+    return dict(
+        os_id="ubuntu", release="26.04", running=f"7.0.0-{abi}-{flavor}",
+        signature=f"Ubuntu {version}-{flavor} 7.0.14",
+        package=f"ii |linux-signed|{version}", livepatch="none",
+    )
+
+
+def nvidia_facts(abi=1031, upload=31, flavor="nvidia-64k", signed=True):
+    version = f"6.17.0-{abi}.{upload}"
+    source = "linux-signed-nvidia-6.17" if signed else "linux-nvidia-6.17"
+    return dict(
+        os_id="ubuntu", release="24.04", running=f"6.17.0-{abi}-{flavor}",
+        signature=f"Ubuntu {version}-{flavor} 6.17.13",
+        package=f"hi |{source}|{version}", livepatch="none",
+    )
+
+
 @pytest.fixture(autouse=True)
 def minimums(tmp_path, monkeypatch):
     path = tmp_path / "minimums.json"
@@ -78,25 +96,13 @@ def minimums(tmp_path, monkeypatch):
     bad_epoll.minimum_versions._CACHE = None
 
 
-@pytest.mark.parametrize("abi,expected", [
-    (117, "fail"), (124, "fail"), (136, "fail"), (137, "pass"), (138, "pass"),
+@pytest.mark.parametrize("release,abi,expected", [
+    ("24.04", 117, "fail"), ("24.04", 124, "fail"), ("24.04", 136, "fail"),
+    ("24.04", 137, "pass"), ("24.04", 138, "pass"),
+    ("22.04", 137, "fail"), ("22.04", 138, "pass"), ("22.04", 139, "pass"),
 ])
-def test_noble_boundaries(abi, expected):
-    assert bad_epoll.evaluate(**facts(abi))["status"] == expected
-
-
-@pytest.mark.parametrize("abi,expected", [(137, "fail"), (138, "pass"), (139, "pass")])
-def test_jammy_hwe_uses_its_own_minimum(abi, expected):
-    assert bad_epoll.evaluate(**facts(abi, "22.04"))["status"] == expected
-
-
-def resolute_facts(abi=28, upload=None, flavor="generic"):
-    version = f"7.0.0-{abi}.{upload or abi}"
-    return dict(
-        os_id="ubuntu", release="26.04", running=f"7.0.0-{abi}-{flavor}",
-        signature=f"Ubuntu {version}-{flavor} 7.0.14",
-        package=f"ii |linux-signed|{version}", livepatch="none",
-    )
+def test_ubuntu_ga_and_hwe_boundaries(release, abi, expected):
+    assert bad_epoll.evaluate(**facts(abi, release))["status"] == expected
 
 
 @pytest.mark.parametrize("abi,upload,expected", [
@@ -119,25 +125,15 @@ def test_resolute_fragnesia_boundaries(abi, expected):
 
 
 @pytest.mark.parametrize("change", [
-    {"release": "24.04"},                       # a 7.0 kernel is not a Noble GA kernel
-    {"running": "7.0.0-38-nvidia"},             # no Resolute NVIDIA mapping
+    {"release": "24.04"},
+    {"running": "7.0.0-38-nvidia"},
     {"package": "ii |linux-signed-hwe-7.0|7.0.0-38.38"},
-    {"package": "ii |linux-signed|7.0.0-37.37"},  # not the running image
+    {"package": "ii |linux-signed|7.0.0-37.37"},
     {"signature": "Ubuntu 7.0.0-38.38-generic"},
     {"livepatch": "active"},
 ])
 def test_resolute_needs_exact_running_package_evidence(change):
     assert bad_epoll.evaluate(**{**resolute_facts(38), **change})["status"] == "unknown"
-
-
-def nvidia_facts(abi=1031, upload=31, flavor="nvidia-64k", signed=True):
-    version = f"6.17.0-{abi}.{upload}"
-    source = "linux-signed-nvidia-6.17" if signed else "linux-nvidia-6.17"
-    return dict(
-        os_id="ubuntu", release="24.04", running=f"6.17.0-{abi}-{flavor}",
-        signature=f"Ubuntu {version}-{flavor} 6.17.13",
-        package=f"hi |{source}|{version}", livepatch="none",
-    )
 
 
 @pytest.mark.parametrize("abi,upload,expected", [
@@ -240,13 +236,11 @@ def test_full_and_security_report_share_one_result(state, expected):
     record = bad_epoll.evaluate(**facts())
     record["status"] = state
     values = {"audit_data": {"security": {"badEpoll": record}}}
-    root = security.find_runtime_root()
-    checks = audit_report.evaluate(values, root)
+    checks = audit_report.evaluate(values, security.find_runtime_root())
     matches = [check for check in checks if check.key == "security.badEpoll.status"]
     assert len(matches) == 1
     assert matches[0].status.upper() == expected
     assert "CVE-2026-46242" in matches[0].observed
-    from cmax.audit_profiles import profile_includes
     assert profile_includes("security", "security.badEpoll.status")
     legacy = next(c for c in security.evaluate_security(values) if c.id == "bad-epoll")
     assert legacy.status == {
@@ -287,7 +281,6 @@ def test_real_collector_argument_wiring(collector):
         )
         output = 'printf "{%s \\"end\\":null}" "$SECURITY_ADVISORY_JSON"'
     elif collector == "security":
-        # The per-host grade in the fleet stage that every collector runs.
         call = 'host_out=""\njanus=false\n' + bashtest.extract_block(
             WORKLOAD / "security-fleet.sh",
             "advisories=$(printf",
@@ -303,8 +296,10 @@ def test_real_collector_argument_wiring(collector):
         output = 'printf "{%s \\"end\\":null}" "$security_advisory_json"'
     setup = "\n".join(f"{key}={shlex.quote(value)}" for key, value in worker.items())
     setup += '\njanuscape_exposed_json=false\nHP_JANUSCAPE_EXPOSED_JSON=false\nJANUSCAPE_EXPOSED_JSON=false\n'
-    command = f'source "{WORKLOAD}/audit-common.sh"\n{setup}\n{call}\n{output}'
-    run = subprocess.run(["bash", "-c", command], text=True, capture_output=True)
+    run = subprocess.run(
+        ["bash", "-c", f'source "{WORKLOAD}/audit-common.sh"\n{setup}\n{call}\n{output}'],
+        text=True, capture_output=True,
+    )
     assert run.returncode == 0, run.stderr
     record = json.loads(run.stdout)["badEpoll"]
     assert record["status"] == "fail"
@@ -354,17 +349,29 @@ def test_missing_grader_produces_unknown(tmp_path):
     assert json.loads(run.stdout)["badEpoll"]["status"] == "unknown"
 
 
-# Fragnesia advisory built by the shared collector helper.
-def fragnesia_advisory(running: str, os_id: str = "ubuntu", release: str = "24.04",
-             host_status: str = "not-applicable") -> dict:
-    script = f"""
-source "{WORKLOAD / 'audit-common.sh'}"
-build_security_advisory_json --bad-epoll-os {os_id} --bad-epoll-release {release} \\
-    --bad-epoll-running {running} --fragnesia-status {host_status} \\
-    --fragnesia-compared-abi 124
-"""
+def _run_advisory(args: str) -> dict:
+    script = f'source "{WORKLOAD / "audit-common.sh"}"\nbuild_security_advisory_json {args}\n'
     run = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True)
     return json.loads("{" + run.stdout.strip().rstrip(",") + "}")["fragnesia"]
+
+
+def fragnesia_advisory(running: str, os_id: str = "ubuntu", release: str = "24.04",
+                       host_status: str = "not-applicable") -> dict:
+    return _run_advisory(
+        f"--bad-epoll-os {os_id} --bad-epoll-release {release} "
+        f"--bad-epoll-running {running} --fragnesia-status {host_status} --fragnesia-compared-abi 124"
+    )
+
+
+def fragnesia_graded(running: str, version: str, source: str, release: str = "24.04",
+                     livepatch: str = "none") -> dict:
+    flavor = running.split("-", 2)[2]
+    return _run_advisory(
+        f"--bad-epoll-os ubuntu --bad-epoll-release {release} "
+        f"--bad-epoll-running {running} --fragnesia-status not-applicable "
+        f"--bad-epoll-signature 'Ubuntu {version}-{flavor} 6.0' "
+        f"--bad-epoll-package 'ii|{source}|{version}' --bad-epoll-livepatch {livepatch}"
+    )
 
 
 @pytest.mark.parametrize("running, os_id, release", [
@@ -393,20 +400,6 @@ def test_noble_generic_keeps_the_host_check_grade(running, host_status):
         assert frag["status"] == host_status
 
 
-def fragnesia_graded(running: str, version: str, source: str, release: str = "24.04",
-           livepatch: str = "none") -> dict:
-    flavor = running.split("-", 2)[2]
-    script = f"""
-source "{WORKLOAD / 'audit-common.sh'}"
-build_security_advisory_json --bad-epoll-os ubuntu --bad-epoll-release {release} \\
-    --bad-epoll-running {running} --fragnesia-status not-applicable \\
-    --bad-epoll-signature 'Ubuntu {version}-{flavor} 6.0' \\
-    --bad-epoll-package 'ii|{source}|{version}' --bad-epoll-livepatch {livepatch}
-"""
-    run = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True)
-    return json.loads("{" + run.stdout.strip().rstrip(",") + "}")["fragnesia"]
-
-
 @pytest.mark.parametrize("running, version, source, release, expected", [
     ("6.17.0-1021-nvidia-64k", "6.17.0-1021.21", "linux-nvidia-6.17", "24.04", "pass"),
     ("6.17.0-1031-nvidia", "6.17.0-1031.31", "linux-signed-nvidia-6.17", "24.04", "pass"),
@@ -416,8 +409,7 @@ build_security_advisory_json --bad-epoll-os ubuntu --bad-epoll-release {release}
     ("6.8.0-124-generic", "6.8.0-124.124", "linux", "24.04", "pass"),
     ("6.8.0-123-generic", "6.8.0-123.123", "linux", "24.04", "fail"),
 ])
-def test_fragnesia_package_grading(
-        running, version, source, release, expected):
+def test_fragnesia_package_grading(running, version, source, release, expected):
     frag = fragnesia_graded(running, version, source, release)
     assert frag["status"] == expected
     assert frag["kernelEvidence"]["status"] in {"pass", "fail"}
@@ -425,8 +417,8 @@ def test_fragnesia_package_grading(
 
 
 @pytest.mark.parametrize("args", [
-    ("6.17.0-1031-nvidia", "6.17.0-1031.31", "linux"),  # package for another kernel line
-    ("7.0.0-22-generic", "7.0.0-22.22", "linux", "26.04", "enabled"),  # active livepatch
+    ("6.17.0-1031-nvidia", "6.17.0-1031.31", "linux"),
+    ("7.0.0-22-generic", "7.0.0-22.22", "linux", "26.04", "enabled"),
 ])
 def test_fragnesia_without_exact_package_evidence_is_unknown(args):
     assert fragnesia_graded(*args)["status"] == "unknown"

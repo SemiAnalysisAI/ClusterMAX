@@ -1,9 +1,4 @@
-"""Unit tests for observability-backend auto-discovery.
-
-Every vantage is injected, so these tests exercise the real decision path that
-`cmax audit security` takes on a cluster: which endpoints become check targets,
-which platforms get reported, and which evidence is deliberately not checked.
-"""
+"""Unit tests for observability-backend auto-discovery."""
 
 from __future__ import annotations
 
@@ -38,26 +33,23 @@ class SocketDiscoveryTests(unittest.TestCase):
                     f"tcp6 0 0 {address} :::* LISTEN"
                 )
                 self.assertEqual([e.url for e in endpoints], [expected])
+
     def test_socket_discovery_separates_query_targets_from_exporter_platforms(self) -> None:
         endpoints = obs_discovery.endpoints_from_sockets(SS_OUTPUT)
         self.assertEqual(
-            [endpoint.url for endpoint in endpoints],
+            [e.url for e in endpoints],
             ["http://127.0.0.1:9090", "http://127.0.0.1:3000"],
         )
-        self.assertEqual({endpoint.platform for endpoint in endpoints}, {"prometheus", "grafana"})
+        self.assertEqual({e.platform for e in endpoints}, {"prometheus", "grafana"})
         platforms = obs_discovery.platforms_from_sockets(SS_OUTPUT)
         self.assertIn("dcgm-exporter", platforms)
         self.assertIn("node-exporter", platforms)
 
-
-    def test_bare_address_lines_parse(self) -> None:
-        endpoints = obs_discovery.endpoints_from_sockets("0.0.0.0:8428\n[::1]:10902\n")
+    def test_socket_formats_and_peer_column(self) -> None:
         self.assertEqual(
-            [e.url for e in endpoints],
+            [e.url for e in obs_discovery.endpoints_from_sockets("0.0.0.0:8428\n[::1]:10902\n")],
             ["http://127.0.0.1:8428", "http://[::1]:10902"],
         )
-
-    def test_the_netstat_ipv6_wildcard_form_is_parsed(self) -> None:
         netstat = (
             "Active Internet connections (only servers)\n"
             "Proto Recv-Q Send-Q Local Address           Foreign Address         State\n"
@@ -68,55 +60,43 @@ class SocketDiscoveryTests(unittest.TestCase):
             [e.url for e in obs_discovery.endpoints_from_sockets(netstat)],
             ["http://127.0.0.1:9090", "http://127.0.0.1:3000"],
         )
-
-
-    def test_peer_column_wildcard_is_not_a_port(self) -> None:
-        pairs = obs_discovery.parse_listening("LISTEN 0 128 10.0.0.5:9090 0.0.0.0:*")
-        self.assertEqual(pairs, [("10.0.0.5", 9090)])
+        self.assertEqual(
+            obs_discovery.parse_listening("LISTEN 0 128 10.0.0.5:9090 0.0.0.0:*"),
+            [("10.0.0.5", 9090)],
+        )
 
 
 class ProcessDiscoveryTests(unittest.TestCase):
-    def test_process_names_identify_platforms(self) -> None:
+    def test_process_matching_and_default_targets(self) -> None:
         text = "systemd\nprometheus\ngrafana-server\nvictoria-metrics-prod\nsshd\n"
         self.assertEqual(
             obs_discovery.platforms_from_processes(text),
             ["prometheus", "grafana", "victoriametrics"],
         )
+        for comm, platform, url in (
+            ("grafana", "grafana", "http://127.0.0.1:3000"),
+            ("vmselect-prod", "vmselect", None),
+            ("prometheus-3.1.0", "prometheus", None),
+            ("victoria-metric", "victoriametrics", "http://127.0.0.1:8428"),
+        ):
+            with self.subTest(comm=comm):
+                self.assertEqual(obs_discovery.platforms_from_processes(f"{comm}\n"), [platform])
+                if url:
+                    self.assertEqual(
+                        [e.url for e in obs_discovery.endpoints_from_processes(f"{comm}\n")],
+                        [url],
+                    )
 
-    def test_process_only_backend_gets_a_default_port_target(self) -> None:
-        endpoints = obs_discovery.endpoints_from_processes("grafana\n")
-        self.assertEqual([e.url for e in endpoints], ["http://127.0.0.1:3000"])
-
-    def test_truncated_exporter_name_is_not_read_as_a_server(self) -> None:
-        self.assertEqual(obs_discovery.platforms_from_processes("prometheus-node\n"), [])
-        self.assertEqual(obs_discovery.endpoints_from_processes("prometheus-node\n"), [])
-        for comm in ("grafana-agent", "prometheus-adapter", "vmagent"):
-            self.assertEqual(
-                obs_discovery.platforms_from_processes(f"{comm}\n"), [], comm
-            )
-
-    def test_build_suffixed_binaries_are_still_matched(self) -> None:
-        self.assertEqual(
-            obs_discovery.platforms_from_processes("vmselect-prod\n"), ["vmselect"]
-        )
-        self.assertEqual(
-            obs_discovery.platforms_from_processes("prometheus-3.1.0\n"), ["prometheus"]
-        )
-
-    def test_truncated_comm_of_a_long_binary_name_is_matched(self) -> None:
-        self.assertEqual(
-            obs_discovery.platforms_from_processes("victoria-metric\n"),
-            ["victoriametrics"],
-        )
-        self.assertEqual(
-            [e.url for e in obs_discovery.endpoints_from_processes("victoria-metric\n")],
-            ["http://127.0.0.1:8428"],
-        )
+    def test_exporter_and_agent_processes_are_excluded(self) -> None:
+        for comm in ("prometheus-node", "grafana-agent", "prometheus-adapter", "vmagent"):
+            with self.subTest(comm=comm):
+                self.assertEqual(obs_discovery.platforms_from_processes(f"{comm}\n"), [])
+                self.assertEqual(obs_discovery.endpoints_from_processes(f"{comm}\n"), [])
 
 
 class AuditEvidenceTests(unittest.TestCase):
-    def test_recorded_endpoints_become_targets(self) -> None:
-        values = {
+    def test_audit_evidence_endpoints_and_legacy_booleans(self) -> None:
+        recorded = {
             "audit_data": {
                 "healthChecks": {
                     "monitoringStack": {
@@ -128,20 +108,19 @@ class AuditEvidenceTests(unittest.TestCase):
                 }
             }
         }
-        endpoints, platforms = obs_discovery.endpoints_from_audit(values)
+        endpoints, platforms = obs_discovery.endpoints_from_audit(recorded)
         self.assertEqual(
             sorted(e.url for e in endpoints),
             ["http://127.0.0.1:3000", "http://127.0.0.1:9090"],
         )
         self.assertIn("dcgm-exporter", platforms)
 
-    def test_legacy_booleans_alone_still_produce_a_target(self) -> None:
-        values = {
+        legacy = {
             "audit_data": {
                 "healthChecks": {"monitoringStack": {"prometheus": True, "grafana": True}}
             }
         }
-        endpoints, platforms = obs_discovery.endpoints_from_audit(values)
+        endpoints, platforms = obs_discovery.endpoints_from_audit(legacy)
         self.assertEqual(
             sorted(e.url for e in endpoints),
             ["http://127.0.0.1:3000", "http://127.0.0.1:9090"],
@@ -150,9 +129,7 @@ class AuditEvidenceTests(unittest.TestCase):
 
     def test_missing_audit_evidence_is_not_an_error(self) -> None:
         self.assertEqual(obs_discovery.endpoints_from_audit({}), ([], []))
-        self.assertEqual(
-            obs_discovery.endpoints_from_audit({"audit_data": "broken"}), ([], [])
-        )
+        self.assertEqual(obs_discovery.endpoints_from_audit({"audit_data": "broken"}), ([], []))
 
 
 class KubernetesDiscoveryTests(unittest.TestCase):
@@ -181,42 +158,42 @@ class KubernetesDiscoveryTests(unittest.TestCase):
 
     def test_service_component_names_identify_only_query_backends(self) -> None:
         cases = [
-            ('synthetic-prometheus-stack-kubelet', None),
-            ('synthetic-prometheus-stack-coredns', None),
-            ('synthetic-prometheus-stack-kube-state-metrics', None),
-            ('synthetic-grafana-stack-database', None),
-            ('synthetic-mimir-stack-memcached', None),
-            ('synthetic-vmselect-stack-kubelet', None),
-            ('synthetic-victoria-metrics-cluster-vmstorage', None),
-            ('synthetic-thanos-store', None),
-            ('synthetic-thanos-receive', None),
-            ('kube-prom-prometheus-node-exporter', None),
-            ('nvidia-dcgm-exporter', None),
-            ('grafana-agent', None),
-            ('prometheus-adapter', None),
-            ('kube-prom-prometheus-operator', None),
-            ('kube-prom-alertmanager', None),
-            ('prometheus-pushgateway', None),
-            ('vminsert-cluster', None),
-            ('vmagent-cluster', None),
-            ('kube-prometheus-stack-grafana', 'grafana'),
-            ('synthetic-vmselect-stack-grafana', 'grafana'),
-            ('kube-prometheus-stack-prometheus', 'prometheus'),
-            ('synthetic-prometheus-operated', 'prometheus'),
-            ('synthetic-prometheus-server', 'prometheus'),
-            ('synthetic-prometheus-k8s', 'prometheus'),
-            ('synthetic-thanos-query', 'thanos'),
-            ('synthetic-thanos-query-frontend', 'thanos'),
-            ('synthetic-vmselect', 'vmselect'),
-            ('synthetic-vmsingle', 'victoriametrics'),
-            ('synthetic-victoria-metrics-single-server', 'victoriametrics'),
-            ('synthetic-mimir-query-frontend', 'mimir'),
-            ('synthetic-cortex-querier', 'cortex'),
-            ('prometheus-operated', 'prometheus'),
-            ('prometheus-server', 'prometheus'),
-            ('vmselect-cluster', 'vmselect'),
-            ('mimir-query-frontend', 'mimir'),
-            ('kube-prom-grafana', 'grafana'),
+            ("synthetic-prometheus-stack-kubelet", None),
+            ("synthetic-prometheus-stack-coredns", None),
+            ("synthetic-prometheus-stack-kube-state-metrics", None),
+            ("synthetic-grafana-stack-database", None),
+            ("synthetic-mimir-stack-memcached", None),
+            ("synthetic-vmselect-stack-kubelet", None),
+            ("synthetic-victoria-metrics-cluster-vmstorage", None),
+            ("synthetic-thanos-store", None),
+            ("synthetic-thanos-receive", None),
+            ("kube-prom-prometheus-node-exporter", None),
+            ("nvidia-dcgm-exporter", None),
+            ("grafana-agent", None),
+            ("prometheus-adapter", None),
+            ("kube-prom-prometheus-operator", None),
+            ("kube-prom-alertmanager", None),
+            ("prometheus-pushgateway", None),
+            ("vminsert-cluster", None),
+            ("vmagent-cluster", None),
+            ("kube-prometheus-stack-grafana", "grafana"),
+            ("synthetic-vmselect-stack-grafana", "grafana"),
+            ("kube-prometheus-stack-prometheus", "prometheus"),
+            ("synthetic-prometheus-operated", "prometheus"),
+            ("synthetic-prometheus-server", "prometheus"),
+            ("synthetic-prometheus-k8s", "prometheus"),
+            ("synthetic-thanos-query", "thanos"),
+            ("synthetic-thanos-query-frontend", "thanos"),
+            ("synthetic-vmselect", "vmselect"),
+            ("synthetic-vmsingle", "victoriametrics"),
+            ("synthetic-victoria-metrics-single-server", "victoriametrics"),
+            ("synthetic-mimir-query-frontend", "mimir"),
+            ("synthetic-cortex-querier", "cortex"),
+            ("prometheus-operated", "prometheus"),
+            ("prometheus-server", "prometheus"),
+            ("vmselect-cluster", "vmselect"),
+            ("mimir-query-frontend", "mimir"),
+            ("kube-prom-grafana", "grafana"),
         ]
         for name, platform in cases:
             with self.subTest(service=name):
@@ -225,10 +202,12 @@ class KubernetesDiscoveryTests(unittest.TestCase):
                     "spec": {"ports": [{"port": 9090}]},
                 }]}
                 endpoints = obs_discovery.parse_kubernetes_services(payload)
-                self.assertEqual([endpoint.platform for endpoint in endpoints], [] if platform is None else [platform])
+                self.assertEqual(
+                    [endpoint.platform for endpoint in endpoints],
+                    [] if platform is None else [platform],
+                )
 
-
-    def test_https_metadata_survives_nonstandard_service_port(self) -> None:
+    def test_https_metadata_and_named_web_port_selection(self) -> None:
         for port in (
             {"name": "https", "port": 8443},
             {"name": "web", "appProtocol": "https", "port": 9443},
@@ -238,8 +217,10 @@ class KubernetesDiscoveryTests(unittest.TestCase):
                 "spec": {"ports": [port]},
             }]}
             endpoint, = obs_discovery.parse_kubernetes_services(payload)
-            self.assertEqual(endpoint.url, f"https://grafana.monitoring.svc.cluster.local:{port['port']}")
-    def test_named_web_port_wins_over_other_ports(self) -> None:
+            self.assertEqual(
+                endpoint.url, f"https://grafana.monitoring.svc.cluster.local:{port['port']}"
+            )
+
         payload = {
             "items": [
                 {
@@ -274,12 +255,10 @@ class DiscoverOrderingTests(unittest.TestCase):
             }
         }
         services = {
-            "items": [
-                {
-                    "metadata": {"name": "grafana", "namespace": "monitoring"},
-                    "spec": {"ports": [{"port": 3000}]},
-                }
-            ]
+            "items": [{
+                "metadata": {"name": "grafana", "namespace": "monitoring"},
+                "spec": {"ports": [{"port": 3000}]},
+            }]
         }
         result = obs_discovery.discover(
             values, sockets="0.0.0.0:8428\n", processes="", services=services
@@ -294,31 +273,29 @@ class DiscoverOrderingTests(unittest.TestCase):
         )
         self.assertEqual(result.source_label(), "audit+sockets+k8s-services")
 
-    def test_duplicate_endpoints_collapse_to_one_target(self) -> None:
+    def test_duplicate_and_empty_evidence(self) -> None:
         values = {
             "audit_data": {
                 "healthChecks": {"monitoringStack": {"endpoints": ["0.0.0.0:9090"]}}
             }
         }
-        result = obs_discovery.discover(
+        dedup = obs_discovery.discover(
             values, sockets="0.0.0.0:9090\n", processes="prometheus\n", services={}
         )
-        self.assertEqual(result.urls(), ["http://127.0.0.1:9090"])
-        self.assertEqual(result.source_label(), "audit")
+        self.assertEqual(dedup.urls(), ["http://127.0.0.1:9090"])
+        self.assertEqual(dedup.source_label(), "audit")
 
-    def test_no_evidence_yields_no_targets(self) -> None:
-        result = obs_discovery.discover({}, sockets="", processes="", services={})
-        self.assertEqual(result.urls(), [])
-        self.assertEqual(result.source_label(), "none")
+        empty = obs_discovery.discover({}, sockets="", processes="", services={})
+        self.assertEqual(empty.urls(), [])
+        self.assertEqual(empty.source_label(), "none")
 
-    def test_target_budget_is_capped(self) -> None:
+    def test_target_budget_cap_and_excluded_vantage_source(self) -> None:
         sockets = "\n".join(f"10.0.0.{index}:9090" for index in range(1, 20))
-        result = obs_discovery.discover(
+        capped = obs_discovery.discover(
             {}, sockets=sockets, processes="", services={}, max_targets=3
         )
-        self.assertEqual(len(result.urls()), 3)
+        self.assertEqual(len(capped.urls()), 3)
 
-    def test_a_vantage_whose_targets_all_fall_past_the_cap_is_not_reported(self) -> None:
         values = {
             "audit_data": {
                 "healthChecks": {
@@ -327,12 +304,10 @@ class DiscoverOrderingTests(unittest.TestCase):
             }
         }
         services = {
-            "items": [
-                {
-                    "metadata": {"name": "grafana", "namespace": "monitoring"},
-                    "spec": {"ports": [{"port": 3000}]},
-                }
-            ]
+            "items": [{
+                "metadata": {"name": "grafana", "namespace": "monitoring"},
+                "spec": {"ports": [{"port": 3000}]},
+            }]
         }
         result = obs_discovery.discover(
             values, sockets="", processes="", services=services, max_targets=2
@@ -343,11 +318,7 @@ class DiscoverOrderingTests(unittest.TestCase):
 
 
 class InClusterVantageTests(unittest.TestCase):
-    def test_a_service_name_this_host_cannot_resolve_is_set_aside(self) -> None:
-        # A security audit for a k8s cluster runs on the operator host, and an
-        # in-cluster Service name resolves only through cluster DNS. Checking it
-        # there made every request fail, so the report called a healthy backend
-        # unreachable.
+    def test_unresolvable_service_name_is_set_aside(self) -> None:
         endpoints = [
             obs_discovery.Endpoint(
                 "http://prometheus-operated.monitoring.svc.cluster.local:9090",
@@ -360,9 +331,7 @@ class InClusterVantageTests(unittest.TestCase):
                 "k8s-services",
             ),
         ]
-        with mock.patch.object(
-            obs_discovery, "_host_resolves", return_value=False
-        ):
+        with mock.patch.object(obs_discovery, "_host_resolves", return_value=False):
             kept, unassessed = obs_discovery.split_unassessed(endpoints)
 
         self.assertEqual(kept, [])
@@ -372,7 +341,7 @@ class InClusterVantageTests(unittest.TestCase):
             "Kubernetes Service name did not resolve from the operator host",
         )
 
-    def test_an_address_that_resolves_is_still_checked(self) -> None:
+    def test_resolvable_service_name_is_checked_and_dns_cached(self) -> None:
         endpoints = [
             obs_discovery.Endpoint(
                 "http://prometheus-operated.monitoring.svc.cluster.local:9090",
@@ -396,14 +365,7 @@ class InClusterVantageTests(unittest.TestCase):
             [endpoints[0].url, endpoints[0].url, endpoints[1].url],
         )
         self.assertEqual(unassessed, [])
-        # Each distinct Service host is resolved only once.
-        self.assertEqual(
-            lookups, ["prometheus-operated.monitoring.svc.cluster.local"]
-        )
-
-
-if __name__ == "__main__":
-    unittest.main()
+        self.assertEqual(lookups, ["prometheus-operated.monitoring.svc.cluster.local"])
 
 
 class RemoteVantageTests(unittest.TestCase):
@@ -428,13 +390,11 @@ class RemoteVantageTests(unittest.TestCase):
         self.assertEqual(result.urls(), ["http://10.0.0.5:9090"])
         self.assertIn("prometheus", result.platforms)
 
-    def test_boolean_evidence_alone_yields_no_remote_target(self) -> None:
+    def test_boolean_evidence_depends_on_local_vantage(self) -> None:
         values = {"audit_data": {"healthChecks": {"monitoringStack": {"prometheus": True}}}}
-        result = obs_discovery.discover(values, services={}, local_vantage=False)
-        self.assertEqual(result.urls(), [])
-        self.assertEqual(result.platforms, ("prometheus",))
+        remote = obs_discovery.discover(values, services={}, local_vantage=False)
+        self.assertEqual(remote.urls(), [])
+        self.assertEqual(remote.platforms, ("prometheus",))
 
-    def test_local_vantage_keeps_default_port_fallback(self) -> None:
-        values = {"audit_data": {"healthChecks": {"monitoringStack": {"prometheus": True}}}}
-        result = obs_discovery.discover(values, sockets="", processes="", services={})
-        self.assertEqual(result.urls(), ["http://127.0.0.1:9090"])
+        local = obs_discovery.discover(values, sockets="", processes="", services={})
+        self.assertEqual(local.urls(), ["http://127.0.0.1:9090"])

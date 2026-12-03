@@ -1,33 +1,5 @@
 #!/usr/bin/env python3
-"""Immediate findings report for the cluster audit.
-
-Scans the merged audit values (the `audit_data` blob produced by
-`merge_audit.py` and written to `audit.values.json`) and surfaces every detected
-"missing / not-installed / below-recommended / not-OK" condition as a list of
-findings. Each finding carries the exact source key path, the observed value, the
-source file, and a severity, so the operator can screenshot it and confront the
-vendor while cluster access is still live.
-
-Detection is data-driven: the conditions worth flagging live in `RULES` as a
-declarative table, so adding a new check is one entry, not a new branch.
-Detection (`detect_findings`) is a pure function kept separate from printing
-(`format_report` / `print_report`) so the same findings can later feed other
-outputs (a Markdown report, a CI exit code) without rework.
-
-CLI: run standalone against an existing run output:
-
-    python3 audit_findings.py runs/<slug>/<ts>/audit/audit.values.json
-
-Findings are starting points for hands-on verification, not vendor-ready
-conclusions on their own. Container-runtime checks are worker-scoped to avoid a
-known false negative: when the worker container check could not run on a compute
-node (``containers.workerCheckOk`` is false) the container.* booleans hold their
-stale ``false`` defaults, which are inconclusive rather than evidence of
-absence. Those checks are therefore guarded so a check that never ran downgrades
-to an attestation-required note instead of a MISSING/critical finding, and a
-working ``docker info`` nvidia runtime is never reported as "toolkit not
-installed".
-"""
+"""Scan merged audit.values.json against declarative RULES and render findings."""
 
 from __future__ import annotations
 
@@ -74,20 +46,7 @@ class Finding:
 
 @dataclass(frozen=True)
 class Rule:
-    """A declarative check over the audit values.
-
-    `key` is a dotted path into the `audit_data` blob. `failing` receives the
-    value found at that path (or None when the key is absent) and returns True
-    when the condition is worth flagging. A rule only fires when its key is
-    present unless `flag_when_missing` is set, so an audit that simply did not
-    check a component does not generate noise.
-
-    `guard`, when set, receives the whole audit blob and must return True for the
-    rule to fire. It lets a rule consult sibling facts (e.g. suppress a
-    container "not installed" finding when the worker check never ran, or when a
-    working nvidia runtime is already attested) without collapsing every check
-    into a bespoke branch.
-    """
+    """Declarative check over a dotted key in audit_data, with an optional cross-field guard."""
 
     key: str
     title: str
@@ -377,16 +336,7 @@ def _missing_modern_gpudirect_path(value: Any) -> bool:
 
 
 def _modern_gpudirect_path_present(audit: dict[str, Any]) -> bool:
-    """True when a modern GPUDirect path (dma_buf or nvidia-open) is detected.
-
-    Used to suppress the legacy nvidia_peermem finding when a modern path is
-    also available: the two paths coexist safely, and consumers such as NCCL
-    select dma_buf automatically when it is supported
-    (NCCL_DMABUF_ENABLE defaults to 1; registration falls through to the
-    peermem GDR path only when dma_buf is unavailable). A loaded
-    nvidia_peermem module alongside dma_buf is therefore not a misconfiguration
-    and may still be required by legacy verbs consumers.
-    """
+    """True when a modern GPUDirect path (dma_buf or nvidia-open) is detected."""
     path = nested_get(audit, "gpus", "gpuDirectRdmaPath")
     if not isinstance(path, dict):
         return False
@@ -394,46 +344,13 @@ def _modern_gpudirect_path_present(audit: dict[str, Any]) -> bool:
 
 
 def _virtio_latent_exposure(audit: dict[str, Any]) -> bool:
-    """True when firmware is installed on an idle controller, in NIC mode.
-
-    Four different outcomes reach this state, and they must not share a title.
-    A below-minimum version was read; or no version could be read at all; or a
-    version was read and could not be graded, because the release lines
-    interleave and the collector did not report the line; or nothing was
-    compared at all, because the minimum table this audit ships is unusable. In
-    all four the card is in NIC mode, so the firmware is installed and idle and
-    a mode change would run it. The exposure is identical, what was proven is
-    not.
-
-    `_virtio_minimums_unavailable` is the first axis: when no comparison happened,
-    no other description of the reading means anything, so it is excluded from
-    the other three guards rather than competing with them. Within the rest,
-    `_virtio_version_proven` and `_virtio_below_minimum` split what remains. Four
-    latent rules are guarded on those so exactly one fires: unusable table,
-    proven below minimum, unread, and read-but-ungraded.
-
-    The unread and read-but-ungraded rules carry the attestation ask. The
-    proven below-minimum rule does not: it states a proven failure, and there is
-    nothing left for the provider to attest. The unusable-table rule
-    deliberately does not either: nothing was compared because of a fault on
-    our side, and an attestation cannot be graded until the table is repaired.
-    The plain attestation note is guarded off this whole state, and off the
-    unusable-table state outside it, because each of the four already carries
-    the mode-change risk that note lacks.
-    """
+    """True when BlueField firmware is installed on an idle controller in NIC mode."""
     exposure = nested_get(audit, "securityVersions", "virtioNetBluefield", "exposure")
     return str(exposure).strip().lower() == "latent"
 
 
 def _virtio_below_minimum(audit: dict[str, Any]) -> bool:
-    """True when the read version was proved below its own minimum.
-
-    `floorStatus` is the firmware's grade against its minimum, recorded before any
-    coverage rule and independent of the platform mode. The verdict status is
-    not a substitute: the coverage rule withdraws a clean answer to "unknown",
-    so a patched controller beside an unread peer reaches the same status as an
-    unproven one.
-    """
+    """True when the read version failed its minimum (independent of mode or coverage)."""
     status = nested_get(audit, "securityVersions", "virtioNetBluefield", "floorStatus")
     return (
         str(status).strip().lower() == "fail"
@@ -453,13 +370,7 @@ def _minimum_grace_active(audit: dict[str, Any], component: str) -> bool:
 
 
 def _virtio_latent_below_minimum(audit: dict[str, Any]) -> bool:
-    """Idle firmware the audit proved is below its minimum. Both halves proven.
-
-    The unusable-table exclusion is stated rather than inherited. Nothing is
-    proven below a minimum that was never read, and today `floorStatus` cannot be
-    "fail" in that state, but that is an invariant in another module and this
-    partition should not depend on it.
-    """
+    """True for NIC-mode idle firmware proven below its minimum."""
     return (
         not _virtio_minimums_unavailable(audit)
         and _virtio_latent_exposure(audit)
@@ -469,13 +380,7 @@ def _virtio_latent_below_minimum(audit: dict[str, Any]) -> bool:
 
 
 def _virtio_latent_unread(audit: dict[str, Any]) -> bool:
-    """Idle firmware whose version could not be read at all.
-
-    Excludes the unusable-table state explicitly. `_virtio_running_verdict`
-    returns the minimums-unavailable verdict before it parses the version, so an
-    unread version also carries the sentinel and this guard overlapped the table
-    rule, firing two contradictory findings for one record.
-    """
+    """True for NIC-mode idle firmware whose version could not be read."""
     return (
         not _virtio_minimums_unavailable(audit)
         and _virtio_latent_exposure(audit)
@@ -483,11 +388,7 @@ def _virtio_latent_unread(audit: dict[str, Any]) -> bool:
     )
 
 
-# The `minimum` a verdict carries when the minimum table itself could not be read.
-# Mirrors MINIMUMS_UNAVAILABLE in security_version_audit.py, which travels into the
-# record through `asdict(verdict)`. A Finding carries only a title, a key and an
-# observed value, so the verdict's corrected detail never reaches this block and
-# the state has to be recognised here from the record.
+# Mirrors security_version_audit.MINIMUMS_UNAVAILABLE.
 MINIMUMS_UNAVAILABLE = "unavailable"
 
 
@@ -498,21 +399,7 @@ def _virtio_minimums_unavailable(audit: dict[str, Any]) -> bool:
 
 
 def _virtio_latent_ungraded(audit: dict[str, Any]) -> bool:
-    """Idle firmware whose version was read and could not be graded upstream.
-
-    One of the owners of the latent state. The GA and newest LTS release lines
-    share a year.month prefix and are fixed at different patches, so a version
-    inside that window cannot be graded unless the collector reports the line;
-    `_virtio_running_verdict` reports it as unknown, which leaves `floorStatus`
-    neither "fail" nor "pass". An ungraded version is exactly as unproven as an
-    unread one, so this state carries the same mode-change warning, and it may
-    never carry the below-minimum accusation, which only a proven minimum failure
-    earns.
-
-    An unusable minimum table produces the same triple and is excluded here: it is
-    not a release-line ambiguity, and asking a provider to attest a release line
-    for it points at the wrong party. `_virtio_latent_unusable_table` owns it.
-    """
+    """True for NIC-mode idle firmware read but ungraded (release-line ambiguity)."""
     return (
         not _virtio_minimums_unavailable(audit)
         and not _minimum_grace_active(audit, "virtioNetBluefield")
@@ -523,13 +410,7 @@ def _virtio_latent_ungraded(audit: dict[str, Any]) -> bool:
 
 
 def _virtio_version_proven(audit: dict[str, Any]) -> bool:
-    """True when a controller version was actually read and graded.
-
-    Claiming firmware is below a security minimum is a vendor-facing
-    accusation, so it may only be made from a version the audit read. The
-    record marks an unread version with `versionUnavailableReason`
-    ("not-observed" or "dpu-hardened"), which is None once a version grades.
-    """
+    """True when a BlueField controller version was read and has a gradedVersion."""
     block = nested_get(audit, "securityVersions", "virtioNetBluefield")
     if not isinstance(block, dict):
         return False
@@ -539,13 +420,7 @@ def _virtio_version_proven(audit: dict[str, Any]) -> bool:
 
 
 def _bluefield_observed(audit: dict[str, Any]) -> bool:
-    """True when the audit holds positive evidence of a BlueField DPU.
-
-    Most clusters have none. An attestation-required note on every one of them
-    would train readers to skip the whole block, so the DPU "could not be
-    verified" rules fire only when a BlueField was actually seen. A proven
-    failure is never guarded this way.
-    """
+    """True when the audit holds positive evidence of a BlueField DPU."""
     if _is_true(nested_get(audit, "securityVersions", "dpuHostIsolation", "bluefieldPresent")):
         return True
     mode = nested_get(audit, "securityVersions", "virtioNetBluefield", "platformMode")

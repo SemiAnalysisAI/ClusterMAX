@@ -87,103 +87,58 @@ class PublicCliTests(unittest.TestCase):
             self.assertEqual(raised.exception.code, 2)
             self.assertIn("invalid choice", stderr.getvalue())
 
-    def test_full_and_security_audits_have_separate_help(self) -> None:
-        with self.assertRaises(SystemExit) as full_exit, contextlib.redirect_stdout(
-            io.StringIO()
-        ) as full_out:
-            cli.main(["audit", "--help"])
-        with self.assertRaises(
-            SystemExit
-        ) as security_exit, contextlib.redirect_stdout(io.StringIO()) as security_out:
-            cli.main(["audit", "security", "--help"])
-
-        self.assertEqual(full_exit.exception.code, 0)
-        self.assertEqual(security_exit.exception.code, 0)
-        self.assertIn("Run the cluster configuration and health audit.", full_out.getvalue())
-        self.assertNotIn("--exit-zero", full_out.getvalue())
-        self.assertIn("focused, read-only security report", security_out.getvalue())
-        self.assertIn("--exit-zero", security_out.getvalue())
-
     def test_security_shared_options_work_before_the_profile(self) -> None:
         args = cli.build_parser().parse_args(
-            [
-                "audit",
-                "--vm",
-                "-vv",
-                "--show",
-                "--yes",
-                "security",
-            ]
+            ["audit", "--vm", "-vv", "--show", "--yes", "security", "--exit-zero"]
         )
         self.assertEqual(args.profile, "security")
         self.assertEqual(args.target, "vm")
         self.assertEqual(args.verbose, 2)
         self.assertTrue(args.show)
         self.assertTrue(args.assume_yes)
+        self.assertTrue(args.exit_zero)
 
-    def test_security_rejects_target_flags_across_the_profile_boundary(self) -> None:
-        with contextlib.redirect_stderr(io.StringIO()) as stderr, self.assertRaises(
-            SystemExit
-        ) as raised:
-            cli.main(["audit", "--vm", "security", "--slurm"])
-        self.assertEqual(raised.exception.code, 2)
-        self.assertIn("audit target flags are mutually exclusive", stderr.getvalue())
+    def test_conflicting_target_flags_across_profile_boundary_are_rejected(self) -> None:
+        for argv in (["audit", "--vm", "security", "--slurm"], ["audit", "--k8s", "hardware", "--slurm"]):
+            with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()) as stderr, self.assertRaises(
+                SystemExit
+            ) as raised:
+                cli.main(argv)
+            self.assertEqual(raised.exception.code, 2)
+            self.assertIn("audit target flags are mutually exclusive", stderr.getvalue())
 
-    def test_audit_show_lists_full_audit_checks_without_running(self) -> None:
-        selected = security.SecurityTarget("standalone", "local")
-        checks = [
-            SimpleNamespace(
-                key="gpu.count", title="GPU / Count", category="hardware"
-            ),
-            SimpleNamespace(
-                key="gpu.memory", title="GPU / Memory", category="hardware"
-            ),
-        ]
-        for flag in ("--show",):
-            with self.subTest(flag=flag), mock.patch(
-                "cmax.security.find_runtime_root", return_value=Path("/runtime")
-            ), mock.patch.object(
-                security, "detect_target", return_value=selected
-            ), mock.patch(
-                "cmax.audit_report.list_check_specs", return_value=checks
-            ) as list_checks, mock.patch("cmax.audit_runner.run") as run, (
-                contextlib.redirect_stdout(io.StringIO())
-            ) as out:
-                result = cli.main(["audit", flag])
-
-            self.assertEqual(result, 0)
-            self.assertEqual(
-                out.getvalue(),
-                "[hardware] Hardware (2 checks)\n"
-                "  gpu.count: GPU / Count\n"
-                "  gpu.memory: GPU / Memory\n",
-            )
-            list_checks.assert_called_once_with(
-                Path("/runtime"), category=None, harness="standalone"
-            )
-            run.assert_not_called()
-
-    def test_audit_show_uses_the_user_selected_standalone_target(self) -> None:
+    def test_audit_show_lists_checks_without_running(self) -> None:
         selected = security.SecurityTarget("standalone", "container", True)
-        with mock.patch.object(
+        checks = [
+            SimpleNamespace(key="gpu.count", title="GPU / Count", category="hardware"),
+            SimpleNamespace(key="gpu.memory", title="GPU / Memory", category="hardware"),
+        ]
+        with mock.patch(
+            "cmax.security.find_runtime_root", return_value=Path("/runtime")
+        ), mock.patch.object(
             security, "detect_target", return_value=selected
         ) as detect, mock.patch(
-            "cmax.audit_report.list_check_specs", return_value=[]
-        ) as list_checks, contextlib.redirect_stdout(io.StringIO()):
+            "cmax.audit_report.list_check_specs", return_value=checks
+        ) as list_checks, mock.patch("cmax.audit_runner.run") as run, contextlib.redirect_stdout(
+            io.StringIO()
+        ) as out:
             result = cli.main(["audit", "--container", "--show"])
 
         self.assertEqual(result, 0)
-        detect.assert_called_once_with("container")
-        list_checks.assert_called_once_with(
-            mock.ANY, category=None, harness="standalone"
+        self.assertEqual(
+            out.getvalue(),
+            "[hardware] Hardware (2 checks)\n"
+            "  gpu.count: GPU / Count\n"
+            "  gpu.memory: GPU / Memory\n",
         )
+        detect.assert_called_once_with("container")
+        list_checks.assert_called_once_with(Path("/runtime"), category=None, harness="standalone")
+        run.assert_not_called()
 
     def test_category_show_lists_only_the_selected_category(self) -> None:
         target = security.SecurityTarget("standalone", "local")
         with mock.patch.object(
-            security,
-            "detect_target",
-            return_value=target,
+            security, "detect_target", return_value=target
         ), mock.patch("cmax.audit_runner.run") as run, contextlib.redirect_stdout(
             io.StringIO()
         ) as out:
@@ -243,16 +198,14 @@ class PublicCliTests(unittest.TestCase):
             )
 
     def test_each_category_profile_filters_the_report(self) -> None:
-        selected = security.SecurityTarget("standalone", "local")
+        selected = security.SecurityTarget("slurm", "slurm", True)
         for category in audit_profiles.AUDIT_CATEGORY_NAMES:
             with self.subTest(category=category), mock.patch.object(
                 security, "detect_target", return_value=selected
             ), mock.patch.object(
                 target_selection, "prepare_target", return_value=selected
-            ), mock.patch(
-                "cmax.audit_runner.run", return_value=0
-            ) as run:
-                result = cli.main(["audit", category, "-vv"])
+            ), mock.patch("cmax.audit_runner.run", return_value=0) as run:
+                result = cli.main(["audit", category, "--slurm", "-vv"])
             self.assertEqual(result, 0)
             run.assert_called_once_with(
                 repo=None,
@@ -260,32 +213,6 @@ class PublicCliTests(unittest.TestCase):
                 category=category,
                 resolved_target=selected,
             )
-
-    def test_category_profile_accepts_a_target(self) -> None:
-        selected = security.SecurityTarget("slurm", "slurm", True)
-        with mock.patch.object(
-            security, "detect_target", return_value=selected
-        ), mock.patch.object(
-            target_selection, "prepare_target", return_value=selected
-        ), mock.patch("cmax.audit_runner.run", return_value=0) as run:
-            result = cli.main(["audit", "hardware", "--slurm"])
-
-        self.assertEqual(result, 0)
-        run.assert_called_once_with(
-            repo=None,
-            verbosity=1,
-            category="hardware",
-            resolved_target=selected,
-        )
-
-    def test_a_profile_target_rejects_a_parent_target(self) -> None:
-        with contextlib.redirect_stderr(io.StringIO()) as stderr, self.assertRaises(
-            SystemExit
-        ) as raised:
-            cli.main(["audit", "--k8s", "hardware", "--slurm"])
-
-        self.assertEqual(raised.exception.code, 2)
-        self.assertIn("audit target flags are mutually exclusive", stderr.getvalue())
 
     def test_audit_cancel_stops_before_the_runner(self) -> None:
         with mock.patch.object(
@@ -300,12 +227,14 @@ class PublicCliTests(unittest.TestCase):
         run.assert_not_called()
         self.assertIn("cmax: audit canceled", error.getvalue())
 
-    def test_removed_options_and_target_subcommands_are_rejected(self) -> None:
+    def test_removed_and_misplaced_options_are_rejected(self) -> None:
         for argv in (
             ["audit", "-s"],
             ["audit", "security", "-s"],
             ["audit", "--kubeconfig", "/tmp/config"],
             ["audit", "security", "--refresh-minimums"],
+            ["audit", "--exit-zero"],
+            ["audit", "--output-dir", "/tmp/out"],
             ["audit", "slurm"],
             ["audit", "local"],
         ):
@@ -327,11 +256,6 @@ class PublicCliTests(unittest.TestCase):
             result = cli.main(["audit", "security", "--vm", "--output-dir", "/tmp/out"])
         self.assertEqual(result, 0)
         self.assertEqual(run.call_args.kwargs["output_dir"], "/tmp/out")
-
-    def test_output_dir_is_a_security_option(self) -> None:
-        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
-            cli.main(["audit", "--output-dir", "/tmp/out"])
-        self.assertEqual(raised.exception.code, 2)
 
     def test_the_audit_parser_matches_the_shared_module(self) -> None:
         commands = next(

@@ -1,18 +1,9 @@
-# audit-common.sh - shared helpers sourced by the per-harness audit collectors
-# (cluster-audit-slurm.sh, cluster-audit-standalone.sh). Sourced, not executed.
-# Keeping these in one place avoids the copy-paste drift the collectors had.
+# Shared helpers sourced by the audit collectors.
 
-# Directory of this library. The generated minimum version table
-# (minimum-versions.json) and its reader (minimum_versions.py) are siblings, so
-# every collector that sources this file resolves them the same way, whatever
-# directory the collector was launched from.
 AUDIT_COMMON_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MINIMUM_VERSIONS_READER="${AUDIT_COMMON_DIR}/minimum_versions.py"
 
-# Lowercase a string without the bash 4 `${var,,}` expansion. The k8s collector
-# sources this file and runs on the operator machine, which can be macOS with
-# bash 3.2, where `${var,,}` is a fatal "bad substitution" that aborts the whole
-# audit at its final step. `tr` is portable across bash 3.2, bash 5, and uutils.
+# Portable lowercase (macOS ships bash 3.2 without ${var,,}).
 audit_to_lower() {
     printf '%s' "${1-}" | tr '[:upper:]' '[:lower:]'
 }
@@ -57,12 +48,7 @@ ib_tenant_isolation_verdict() {
     fi
 }
 
-# host-check.sh is delivered to the worker over stdin (`bash -s`) by the slurm
-# and k8s collectors, and copied to /tmp by the standalone collector, so it
-# cannot find its own siblings. Export the reader path for the collectors whose
-# check runs on a filesystem that holds this checkout. The k8s collector cannot
-# rely on that (the check runs in a container), so it passes the resolved minimum
-# to the check instead; see host_check_stdin in cluster-audit-k8s.sh.
+# Export reader path for host-check.sh when running on a shared checkout (k8s injects minimums directly).
 export CLUSTERMAX_MINIMUM_VERSIONS_READER="$MINIMUM_VERSIONS_READER"
 
 print_header() {
@@ -70,29 +56,13 @@ print_header() {
     echo -e "${BOLD}${BLUE}  $1${NC}"
     echo -e "${BOLD}${BLUE}═══════════════════════════════════════════════════════════════${NC}\n"
 }
+print_section() { echo -e "${CYAN}─── $1 ───${NC}"; }
+print_info()    { echo -e "  ${GREEN}✓${NC} $1"; }
+print_warn()    { echo -e "  ${YELLOW}⚠${NC} $1"; }
+print_error()   { echo -e "  ${RED}✗${NC} $1"; }
+print_detail()  { echo -e "    $1"; }
 
-print_section() {
-    echo -e "${CYAN}─── $1 ───${NC}"
-}
-
-print_info() {
-    echo -e "  ${GREEN}✓${NC} $1"
-}
-
-print_warn() {
-    echo -e "  ${YELLOW}⚠${NC} $1"
-}
-
-print_error() {
-    echo -e "  ${RED}✗${NC} $1"
-}
-
-print_detail() {
-    echo -e "    $1"
-}
-
-# sanitize_git_remote_url - retain repository identity without serializing
-# credentials that Git may embed in an HTTPS remote or scp-style URL.
+# Strip credentials and query/fragment from git remote URLs.
 sanitize_git_remote_url() {
     local remote="${1:-}"
     local scheme rest authority path
@@ -143,17 +113,7 @@ version_ge() {
     (( version_patch >= required_patch ))
 }
 
-# minimum_version - read one value out of the generated minimum version table.
-#
-# $1 is a dotted path accepted by minimum_versions.py --get. $2 is the value to
-# print when the lookup cannot be completed, and defaults to "unknown".
-#
-# The fallback is deliberately a non-numeric, non-version string. python3 can be
-# absent, the reader can be missing, the table can be corrupt, and the key can
-# be gone after an upstream schema change; in every one of those cases the
-# caller must report an explicit unknown. Substituting a permissive minimum (0, an
-# empty string, or a stale literal) would grade a vulnerable host as a pass,
-# which is worse than reporting that the minimum could not be read.
+# Read a dotted key from minimum-versions.json; default fallback is "unknown" (never a permissive floor).
 minimum_version() {
     local dotted="$1"
     local fallback="${2:-unknown}"
@@ -165,10 +125,7 @@ minimum_version() {
     printf '%s\n' "$value"
 }
 
-# minimum_version_grace - print the active bulletin grace record for one minimum.
-#
-# A missing reader, timestamp, component, selector, or active window returns
-# nonzero. The caller keeps the original audit status in every such case.
+# Print the active grace-period record for one minimum, or return non-zero.
 minimum_version_grace() {
     local component="$1"
     local selector="${2:-}"
@@ -181,17 +138,7 @@ minimum_version_grace() {
     fi
 }
 
-# nvidia_driver_floors - print the NVIDIA driver branch floors that the
-# minimum version table publishes, as "branch=floor" entries ordered by
-# branch.
-#
-# The streamed host and pod checks cannot read the table, so the collector
-# resolves the floors once and injects them into the check (the same delivery
-# host_check_stdin uses for the kernel ABI minimums). An empty output means the
-# policy could not be read, and the check must report an unknown verdict rather
-# than grade against a guessed floor. Any malformed branch or floor fails the
-# whole read: a partially valid table would grade its listed branches while
-# silently dropping the rest, so the policy is all or nothing.
+# Print NVIDIA driver branch floors as sorted "branch=floor" entries (all-or-nothing validation).
 nvidia_driver_floors() {
     local branches=""
     if [[ -f "$MINIMUM_VERSIONS_READER" ]] && command -v python3 >/dev/null 2>&1; then
@@ -225,17 +172,7 @@ print(" ".join(f"{branch}={floors[branch]}" for branch in sorted(floors)))
 ' 2>/dev/null || return 0
 }
 
-# grade_ubuntu_kernel_cves - grade the running Ubuntu kernel against the exact
-# tracker state for each container-relevant CVE that the minimum table
-# publishes. ubuntu_kernel_cves.py selects the table row whose kernel family and
-# flavor match the running release string, so GA, HWE, cloud, NVIDIA,
-# lowlatency, FIPS, and realtime kernels each use their own source package row.
-# The fixed ABI always comes from the table. A tracker status of needed,
-# pending, or deferred passes and is listed as unfixed, because no update can
-# fix it. An ignored (end of life) kernel is vulnerable. A released status compares the running ABI with the
-# generated fixed ABI. A running kernel with no matching table row (custom,
-# mainline, or newer than the table), a missing GA row, a missing reader, an
-# unreadable release string, or an ambiguous row match is unknown.
+# Grade the running Ubuntu kernel against tracked CVEs via ubuntu_kernel_cves.py.
 grade_ubuntu_kernel_cves() {
     local os_id="${1:-unknown}" release="${2:-unknown}" running="${3:-unknown}"
     local grader="${AUDIT_COMMON_DIR}/ubuntu_kernel_cves.py" output=""
@@ -269,65 +206,38 @@ grade_ubuntu_kernel_cves() {
     esac
 }
 
-# apply_k8s_nodeinfo_kernel_fallback - use read-only Kubernetes node facts when
-# the privileged host check did not return its kernel or Ubuntu release. The
-# fallback accepts a value only when all nodes agree on the kernel, distribution,
-# and major/minor release. Different Ubuntu point releases remain compatible.
+# Fill missing kernel/OS fields from K8s nodeInfo when all nodes agree.
 apply_k8s_nodeinfo_kernel_fallback() {
-    local nodes_json="${1:-}" node_kernel="unknown" node_os_id="unknown"
-    local node_os_version="unknown"
+    local nodes_json="${1:-}" node_kernel="unknown" node_os_id="unknown" node_os_version="unknown"
+    local parsed=""
     command -v jq >/dev/null 2>&1 || return 0
-    node_kernel=$(printf '%s' "$nodes_json" | jq -r \
-        '[.items[].status.nodeInfo.kernelVersion // empty] | unique | if length == 1 then .[0] else "unknown" end' \
-        2>/dev/null) || node_kernel="unknown"
-    node_os_id=$(printf '%s' "$nodes_json" | jq -r \
-        '[.items[].status.nodeInfo.osImage // "" | if test("^Ubuntu "; "i") then "ubuntu" else "unknown" end] | unique | if length == 1 then .[0] else "unknown" end' \
-        2>/dev/null) || node_os_id="unknown"
-    node_os_version=$(printf '%s' "$nodes_json" | jq -r \
-        '[.items[].status.nodeInfo.osImage // "" | if test("^Ubuntu [0-9]+\\.[0-9]+"; "i") then capture("^Ubuntu (?<release>[0-9]+\\.[0-9]+)"; "i").release else "unknown" end] | unique | if length == 1 then .[0] else "unknown" end' \
-        2>/dev/null) || node_os_version="unknown"
+    parsed=$(printf '%s' "$nodes_json" | jq -r '
+        def one: unique | if length == 1 then .[0] else "unknown" end;
+        (try ([.items[].status.nodeInfo.kernelVersion // empty | strings] | one | if . == "" then "unknown" else . end) catch "unknown"),
+        (try ([.items[].status.nodeInfo.osImage // "" | if test("^Ubuntu "; "i") then "ubuntu" else "unknown" end] | one) catch "unknown"),
+        (try ([.items[].status.nodeInfo.osImage // "" | if test("^Ubuntu [0-9]+\\.[0-9]+"; "i") then capture("^Ubuntu (?<r>[0-9]+\\.[0-9]+)"; "i").r else "unknown" end] | one) catch "unknown")
+    ' 2>/dev/null) || parsed=""
+    if [[ -n "$parsed" ]]; then
+        {
+            IFS= read -r node_kernel
+            IFS= read -r node_os_id
+            IFS= read -r node_os_version
+        } <<< "$parsed" || true
+    fi
 
     if [[ -z "${HP_GUEST_KERNEL_RUNNING:-}" || "${HP_GUEST_KERNEL_RUNNING:-unknown}" == unknown ]]; then
-        HP_GUEST_KERNEL_RUNNING="$node_kernel"
+        HP_GUEST_KERNEL_RUNNING="${node_kernel:-unknown}"
     fi
     if [[ -z "${HP_OS_ID:-}" || "${HP_OS_ID:-unknown}" == unknown ]]; then
-        HP_OS_ID="$node_os_id"
+        HP_OS_ID="${node_os_id:-unknown}"
     fi
     if [[ -z "${HP_OS_VERSION_ID:-}" || "${HP_OS_VERSION_ID:-unknown}" == unknown ]]; then
-        HP_OS_VERSION_ID="$node_os_version"
+        HP_OS_VERSION_ID="${node_os_version:-unknown}"
     fi
 }
 
-# build_security_advisory_json - emit the Ubuntu Noble advisory members that
-# every collector reports: fragnesia, januscape, qemuCve20243446, and vmscape.
-#
-# The CVE identifiers, the fixed package versions, the Fragnesia kernel ABI, and
-# the Ubuntu fix status all come from the generated minimum table through
-# minimum_version(). The slurm/standalone JSON and the k8s JSON therefore read one
-# source and cannot drift apart the way the two hardcoded copies did. Check
-# results stay caller-supplied because each collector names them differently
-# (WORKER_* on slurm and standalone, HP_* on k8s).
-#
-# Output is a run of JSON object members, each terminated with a comma, meant to
-# be spliced into a "security" object that still emits members of its own.
-#
-# Every option is optional and takes a value:
-#   --fragnesia-status         graded Fragnesia state from the check
-#   --fragnesia-compared-abi   ABI minimum the check actually compared against
-#   --ubuntu-kernel-status     aggregate Noble linux package-floor verdict
-#   --ubuntu-kernel-abi        running 6.8 kernel ABI observed by the check
-#   --ubuntu-kernel-floor      aggregate ABI minimum the check compared against
-#   --januscape-cpu-exposed    JSON bool: guest-visible svm/vmx
-#   --januscape-kvm-exposed    JSON bool: /dev/kvm present
-#   --januscape-module         loaded KVM module name
-#   --januscape-nested-enabled nested KVM parameter state
-#   --januscape-exposed        JSON bool or already-quoted "unknown"
-#   --januscape-status         graded Januscape state from the check
-#   --qemu-status              graded CVE-2024-3446 state from the check
-#   --vmscape-status           graded VMSCAPE state from the check
-#
-# An omitted check status becomes "unknown", and an unresolved minimum becomes
-# "unknown" as well. Neither ever becomes a value that reads as a pass.
+# Emit trailing-comma JSON security advisory members (badEpoll, pwnescape, sctpSendall,
+# kvmSvm, fragnesia, ubuntuNobleKernelMinimum, januscape, qemuCve20243446, vmscape).
 build_security_advisory_json() {
     local host_facts="" pwnescape_json="" sctp_sendall_json="" kvm_svm_json=""
     local bad_epoll_os=unknown bad_epoll_release=unknown bad_epoll_running=unknown
@@ -340,8 +250,6 @@ build_security_advisory_json() {
     local januscape_status="unknown"
     local qemu_status="unknown" vmscape_status="unknown"
 
-    # Every option carries a value, so requiring two remaining words keeps a
-    # truncated argument list from spinning here instead of shifting.
     while [[ $# -gt 1 ]]; do
         case "$1" in
             --host-facts) host_facts="$2"; shift 2 ;;
@@ -458,11 +366,7 @@ build_security_advisory_json() {
         python3 "${AUDIT_COMMON_DIR}/kvm_svm.py" 2>/dev/null) || kvm_svm_json=""
     [[ -n "$kvm_svm_json" ]] || kvm_svm_json='{"status":"unknown","reason":"AMD KVM grader unavailable","exploitTested":false}'
 
-    # ubuntuNobleFixStatus carries the Ubuntu tracker state for the fix itself.
-    # Januscape reads "pending" today: Canonical tracks the fix as 6.8.0-137.137
-    # for Noble but has not released it. The version is reported as
-    # ubuntuNobleKernelFix (a tracked fix), not as a "Minimum" (a released
-    # minimum), and the pair replaces the retired "no fix available" claim.
+    # ubuntuNobleFixStatus carries the Ubuntu tracker state (e.g. pending vs released).
     cat <<EOF
     "badEpoll": ${bad_epoll_json},
     "pwnescape": ${pwnescape_json},
@@ -513,16 +417,7 @@ build_security_advisory_json() {
 EOF
 }
 
-# version_meets_minimum - grade an observed version against a minimum, and refuse to
-# grade at all when either side is unknown.
-#
-# version_ge() strips non-numeric text before comparing, so an "unknown" minimum
-# collapses to 0.0.0 and every observed version compares greater. A collector
-# that fed an unresolved minimum straight into version_ge would therefore report a
-# host as meeting a recommendation nobody could read. Callers use this wrapper
-# for every minimum that comes from the generated table: a minimum with no digits,
-# or a missing observed version, returns non-zero and leaves the caller's
-# not-verified default in place.
+# Compare observed against minimum, failing if either is unknown or non-numeric.
 version_meets_minimum() {
     local observed="${1:-unknown}"
     local minimum="${2:-unknown}"
@@ -531,42 +426,11 @@ version_meets_minimum() {
     version_ge "$observed" "$minimum"
 }
 
-# Keys read out of the virtio-net check's --summary object, in the order
-# virtio_net_check_facts assigns them. Append only: the index of every existing
-# key is the contract between this list and the case statement below.
-#
-# The virtioNetWorstObserved* group and virtioNetObservedJson carry per-host
-# facts past the cluster rollup. Without them a fleet where one node is proven
-# below the minimum and another is unresolved reports the rollup's "unknown",
-# which grades as a warning, instead of "fail", which grades as critical: a
-# machine proven vulnerable would be softened because a different machine was
-# unreadable.
+# Append-only key order matching virtio_net_check_facts's case indices below.
 VIRTIO_NET_SUMMARY_KEYS="virtioNet virtioNetLine virtioNetMode virtioNetSource virtioNetReason dpuIsolationJson state virtioNetWorstObserved virtioNetWorstObservedLine virtioNetWorstObservedMode virtioNetWorstObservedHost virtioNetObservedJson snap4Json"
 
-# virtio_net_check_facts - resolve the BlueField VIRTIO-Net controller state.
-#
-# Sets, for security_version_audit.py:
-#   VIRTIO_NET_VERSION        --virtio-net         (a version, "not-installed", or "unknown")
-#   VIRTIO_NET_LINE           --virtio-net-line    (release train; empty when unnamed)
-#   VIRTIO_NET_MODE           --virtio-net-mode    (dpu / nic / absent)
-#   VIRTIO_NET_SOURCE         --virtio-net-source  (how the version was read)
-#   VIRTIO_NET_REASON         --virtio-net-reason  (why it was not read)
-#   VIRTIO_NET_ISOLATION_JSON --dpu-isolation-json (the RShim posture evidence)
-#   SNAP4_JSON                --snap4-json         (the SNAP-4 container rollup,
-#                                                   read on the same DPU path)
-# plus VIRTIO_NET_STATE for the operator log.
-#
-# The check self-dispatches per node, because a DPU is per node and a head-node
-# answer would be a false negative. It is run in --summary mode here because the
-# audit runs the collectors before run_checks.py, so the full per-host evidence
-# the check writes into check_data is not available yet.
-#
-# Every failure path yields "unknown" with empty evidence. A missing check, a
-# missing python3, a non-zero exit, and unparseable output all mean the same
-# thing: the controller version was not observed. Reporting "not-installed"
-# there would grade a BlueField-3 in DPU mode as not applicable, which is the
-# false pass this check exists to prevent. Empty isolation evidence likewise
-# grades as unknown rather than as a clean host.
+# Resolve BlueField VIRTIO-Net and SNAP-4 state via virtio-net-check.py --summary.
+# Failure paths yield "unknown" (never "not-installed") to avoid false passes.
 virtio_net_check_facts() {
     VIRTIO_NET_VERSION="unknown"
     VIRTIO_NET_LINE=""
@@ -589,21 +453,11 @@ virtio_net_check_facts() {
         return 0
     fi
 
-    # Relay the check's warnings the way run_checks.py relays every audit
-    # check's: verbatim on stderr, with a non-zero exit treated as "no data"
-    # rather than as a failed run. Command substitution captures fd 1 only, so
-    # the check's stderr reaches the operator without any chance of corrupting
-    # the JSON being parsed from stdout.
-    #
-    # Not 2>/dev/null. The fan-out degradation notice, which says the check
-    # could not reach part of the fleet, exists only on stderr. The text
-    # survives in virtioNetReason in the values file either way, but an
-    # operator watching a live run would otherwise see nothing at all.
+    # Keep stderr unredirected so fan-out degradation warnings reach the operator.
     local payload=""
     payload=$(python3 "$check" --summary) || payload=""
     [[ -n "$payload" ]] || return 0
 
-    # One line per key, newlines flattened, so a JSON blob survives the read.
     local parsed=""
     parsed=$(printf '%s' "$payload" | python3 -c '
 import json, sys
@@ -640,25 +494,12 @@ for key in sys.argv[1:]:
     return 0
 }
 
-# dcgm_versions_from_tag - split a dcgm-exporter image tag into its two versions.
-#
-# NVIDIA tags dcgm-exporter as <dcgm-version>-<exporter-version>-<os>, for
-# example 4.4.2-4.7.1-ubuntu22.04, which is DCGM 4.4.2 and exporter 4.7.1.
-# Position is the entire contract. Published tags exist in both orderings by
-# magnitude (4.2.3-4.1.3 has DCGM ahead of the exporter, 4.4.0-4.5.0 has it
-# behind), so the two fields must never be sorted, compared, or inferred from
-# each other, only read in order.
-#
-# Prints "<dcgm> <exporter>". A tag that does not match the grammar prints
-# "unknown unknown", never a partial read: both components are 4.x and grading
-# one against the other's minimum would look entirely plausible while being wrong.
+# Parse "<dcgm>-<exporter>-<os>" tag strictly by position; prints "<dcgm> <exporter>" or "unknown unknown".
 dcgm_versions_from_tag() {
     local tag="${1:-}"
-    tag="${tag##*/}"    # drop any registry / repository prefix
-    tag="${tag##*:}"    # keep the tag when a full image reference was passed
-    tag="${tag%%@*}"    # drop a digest suffix
-    # The trailing OS segment is required, so a truncated or reordered tag fails
-    # the match instead of producing one confident field.
+    tag="${tag##*/}"
+    tag="${tag##*:}"
+    tag="${tag%%@*}"
     if [[ "$tag" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-([0-9]+\.[0-9]+\.[0-9]+)-[A-Za-z] ]]; then
         printf '%s %s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
         return 0
@@ -666,28 +507,8 @@ dcgm_versions_from_tag() {
     printf 'unknown unknown\n'
 }
 
-# dcgm_exporter_from_kubectl reads the dcgm-exporter image from the Kubernetes API.
-#
-# Usage: dcgm_exporter_from_kubectl cluster|slurm
-#
-# The exporter version exists only in its container image tag, so this is the
-# one place the audit reads that tag from a live pod list. The k8s harness and
-# the Slurm harness both call it. It makes one read-only `kubectl get pods`
-# call with a bounded request timeout and sets four globals:
-# DCGM_EXPORTER_IMAGE, DCGM_EXPORTER_PRESENT, DCGM_EXPORTER_VERSION_SOURCE, and
-# DCGM_EXPORTER_VERSION_REASON.
-#
-# "cluster" scope is the k8s harness, where the kubectl context is the audited
-# cluster. A complete pod list with no exporter therefore proves absence.
-#
-# "slurm" scope is the fallback for Slurm on Kubernetes (Slinky, SUNK,
-# Soperator), where the exporter runs as a pod beside the Slurm workers. The
-# audit host can have a kubectl context for some other cluster, so the image is
-# accepted only when one pod name, pod hostname, or Kubernetes node name in the
-# list is also a Slurm node name from sinfo. This scope never claims absence,
-# because the exporter can also run outside Kubernetes. Each path that cannot
-# read a version keeps the exporter unknown and records the reason, so the
-# fallback cannot change an unknown grade into a false pass or a false fail.
+# Read dcgm-exporter image from kubectl (scope: cluster | slurm).
+# In slurm scope, require a pod/node name matching sinfo and never claim absence.
 dcgm_exporter_from_kubectl() {
     local scope="${1:-cluster}"
     local pods_json matched request_timeout=60s
@@ -704,8 +525,6 @@ dcgm_exporter_from_kubectl() {
         DCGM_EXPORTER_VERSION_REASON="jq is not installed on the audit host"
         return 0
     fi
-    # A fallback must not stall a Slurm audit, so it waits less than the
-    # k8s harness, where this list is primary evidence.
     [[ "$scope" == "slurm" ]] && request_timeout=20s
     if ! pods_json=$(kubectl get pods --all-namespaces -o json \
             --request-timeout="$request_timeout" 2>/dev/null) || [[ -z "$pods_json" ]]; then
@@ -743,21 +562,8 @@ dcgm_exporter_from_kubectl() {
     return 0
 }
 
-# slurm_k8s_worker_dcgm reads DCGM and NVSentinel evidence for one Slurm worker
-# from the Kubernetes API on Slurm on Kubernetes (Slinky, SUNK, Soperator).
-#
-# Usage: slurm_k8s_worker_dcgm <worker hostname>
-#
-# There DCGM runs in its own pod (GPU Operator nvidia-dcgm, or the host engine
-# embedded in dcgm-exporter), so the slurmd container has no dcgmi. The worker
-# is the pod whose name or hostname is the worker hostname, or the node with
-# that name; that proves the context is this cluster. Sets K8S_DCGM_POD ("<ns>/<pod>" of a Running DCGM
-# pod on the worker's node), K8S_DCGM_EXEC (true when dcgmi runs in that pod),
-# K8S_NVSENTINEL (true, false, or unknown) and K8S_DCGM_REASON.
-#
-# NVSentinel is true when its gpu-health-monitor runs on the worker's node and
-# fault-quarantine runs without --dry-run=true. Quarantine cordons the node,
-# and the Slurm operator marks a cordoned node DRAIN.
+# Find Running DCGM pod and NVSentinel state on a Slurm-on-K8s worker node.
+# Sets K8S_DCGM_POD, K8S_DCGM_EXEC, K8S_NVSENTINEL, K8S_DCGM_REASON.
 slurm_k8s_worker_dcgm() {
     local worker="$1" pods_json node
     K8S_DCGM_POD="" K8S_DCGM_EXEC=false K8S_NVSENTINEL=unknown K8S_DCGM_REASON=""
@@ -798,17 +604,11 @@ slurm_k8s_worker_dcgm() {
     return 0
 }
 
-# k8s_dcgmi runs dcgmi in the DCGM pod that slurm_k8s_worker_dcgm found.
 k8s_dcgmi() {
     timeout "${K8S_DCGMI_TIMEOUT:-60}" kubectl exec -n "${K8S_DCGM_POD%%/*}" "${K8S_DCGM_POD#*/}" -- dcgmi "$@"
 }
 
-# dcgm_version_from_check - the DCGM version the host check already collected.
-#
-# host-check.sh owns the `dcgmi --version` parse and emits WORKER_DCGM_VERSION
-# as its first non-blank line ("dcgmi  version: 4.6.0"), or "not-found" when
-# dcgmi is absent. This reads that one value; it does not add a second dcgmi
-# call or a second parser.
+# Extract DCGM version from WORKER_DCGM_VERSION in host-check output.
 dcgm_version_from_check() {
     local raw
     raw=$(printf '%s\n' "${1:-}" | grep '^WORKER_DCGM_VERSION=' | head -1 | cut -d= -f2- || true)
@@ -821,9 +621,7 @@ dcgm_version_from_check() {
     fi
 }
 
-# Print the containerd release that the kubelet reports for one node. $1 is
-# the `kubectl get nodes -o json` document and $2 is the node name. A node
-# that runs a different runtime, for example CRI-O, prints nothing.
+# Print containerd version reported by kubelet for node $2 from nodes JSON $1.
 kubelet_containerd_version() {
     jq -r --arg node "${2:-}" '.items[]? | select(.metadata.name == $node)
         | (.status.nodeInfo.containerRuntimeVersion // "")
@@ -831,10 +629,7 @@ kubelet_containerd_version() {
         <<< "${1:-}" 2>/dev/null | head -1 || true
 }
 
-# Select the containerd version to grade. $1 is the host read and $2 is the
-# kubelet report. The host read finds no binary when a distribution keeps
-# containerd outside PATH, as K3s and RKE2 do, although that containerd runs
-# every pod. In that case the kubelet report is the evidence.
+# Fall back to kubelet containerd version when host binary is absent from PATH (e.g. K3s/RKE2).
 resolve_containerd_version() {
     local host="${1:-unknown}" kubelet="${2:-}"
     case "$host" in
@@ -844,8 +639,6 @@ resolve_containerd_version() {
 }
 
 build_security_version_audit() {
-    # $1 is raw host-check KEY=VALUE output. Remaining arguments are versions
-    # collected from the worker container and GPU checks.
     local check_output="${1:-}"
     local driver="${2:-unknown}"
     local nct="${3:-unknown}"
@@ -856,6 +649,7 @@ build_security_version_audit() {
     local harness="${8:-${CLUSTERMAX_AUDIT_HARNESS:-}}"
     local containerd="${9:-unknown}"
     local policy="${WORKLOAD_DIR}/security_version_audit.py"
+    local fallback_json='{"amdDriver":{"status":"unknown"},"nvidiaDriver":{"status":"unknown"},"nvidiaContainerToolkit":{"status":"unknown"},"cudaToolkit":{"status":"unknown"},"docker":{"status":"unknown"},"runc":{"status":"unknown"},"containerd":{"status":"unknown"},"connectxFirmware":{"status":"unknown"},"dcgm":{"status":"unknown"},"dcgmExporter":{"status":"unknown"},"virtioNetBluefield":{"status":"unknown"},"dpuHostIsolation":{"status":"unknown"},"snap4Container":{"status":"unknown"}}'
     if [[ -z "$cuda" ]]; then
         cuda=$(printf '%s\n' "$check_output" | grep '^WORKER_NVCC_VERSION=' | head -1 | cut -d= -f2- || true)
     fi
@@ -877,46 +671,13 @@ build_security_version_audit() {
     [[ -n "$amd_evidence" ]] || amd_evidence='{}'
     args+=(--amd-model "${amd_model:-unknown}" --amd-driver-evidence "$amd_evidence")
 
-    # BlueField VIRTIO-Net controller (NVIDIA a_id 5815, CVE-2026-65094). The
-    # version lives on the DPU ARM side, so it comes from the fabric check
-    # rather than from the host-check KEY=VALUE stream. The check reports
-    # "unknown" for every state it could not resolve and "not-installed" only
-    # for a completed scan that found no applicable DPU, so a check that cannot
-    # run never reaches the evaluator as a pass.
-    # DCGM and dcgm-exporter (NVIDIA a_id 5857, CVE-2026-47483). The DCGM
-    # version comes from the host check's existing dcgmi parse. The exporter
-    # version exists only in its container image tag, which is a Kubernetes
-    # deployment detail, so the k8s collector supplies DCGM_EXPORTER_IMAGE and
-    # DCGM_EXPORTER_PRESENT. The standalone collector also supplies
-    # DCGM_EXPORTER_PRESENT, from its socket, systemd, and process scan, because
-    # that one host is the whole fleet and the scan can therefore be complete.
-    # The Slurm collectors read the tag through dcgm_exporter_from_kubectl when
-    # the audit host has a kubectl context for the same Slurm-on-Kubernetes
-    # cluster. Otherwise Slurm reports unknown with the reason, because its
-    # port 9400 scan carries no version. "not-installed" is claimed only when
-    # a scan positively found none.
     local dcgm dcgm_exporter tag_dcgm tag_exporter
     dcgm=$(dcgm_version_from_check "$check_output")
     dcgm_exporter="unknown"
     if [[ -n "${DCGM_EXPORTER_IMAGE:-}" ]]; then
         read -r tag_dcgm tag_exporter <<< "$(dcgm_versions_from_tag "$DCGM_EXPORTER_IMAGE")"
         dcgm_exporter="$tag_exporter"
-        # The image tag also carries the DCGM version the exporter ships, which
-        # is the only source on a k8s node with no dcgmi.
-        #
-        # "not-installed" defers to the tag as well as "unknown". The exporter
-        # image being on this node is positive proof that DCGM is deployed here
-        # as a container, so a host-level "no dcgmi binary" is not evidence of
-        # absence. On a GPU Operator cluster, the common Kubernetes shape, the
-        # host never has dcgmi, so gating on "unknown" alone meant the fallback
-        # never fired on exactly the hosts it was written for: a node running
-        # DCGM below the minimum graded not_applicable, saying DCGM was not
-        # installed, while the tag proved otherwise.
-        #
-        # A real version read from the running host engine still wins, and a
-        # malformed tag leaves "unknown" rather than restoring "not-installed",
-        # because a deployed controller with an unreadable version is a warning
-        # and not a clean host.
+        # Exporter image proves containerized DCGM is deployed even when host lacks dcgmi.
         case "$dcgm" in
             unknown|not-installed) dcgm="$tag_dcgm" ;;
         esac
@@ -924,8 +685,6 @@ build_security_version_audit() {
         dcgm_exporter="not-installed"
     fi
     args+=(--dcgm "$dcgm" --dcgm-exporter "$dcgm_exporter")
-    # The full k8s collector reads the tag through monitoring-k8s.sh and sets
-    # no source, so an image without a source is still a kubectl image tag.
     local exporter_source="${DCGM_EXPORTER_VERSION_SOURCE:-}"
     [[ -z "$exporter_source" && -n "${DCGM_EXPORTER_IMAGE:-}" ]] \
         && exporter_source="kubectl_image_tag"
@@ -933,9 +692,7 @@ build_security_version_audit() {
     [[ -n "${DCGM_EXPORTER_VERSION_REASON:-}" ]] \
         && args+=(--dcgm-exporter-reason "${DCGM_EXPORTER_VERSION_REASON}")
 
-    # "per-host" grades one host of a fleet for security_fleet.py, which keeps
-    # the cluster-wide VIRTIO-Net rollup from the sampled run, so the
-    # fabric-wide virtio-net check is not repeated for every host.
+    # Skip fabric-wide virtio-net scan on standalone or per-host fleet passes.
     if [[ "$harness" == "standalone" || "$harness" == "per-host" ]]; then
         VIRTIO_NET_VERSION="not-installed"
         VIRTIO_NET_LINE=""
@@ -959,11 +716,6 @@ build_security_version_audit() {
     [[ -n "$VIRTIO_NET_SOURCE" ]] && args+=(--virtio-net-source "$VIRTIO_NET_SOURCE")
     [[ -n "$VIRTIO_NET_REASON" ]] && args+=(--virtio-net-reason "$VIRTIO_NET_REASON")
     [[ -n "$VIRTIO_NET_STATE" ]] && args+=(--virtio-net-state "$VIRTIO_NET_STATE")
-    # Per-host facts that must survive the cluster rollup. Each value is a
-    # single quoted array element, so an embedded JSON array, spaces, brackets,
-    # or quotes cannot split the argument list; this is the same handling
-    # dpu-isolation-json already uses. Empty values are omitted so the
-    # evaluator falls back to the rollup, which is the pre-existing behavior.
     [[ -n "$VIRTIO_NET_WORST" ]] && args+=(--virtio-net-worst "$VIRTIO_NET_WORST")
     [[ -n "$VIRTIO_NET_WORST_LINE" ]] \
         && args+=(--virtio-net-worst-line "$VIRTIO_NET_WORST_LINE")
@@ -978,28 +730,16 @@ build_security_version_audit() {
     [[ -n "$SNAP4_JSON" ]] && args+=(--snap4-json "$SNAP4_JSON")
 
     if [[ ! -f "$policy" ]] || ! command -v python3 >/dev/null 2>&1; then
-        printf '%s\n' '{"amdDriver":{"status":"unknown"},"nvidiaDriver":{"status":"unknown"},"nvidiaContainerToolkit":{"status":"unknown"},"cudaToolkit":{"status":"unknown"},"docker":{"status":"unknown"},"runc":{"status":"unknown"},"containerd":{"status":"unknown"},"connectxFirmware":{"status":"unknown"},"dcgm":{"status":"unknown"},"dcgmExporter":{"status":"unknown"},"virtioNetBluefield":{"status":"unknown"},"dpuHostIsolation":{"status":"unknown"},"snap4Container":{"status":"unknown"}}'
+        printf '%s\n' "$fallback_json"
         return 0
     fi
 
-    # host-check.sh reports "true" only when it actually read a bus (the RDMA
-    # sysfs tree, or a PCI listing that names no NVIDIA device) and "false" when
-    # it could not, and the key is absent from a check that never ran. Only the
-    # positive claim may reach the evaluator, because a complete inventory with
-    # no NVIDIA device grades not_applicable, which reads as a pass. Every other
-    # value leaves the flag off, and the evaluator reports unknown.
+    # Only assert NIC inventory completeness when host-check positively scanned a bus.
     if grep -q '^WORKER_SECURITY_NIC_INVENTORY_COMPLETE=true$' <<< "$check_output"; then
         args+=(--connectx-inventory-complete)
     fi
 
-    # The NVIDIA driver minimum only applies where an NVIDIA GPU exists, and
-    # absence graded not_applicable reads as a pass. Set the flag only when
-    # every named host record completed a PCI scan and reported no NVIDIA
-    # device. A record that omits those keys is not an absence claim. A stream
-    # with no host name still needs one completed absence pair and no contrary
-    # line. A mixed fleet, an unread bus, or a missing key leaves the flag off,
-    # and the evaluator keeps reporting unknown so the provider is asked to
-    # attest.
+    # Assert NVIDIA GPU absence only when every named host completed a scan and reported none.
     local gpu_hosts gpu_complete gpu_absent
     gpu_hosts=$(printf '%s\n' "$check_output" | grep -c '^WORKER_HOSTNAME=' || true)
     gpu_complete=$(printf '%s\n' "$check_output" | grep -c '^WORKER_SECURITY_GPU_INVENTORY_COMPLETE=true$' || true)
@@ -1022,19 +762,14 @@ build_security_version_audit() {
         if [[ "$vendor" == "0x15b3" ]]; then
             args+=(--connectx-firmware "${dev}=${fw}")
         elif [[ -z "$vendor" || "$vendor" == "unknown" ]]; then
-            # A completed device scan is only not-applicable when every
-            # observed device is positively identified as non-NVIDIA.
             args+=(--connectx-firmware "${dev}=unknown")
         fi
     done <<< "$check_output"
 
-    python3 "$policy" "${args[@]}" 2>/dev/null \
-        || printf '%s\n' '{"amdDriver":{"status":"unknown"},"nvidiaDriver":{"status":"unknown"},"nvidiaContainerToolkit":{"status":"unknown"},"cudaToolkit":{"status":"unknown"},"docker":{"status":"unknown"},"runc":{"status":"unknown"},"containerd":{"status":"unknown"},"connectxFirmware":{"status":"unknown"},"dcgm":{"status":"unknown"},"dcgmExporter":{"status":"unknown"},"virtioNetBluefield":{"status":"unknown"},"dpuHostIsolation":{"status":"unknown"},"snap4Container":{"status":"unknown"}}'
+    python3 "$policy" "${args[@]}" 2>/dev/null || printf '%s\n' "$fallback_json"
 }
 
-# Some Slurm/Pyxis integrations return a zero srun status after the task plugin
-# reports that Enroot could not import or start the container. Treat those
-# semantic errors as check failures so the audit does not publish a false pass.
+# Match Pyxis/Enroot runtime failures even when srun exits zero.
 pyxis_check_failure_lines() {
     local output="${1:-}"
     grep -Ei \
@@ -1051,9 +786,6 @@ pyxis_check_output_has_failure() {
     fi
 }
 
-# The GPU worker container test starts only when srun exposes the Pyxis
-# options and a GPU partition is known. Without a partition the test never
-# starts, and pyxisRuntimeWorks remains the default false.
 pyxis_worker_test_should_run() {
     local cli_available="${1:-}"
     local gpu_partition="${2:-}"
@@ -1096,10 +828,7 @@ rocm_counter_access_state() {
     fi
 }
 
-# List NCCL libraries installed on the host while excluding Enroot/Pyxis
-# container data. A failed image import can leave a partial libnccl.so below an
-# enroot-data tree; reporting that file as host NCCL makes the audit depend on
-# which containers a previous job happened to attempt.
+# List host libnccl.so* while excluding enroot-data/enroot-cache container trees.
 find_host_nccl_candidates() {
     local roots=("$@")
     (( ${#roots[@]} > 0 )) || roots=(/usr /opt /lib /lib64)
@@ -1109,9 +838,7 @@ find_host_nccl_candidates() {
         -o -name 'libnccl.so*' -print 2>/dev/null
 }
 
-# Convert a Kubernetes resource.Quantity string to a plain number. Kubernetes
-# canonicalizes large extended-resource counts with SI suffixes (for example,
-# 1000 shared RDMA devices becomes "1k"), which jq's tonumber rejects.
+# Convert a Kubernetes resource.Quantity string (e.g. "1k", "64Gi") to a plain number.
 k8s_quantity_to_number() {
     local quantity="${1:-0}"
     if [[ ! "$quantity" =~ ^([+-]?[0-9]+([.][0-9]+)?)([numkKMGTPE]|[KMGTPE]i|[eE][+-]?[0-9]+)?$ ]]; then
@@ -1148,9 +875,7 @@ k8s_quantity_to_number() {
     }'
 }
 
-# Render a Kubernetes memory quantity for operators. Keep the binary conversion
-# used by Ki/Mi/Gi inputs, but cap the display at the familiar GB label so a
-# multi-terabyte node reads as (for example) 2657.6 GB instead of raw Ki.
+# Render a Kubernetes memory quantity in human-readable B/KB/MB/GB.
 format_k8s_memory() {
     local quantity="${1:-N/A}"
     local bytes
@@ -1510,9 +1235,7 @@ select_gpu_partition() {
         | cut -d'|' -f3-
 }
 
-# Preserve three states in security JSON. Missing check evidence must never be
-# serialized as a negative finding because that would turn an unverified host
-# boundary into a false pass.
+# Emit JSON true/false, or "unknown" when unverified.
 json_bool_or_unknown() {
     case "${1:-}" in
         true|false) printf '%s' "$1" ;;
@@ -1520,18 +1243,12 @@ json_bool_or_unknown() {
     esac
 }
 
-# Query and user-interface ports of multi-tenant metrics backends, with the
-# product behind each one. A query answered on one of these ports can carry
-# another tenant's series, so the security audit checks them.
+# Query and user-interface ports of multi-tenant metrics backends (tested for tenant isolation).
 CMAX_MONITORING_QUERY_PORTS="3000:grafana 8428:victoriametrics 8481:vmselect 9009:mimir 9090:prometheus 10902:thanos"
-# Per-node exporter ports. Platform evidence only: an exporter publishes its own
-# host's metrics, so it answers no tenancy question and is never checked.
+# Per-node exporter ports (platform evidence only).
 CMAX_MONITORING_EXPORTER_PORTS="9100:node-exporter 9400:dcgm-exporter"
-# Process comm names that identify a backend, for a containerized or tarball
-# install with no systemd unit and no socket visible to an unprivileged `ss`.
 CMAX_MONITORING_PROCESSES="prometheus:prometheus grafana:grafana grafana-server:grafana thanos:thanos victoria-metrics:victoriametrics vmselect:vmselect mimir:mimir cortex:cortex"
 
-# _cmax_list_add LIST ITEM - print LIST with ITEM appended when it is absent.
 _cmax_list_add() {
     local list="${1:-}" item="${2:-}"
     if [[ -z "$item" ]]; then printf '%s' "$list"; return 0; fi
@@ -1541,7 +1258,6 @@ _cmax_list_add() {
     printf '%s' "${list:+$list }$item"
 }
 
-# _cmax_json_array_body LIST - print a space-separated list as JSON array items.
 _cmax_json_array_body() {
     local out="" item
     for item in ${1:-}; do
@@ -1550,21 +1266,11 @@ _cmax_json_array_body() {
     printf '%s' "$out"
 }
 
-# collect_monitoring_evidence LISTEN_ADDRESSES - record monitoring endpoints and
-# platform names in MONITORING_ENDPOINTS / MONITORING_PLATFORMS.
-#
-# A boolean ("prometheus": true) tells the reader a backend exists but gives the
-# security audit nothing to check. The address and the product name make the
-# observability-isolation check work with no operator configuration, and they
-# keep "Grafana is running but did not answer" distinguishable from
-# "no Grafana here". Input is one listen address per line, as `ss -tln` or
-# `netstat -tln` reports it in its Local Address:Port column.
+# Record monitoring query endpoints and platform names from listen addresses and processes.
 collect_monitoring_evidence() {
     local listening="${1:-}"
     local endpoint_list="" platform_list="" entry port product line token host name
 
-    # Each line may be a bare `addr:port` (the column the collectors extract) or
-    # a complete `ss` / `netstat` row, so every token on the line is considered.
     while IFS= read -r line; do
         [[ -z "$line" ]] && continue
         for token in $line; do
@@ -1588,16 +1294,7 @@ collect_monitoring_evidence() {
         done
     done <<< "$listening"
 
-    # `pgrep -x` anchors the whole process name, so a bare name misses the build
-    # suffix that the real binaries carry: VictoriaMetrics ships
-    # victoria-metrics-prod and vmselect-prod. The optional group accepts a build
-    # tag or a version and nothing else, which matches the Python rule in
-    # cmax/obs_discovery.py and still rejects prometheus-node-exporter.
-    #
-    # `pgrep -x` matches the kernel comm, which is capped at 15 characters, so a
-    # longer name arrives truncated and the pattern above can never see it:
-    # victoria-metrics-prod reads as victoria-metric. For a name of 15 or more
-    # characters the truncation is therefore tried as well.
+    # Accept optional build/version suffix (e.g. victoria-metrics-prod) and 15-char kernel comm truncation.
     for entry in $CMAX_MONITORING_PROCESSES; do
         name="${entry%%:*}"
         if pgrep -x "${name}([-_.]?(prod|[0-9][0-9._-]*))?" >/dev/null 2>&1; then
@@ -2205,17 +1902,12 @@ ${security_advisory_json}
 EOF
 }
 
-# kv_lines_to_json - convert KEY=VALUE lines on stdin into a JSON object.
-# Used to fold raw WORKER_* check output into audit_data (e.g. the k8s host check).
+# Convert KEY=VALUE lines on stdin into a JSON object.
 kv_lines_to_json() {
     jq -Rn '[inputs | capture("^(?<key>[^=]+)=(?<value>.*)$")?] | from_entries'
 }
 
-# slurm_job_gpus_per_node [NODE] - print how many GPUs a job step should request.
-# A step sees only the GPUs it requests, so a check that requests one GPU on a
-# node the job holds whole cannot see NVLink between the others. Inside an
-# allocation this prints the job's GPUs on NODE, or the smallest per-node count
-# without NODE. Outside an allocation, or when the count is unknown, it prints 1.
+# Print how many GPUs a job step should request (job's per-node count inside an allocation, else 1).
 slurm_job_gpus_per_node() {
     local node="${1:-}" line nodes count min=""
     if [[ -z "${SLURM_JOB_ID:-}" ]]; then

@@ -1,63 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch the published ClusterMAX minimum version table over HTTPS.
-
-`cmax/scripts/1-audit/minimum-versions.json` is the source of truth for
-every minimum version the audit grades against. The daily
-`minimum-versions-refresh` workflow regenerates that file, and the
-`minimum-versions-publish` workflow deploys the merged file to the GitHub Pages
-site of this repository. The Pages site serves that one file at one stable
-address:
-
-    https://semianalysisai.github.io/ClusterMAX/minimum-versions.json
-
-The published copy adds two top-level stamps to the table:
-
-  * `refreshed` is when the daily refresh last read the upstream feeds
-    successfully. It moves every day, also when no minimum changed.
-  * `changed` is when a minimum value last changed.
-
-The command line compares `refreshed` against the current time to decide if
-the table it grades against is stale. A table without `refreshed`, for
-example the table that ships inside the package, uses `generated`.
-
-This module reads that address and stores the result in a user cache
-directory. A pip installation freezes the minimum table inside the wheel, and
-`cmax.minimum_refresh` cannot help there, because it rebuilds the table from the
-upstream feeds and needs a writable checkout. This module needs one HTTPS GET
-request and a writable cache directory, so it works for a wheel installation
-and for a checkout.
-
-Every audit fetches by default on startup, so an installed client
-grades against the current published minimums without any flag. A cluster
-under audit frequently has no outbound network access, so a failed fetch
-prints one warning and the audit continues against the installed table. An
-operator who needs a committed audit result to stay reproducible from the
-committed table opts out with `cmax audit --no-fetch-minimums`.
-
-Design rules:
-
-  * The module is standard library only, the same as `cmax.minimum_refresh`.
-  * The module never raises to its caller. `sync()` reports the outcome in a
-    `SyncResult`, so a failed fetch prints a warning and the audit continues
-    against the installed table.
-  * A conditional GET request sends the stored entity tag, so a daily run
-    transfers no body when no minimum moved.
-  * The fetched table replaces the installed table only when it is valid and
-    it is not older than the installed table. A published table can therefore
-    move the minimums forward, and it can never move them backward.
-  * A failed fetch leaves the last successfully fetched table in the cache.
-    `cached_table()` hands that copy to the audit, so one launch with a
-    working network keeps every later offline run on the newest table this
-    host has seen.
-  * When the fetch fails and the table in use was last refreshed more than
-    `STALE_AFTER_DAYS` days ago, `stale_warning()` gives a warning. The audit
-    still runs.
-
-Command line::
-
-    python3 -m cmax.minimum_sync
-    python3 -m cmax.minimum_sync --url https://semianalysisai.github.io/ClusterMAX/minimum-versions.json
-"""
+"""Fetch and cache the published ClusterMAX minimum version table over HTTPS."""
 
 from __future__ import annotations
 
@@ -112,32 +54,22 @@ def published_url() -> str:
 
 
 def cache_dir() -> Path:
-    """Return the writable directory that holds the fetched table.
-
-    The audit runs as a normal user, and a wheel installation is frequently
-    read-only, so the cache never goes next to the installed table.
-    """
+    """Return the user-writable cache directory for the fetched minimum table."""
     base = os.environ.get("XDG_CACHE_HOME", "").strip()
     root = Path(base).expanduser() if base else Path.home() / ".cache"
     return root / "clustermax"
 
 
 def cache_path() -> Path:
-    """Return the path of the fetched table."""
     return cache_dir() / CACHE_FILE
 
 
 def state_path() -> Path:
-    """Return the path of the cache validators."""
     return cache_dir() / STATE_FILE
 
 
 def read_state() -> dict[str, str]:
-    """Return the stored validators for the current address, or an empty map.
-
-    The state records the address that produced the cached table. A changed
-    address therefore starts a full fetch instead of a conditional fetch.
-    """
+    """Return stored HTTP validators for the current published URL, or {}."""
     try:
         data = json.loads(state_path().read_text())
     except (OSError, json.JSONDecodeError):
@@ -176,12 +108,7 @@ def parse_stamp(value: Any) -> datetime | None:
 
 
 def refreshed_stamp(table: Any) -> str | None:
-    """Return the stamp that tells when the table was last refreshed, or None.
-
-    The published copy carries `refreshed`, which moves every day. A table
-    without a usable `refreshed` value, for example the table inside the
-    package, was last refreshed when it was generated.
-    """
+    """Return the table's `refreshed` (or fallback `generated`) timestamp string, or None."""
     if not isinstance(table, dict):
         return None
     for key in ("refreshed", "generated"):
@@ -204,11 +131,7 @@ def stale_warning(
     now: datetime | None = None,
     max_days: int = STALE_AFTER_DAYS,
 ) -> str | None:
-    """Return a warning when the table in use is stale, or None.
-
-    The caller gives this warning only after a failed fetch. A table with no
-    usable stamp is stale.
-    """
+    """Return a staleness warning after a failed fetch when `refreshed` is missing or older than `max_days`."""
     stamp = parse_stamp(refreshed)
     if stamp is None:
         return (
@@ -230,13 +153,7 @@ def stale_warning(
 
 
 def validate(payload: bytes) -> dict[str, Any]:
-    """Return the parsed table, or raise `MinimumSyncError`.
-
-    The audit grades against this data, so a partial or unknown document must
-    never reach the cache. The reader `minimum_versions.py` accepts one schema
-    version, and this check gives the operator a clear message before the
-    reader fails.
-    """
+    """Parse and validate a fetched minimum table, or raise MinimumSyncError."""
     try:
         table = json.loads(payload.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -316,11 +233,7 @@ def fetch(
 
 
 def store(payload: bytes) -> Path:
-    """Write the fetched table to the cache and return its path.
-
-    The write is atomic. A run that stops during the write therefore leaves
-    the previous cached table in place instead of a truncated file.
-    """
+    """Atomically write the fetched table to cache and return its path."""
     target = cache_path()
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -336,13 +249,7 @@ def store(payload: bytes) -> Path:
 
 
 def cached_table() -> tuple[Path, str] | None:
-    """Return the cached table path and its `generated` stamp, or None.
-
-    The cache holds the last successfully fetched table. A run whose fetch
-    fails grades against this copy when it is not older than the installed
-    table. The payload is validated again here, so a truncated or foreign
-    file in the cache directory never reaches the audit.
-    """
+    """Return (cache_path, generated) if the cached table exists and validates, else None."""
     try:
         payload = cache_path().read_bytes()
     except OSError:
@@ -360,20 +267,7 @@ def sync(
     timeout: float = DEFAULT_TIMEOUT,
     installed_generated: str | None = None,
 ) -> SyncResult:
-    """Fetch the published table into the cache and report the outcome.
-
-    `installed_generated` is the `generated` timestamp of the table the audit
-    uses now. The fetched table is rejected when it is older, so a published
-    file that regressed cannot retire a newer minimum.
-
-    This function never raises. The audit continues against the installed
-    table for every failure.
-
-    A response with no body means the server reported no change. This function
-    validates the cached file with the same checks as a new body. A file that
-    fails those checks clears the stored validators and reports failure, so
-    the audit keeps the installed table and the next run fetches the table.
-    """
+    """Fetch and validate the published table into cache without raising; reject copies older than installed_generated."""
     address = url or published_url()
     try:
         body, validators = fetch(address, timeout=timeout, validators=read_state())

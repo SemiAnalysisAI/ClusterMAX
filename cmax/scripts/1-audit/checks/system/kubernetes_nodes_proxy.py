@@ -1,32 +1,5 @@
 #!/usr/bin/env python3
-"""Inventory the ClusterRoleBindings that grant GET on the core nodes/proxy resource.
-
-HTTP GET on `nodes/proxy` reaches the kubelet API through the API server. The
-Kubernetes RBAC authorizer accepts a request when a rule names `nodes/proxy`,
-`*`, or `*/proxy`, lists the `get` verb (or `*`), and applies to the core API
-group (`""` or `*`). `*/proxy` covers the proxy subresource of every resource
-in that group, including nodes. `nodes/*` does not match.
-
-Kubernetes ships many ClusterRoles and ClusterRoleBindings labeled
-`kubernetes.io/bootstrapping=rbac-defaults`. Those bindings are the stock
-control plane grants, so the inventory skips a binding that carries the label.
-The `cluster-admin` binding for `system:masters` is one of them. A custom
-binding does not carry the label. The inventory reports that binding even when
-the role itself is a stock role, because a tenant bound to `cluster-admin` can
-reach the kubelet. Skipping the role would hide that grant.
-
-The check reports each grant as the binding, the role, the subject, and the
-`resourceNames` scope of the matching rule. An empty `resourceNames` list means
-every node. The evaluator in `cmax/security.py` reads this object from the
-top-level `kubernetes_nodes_proxy` key of `audit.values.json`.
-
-The inventory fails closed. When `kubectl` cannot read ClusterRoles or
-ClusterRoleBindings, it records the reason under `errors` instead of reporting
-an empty grant list, because an empty grant list is a pass.
-
-This check runs only on the Kubernetes harness. It uses the selected kubectl
-context and it changes no cluster state.
-"""
+"""Inventory non-bootstrap ClusterRoleBindings that grant GET on core `nodes/proxy` (Kubernetes only, read-only, fails closed)."""
 
 from __future__ import annotations
 

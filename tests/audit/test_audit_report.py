@@ -1,50 +1,34 @@
 #!/usr/bin/env python3
-"""Tests for the full cluster audit terminal report."""
-
 from __future__ import annotations
 
-import importlib.util
 import json
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from cmax import runtime_paths
+from cmax import audit_report, runtime_paths
 
 
 RUNTIME_ROOT = runtime_paths.package_runtime_root()
-MODULE_PATH = Path(__file__).resolve().parents[2] / "cmax" / "audit_report.py"
 
 
-def load_module():
-    spec = importlib.util.spec_from_file_location("audit_report_under_test", MODULE_PATH)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+def eval_map(values: dict, **kwargs) -> dict:
+    return {c.key: c for c in audit_report.evaluate(values, RUNTIME_ROOT, **kwargs)}
 
 
-audit_report = load_module()
+def report_rows(audit_data: dict, **values) -> dict:
+    return eval_map({"audit_data": audit_data, **values})
 
 
 def audit_values() -> dict:
     return {
         "audit_data": {
             "securityVersions": {
-                "nvidiaDriver": {
-                    "status": "pass",
-                    "version": "580.126.09",
-                    "minimum": "580.126.09",
-                }
+                "nvidiaDriver": {"status": "pass", "version": "580.126.09", "minimum": "580.126.09"}
             },
-            "containers": {
-                "workerCheckOk": True,
-                "nvidiaContainerToolkit": False,
-            },
+            "containers": {"workerCheckOk": True, "nvidiaContainerToolkit": False},
             "hbm_memory_exposure": {"status": "warning"},
         }
     }
@@ -83,76 +67,49 @@ class AuditReportTests(unittest.TestCase):
             ],
         )
 
-    def test_januscape_status_shows_the_exposure_evidence(self) -> None:
-        values = {
-            "audit_data": {
-                "security": {
-                    "januscape": {
-                        "cpuVirtualizationExposed": True,
-                        "kvmDeviceExposed": True,
-                        "nestedEnabled": True,
-                        "exposed": True,
-                        "status": "host-patch-required",
-                    }
+    def test_januscape_statuses_and_evidence(self) -> None:
+        exposed = report_rows({
+            "security": {
+                "januscape": {
+                    "cpuVirtualizationExposed": True, "kvmDeviceExposed": True,
+                    "nestedEnabled": True, "exposed": True, "status": "host-patch-required",
                 }
             }
-        }
-
-        check = next(
-            check
-            for check in audit_report.evaluate(values, RUNTIME_ROOT)
-            if check.key == "security.januscape.status"
-        )
-
-        self.assertEqual(check.key, "security.januscape.status")
-        self.assertEqual(check.status, audit_report.WARNING)
+        })["security.januscape.status"]
+        self.assertEqual(exposed.status, audit_report.WARNING)
         self.assertEqual(
-            check.observed,
+            exposed.observed,
             "CPU virtualization exposed=true; KVM device exposed=true; "
             "nested virtualization enabled=true; status=host-patch-required",
         )
-        self.assertEqual(
-            check.assessment, "Nested virtualization prerequisites are exposed"
-        )
+        self.assertEqual(exposed.assessment, "Nested virtualization prerequisites are exposed")
 
-    def test_fleet_exposure_failure_renders_as_a_failure(self) -> None:
-        values = {
-            "audit_data": {
-                "security": {
-                    "januscape": {
-                        "status": "fail",
-                        "scope": "fleet",
-                        "exposed": True,
-                        "failingNodes": ["gpu-1"],
-                        "reason": "Nested virtualization prerequisites are exposed on gpu-1.",
-                    }
+        fleet_fail = report_rows({
+            "security": {
+                "januscape": {
+                    "status": "fail", "scope": "fleet", "exposed": True,
+                    "failingNodes": ["gpu-1"],
+                    "reason": "Nested virtualization prerequisites are exposed on gpu-1.",
                 }
             }
-        }
+        })["security.januscape.status"]
+        self.assertEqual(fleet_fail.status, audit_report.FAIL)
+        self.assertIn("gpu-1", fleet_fail.assessment)
 
-        check = next(
-            check
-            for check in audit_report.evaluate(values, RUNTIME_ROOT)
-            if check.key == "security.januscape.status"
+        unknown = report_rows({"security": {"januscape": {"status": "unknown"}}})["security.januscape.status"]
+        self.assertEqual(unknown.status, audit_report.WARNING)
+        self.assertEqual(
+            unknown.assessment,
+            "The collector could not verify this check. Treat this value as unverified.",
         )
-
-        self.assertEqual(check.status, audit_report.FAIL)
-        self.assertIn("gpu-1", check.assessment)
 
     def test_fleet_coverage_incomplete_never_renders_as_a_pass(self) -> None:
-        values = {
-            "audit_data": {
-                "security": {
-                    "fragnesia": {"status": "coverage-incomplete", "scope": "fleet"},
-                    "januscape": {"status": "coverage-incomplete", "scope": "fleet"},
-                    "pwnescape": {"status": "coverage-incomplete", "scope": "fleet"},
-                    "kvmSvm": {"status": "coverage-incomplete", "scope": "fleet"},
-                }
+        by_key = report_rows({
+            "security": {
+                name: {"status": "coverage-incomplete", "scope": "fleet"}
+                for name in ("fragnesia", "januscape", "pwnescape", "kvmSvm")
             }
-        }
-
-        checks = audit_report.evaluate(values, RUNTIME_ROOT)
-
+        })
         for key in (
             "security.fragnesia.status",
             "security.januscape.status",
@@ -160,10 +117,9 @@ class AuditReportTests(unittest.TestCase):
             "security.kvmSvm.status",
         ):
             with self.subTest(key=key):
-                check = next(c for c in checks if c.key == key)
+                check = by_key[key]
                 self.assertEqual(check.status, audit_report.WARNING)
                 if key == "security.pwnescape.status":
-                    # The kernel CVE rows name what the audit read.
                     self.assertTrue(check.assessment.startswith("Coverage incomplete"))
                 else:
                     self.assertIn("not a pass", check.assessment)
@@ -267,110 +223,47 @@ class AuditReportTests(unittest.TestCase):
                     expected_assessment,
                 )
 
-    def test_incomplete_bluefield_inventory_remains_visible(self) -> None:
-        values = {
-            "cluster": {"orchestrator": "k8s"},
-            "audit_data": {
-                "securityVersions": {
-                    "virtioNetBluefield": {
-                        "status": "unknown",
-                        "exposure": "unknown",
-                    },
-                    "dpuHostIsolation": {
-                        "status": "unknown",
-                        "bluefieldPresent": None,
-                        "scanComplete": False,
-                    },
-                }
-            },
-        }
-
-        by_key = {
-            check.key: check
-            for check in audit_report.evaluate(values, RUNTIME_ROOT)
-        }
-
-        for key in (
+    def test_bluefield_unknown_inventory_vs_attestation(self) -> None:
+        bf_keys = (
             "securityVersions.virtioNetBluefield.status",
             "securityVersions.virtioNetBluefield.exposure",
             "securityVersions.dpuHostIsolation.status",
-        ):
-            self.assertEqual(by_key[key].status, audit_report.WARNING)
+        )
+        incomplete = report_rows({
+            "securityVersions": {
+                "virtioNetBluefield": {"status": "unknown", "exposure": "unknown"},
+                "dpuHostIsolation": {"status": "unknown", "bluefieldPresent": None, "scanComplete": False},
+            }
+        }, cluster={"orchestrator": "k8s"})
+        for key in bf_keys:
+            self.assertEqual(incomplete[key].status, audit_report.WARNING)
 
-    def test_detected_bluefield_requests_attestation_instead_of_inventory(self) -> None:
-        values = {
-            "cluster": {"orchestrator": "k8s"},
-            "audit_data": {
-                "securityVersions": {
-                    "virtioNetBluefield": {
-                        "status": "unknown",
-                        "exposure": "unknown",
-                        "platformMode": "dpu",
-                    },
-                    "dpuHostIsolation": {
-                        "status": "unknown",
-                        "bluefieldPresent": True,
-                        "scanComplete": True,
-                    },
-                }
-            },
-        }
-
-        by_key = {
-            check.key: check
-            for check in audit_report.evaluate(values, RUNTIME_ROOT)
-        }
-
-        for key in (
-            "securityVersions.virtioNetBluefield.status",
-            "securityVersions.virtioNetBluefield.exposure",
-            "securityVersions.dpuHostIsolation.status",
-        ):
-            self.assertEqual(by_key[key].status, audit_report.WARNING)
-            self.assertIn("Attest", by_key[key].recommendation)
-            self.assertNotIn("Complete the BlueField inventory", by_key[key].recommendation)
-
-    def test_bluefield_presence_signals_request_attestation(self) -> None:
-        evidence_cases = (
+        attestation_cases = (
             (
-                {
-                    "status": "unknown",
-                    "exposure": "unknown",
-                    "platformMode": "unknown",
-                    "gradedVersion": "25.10.6",
-                },
-                {"status": "unknown", "bluefieldPresent": None},
+                {"status": "unknown", "exposure": "unknown", "platformMode": "dpu"},
+                {"status": "unknown", "bluefieldPresent": True, "scanComplete": True},
+                bf_keys,
             ),
             (
-                {
-                    "status": "unknown",
-                    "exposure": "unknown",
-                    "platformMode": "unknown",
-                },
+                {"status": "unknown", "exposure": "unknown", "platformMode": "unknown", "gradedVersion": "25.10.6"},
+                {"status": "unknown", "bluefieldPresent": None},
+                ("securityVersions.virtioNetBluefield.exposure",),
+            ),
+            (
+                {"status": "unknown", "exposure": "unknown", "platformMode": "unknown"},
                 {"status": "unknown", "bluefieldPresent": "true"},
+                ("securityVersions.virtioNetBluefield.exposure",),
             ),
         )
-
-        for controller, isolation in evidence_cases:
+        for controller, isolation, checked_keys in attestation_cases:
             with self.subTest(controller=controller, isolation=isolation):
-                values = {
-                    "cluster": {"orchestrator": "k8s"},
-                    "audit_data": {
-                        "securityVersions": {
-                            "virtioNetBluefield": controller,
-                            "dpuHostIsolation": isolation,
-                        }
-                    },
-                }
-                by_key = {
-                    check.key: check
-                    for check in audit_report.evaluate(values, RUNTIME_ROOT)
-                }
-                recommendation = by_key[
-                    "securityVersions.virtioNetBluefield.exposure"
-                ].recommendation
-                self.assertIn("Attest", recommendation)
-                self.assertNotIn("Complete the BlueField inventory", recommendation)
+                by_key = report_rows({
+                    "securityVersions": {"virtioNetBluefield": controller, "dpuHostIsolation": isolation}
+                }, cluster={"orchestrator": "k8s"})
+                for key in checked_keys:
+                    self.assertEqual(by_key[key].status, audit_report.WARNING)
+                    self.assertIn("Attest", by_key[key].recommendation)
+                    self.assertNotIn("Complete the BlueField inventory", by_key[key].recommendation)
 
     def test_ufm_profile_without_infiniband_renders_as_skipped(self) -> None:
         values = {
@@ -456,26 +349,6 @@ class AuditReportTests(unittest.TestCase):
                 self.assertFalse(
                     audit_report._is_not_applicable({}, "vm_iommu.status", value)
                 )
-
-    def test_unverified_literal_is_a_warning(self) -> None:
-        values = {
-            "audit_data": {
-                "security": {"januscape": {"status": "unknown"}}
-            }
-        }
-
-        check = next(
-            check
-            for check in audit_report.evaluate(values, RUNTIME_ROOT)
-            if check.key == "security.januscape.status"
-        )
-
-        self.assertEqual(check.key, "security.januscape.status")
-        self.assertEqual(check.status, audit_report.WARNING)
-        self.assertEqual(
-            check.assessment,
-            "The collector could not verify this check. Treat this value as unverified.",
-        )
 
     def test_five_applicable_unknown_version_checks_are_warnings(self) -> None:
         keys = (
@@ -663,46 +536,42 @@ class AuditReportTests(unittest.TestCase):
             "newest installed version 6.8.0-90-generic",
         )
 
-    def test_standalone_list_advertises_scheduler_checks_that_will_skip(self) -> None:
-        checks = audit_report.list_check_specs(RUNTIME_ROOT, harness="standalone")
-
-        keys = {check.key for check in checks}
-        self.assertIn("containers.pyxisRuntimeWorks", keys)
-        self.assertIn("kubelet_cpu_manager_policy.status", keys)
-        self.assertIn("nccl_topo_file.status", keys)
-        self.assertIn("nccl_ib_qps.status", keys)
-        self.assertIn("networking.topologyConfigured", keys)
-        self.assertIn("healthChecks.nhcInstalled", keys)
-        self.assertIn("hbm_memory_exposure.status", keys)
-
-    def test_standalone_evaluation_marks_scheduler_checks_as_skipped(self) -> None:
-        values = {
-            "cluster": {"orchestrator": "standalone"},
-            "audit_data": {
-                "containers": {"pyxisRuntimeWorks": False},
-                "kubelet_cpu_manager_policy": {"status": "warning"},
-                "nccl_topo_file": {"status": "fail"},
-                "nccl_ib_qps": {"status": "warning"},
-                "networking": {"topologyConfigured": False},
-                "healthChecks": {"nhcInstalled": False},
-                "hbm_memory_exposure": {"status": "warning"},
-            },
-        }
-
-        checks = audit_report.evaluate(values, RUNTIME_ROOT)
-
-        by_key = {check.key: check for check in checks}
-        self.assertEqual(by_key["hbm_memory_exposure.status"].status, "warning")
-        for key in (
+    def test_standalone_advertises_and_skips_scheduler_and_scale_out_checks(self) -> None:
+        listed = {c.key for c in audit_report.list_check_specs(RUNTIME_ROOT, harness="standalone")}
+        scheduler_keys = {
             "containers.pyxisRuntimeWorks",
-            "healthChecks.nhcInstalled",
             "kubelet_cpu_manager_policy.status",
-            "nccl_ib_qps.status",
             "nccl_topo_file.status",
+            "nccl_ib_qps.status",
             "networking.topologyConfigured",
-            "gpus.gdrcopy.installed",
-        ):
-            self.assertEqual(by_key[key].status, "skipped")
+            "healthChecks.nhcInstalled",
+        }
+        scale_out_keys = {
+            "securityVersions.connectxFirmware.status",
+            "securityVersions.virtioNetBluefield.status",
+            "securityVersions.virtioNetBluefield.exposure",
+            "securityVersions.dpuHostIsolation.status",
+            "gpus.gpuDirectRdmaPath",
+            "gpus.gpuDirectRdmaPath.nvidiaPeermemLegacy",
+            "networking.hcaNamingValid",
+            "ufm-profile",
+        }
+        self.assertTrue((scheduler_keys | {"hbm_memory_exposure.status"}).issubset(listed))
+
+        by_key = report_rows({
+            "containers": {"pyxisRuntimeWorks": False},
+            "kubelet_cpu_manager_policy": {"status": "warning"},
+            "nccl_topo_file": {"status": "fail"},
+            "nccl_ib_qps": {"status": "warning"},
+            "networking": {"topologyConfigured": False},
+            "healthChecks": {"nhcInstalled": False},
+            "hbm_memory_exposure": {"status": "warning"},
+        }, cluster={"orchestrator": "standalone"})
+        self.assertEqual(by_key["hbm_memory_exposure.status"].status, audit_report.WARNING)
+        skipped_keys = scheduler_keys | scale_out_keys | {"gpus.gdrcopy.installed"}
+        self.assertTrue(skipped_keys.issubset(by_key))
+        for key in skipped_keys:
+            self.assertEqual(by_key[key].status, audit_report.SKIPPED, key)
 
     def test_kubernetes_topology_aware_scheduling_is_graded(self) -> None:
         values = {
@@ -853,11 +722,12 @@ class AuditReportTests(unittest.TestCase):
         self.assertEqual(filtered, [])
 
     def test_evaluate_classifies_unique_checks(self) -> None:
-        checks = audit_report.evaluate(audit_values(), RUNTIME_ROOT)
-        by_key = {check.key: check for check in checks}
+        by_key = eval_map(audit_values())
 
         self.assertEqual(by_key["securityVersions.nvidiaDriver.status"].status, "pass")
-        self.assertEqual(by_key["containers.nvidiaContainerToolkit"].status, "fail")
+        toolkit = by_key["containers.nvidiaContainerToolkit"]
+        self.assertEqual(toolkit.status, audit_report.FAIL)
+        self.assertEqual(toolkit.observed, "installed=false")
         self.assertEqual(by_key["hbm_memory_exposure.status"].status, "warning")
 
     def test_vulnerable_ubuntu_kernel_fails_only_the_cve_row(self) -> None:
@@ -989,36 +859,7 @@ class AuditReportTests(unittest.TestCase):
 
     def test_evaluate_filters_a_category(self) -> None:
         checks = audit_report.evaluate(audit_values(), RUNTIME_ROOT, category="hardware")
-
-        self.assertEqual(
-            [check.key for check in checks], ["hbm_memory_exposure.status"]
-        )
-
-    def test_standalone_marks_scale_out_checks_as_skipped(self) -> None:
-        values = {
-            "cluster": {"orchestrator": "standalone"},
-            "audit_data": {},
-        }
-
-        checks = {
-            check.key: check
-            for check in audit_report.evaluate(values, RUNTIME_ROOT)
-        }
-
-        scale_out_keys = {
-            "securityVersions.connectxFirmware.status",
-            "securityVersions.virtioNetBluefield.status",
-            "securityVersions.virtioNetBluefield.exposure",
-            "securityVersions.dpuHostIsolation.status",
-            "gpus.gpuDirectRdmaPath",
-            "gpus.gpuDirectRdmaPath.nvidiaPeermemLegacy",
-            "networking.hcaNamingValid",
-            "ufm-profile",
-        }
-        self.assertTrue(scale_out_keys.issubset(checks))
-        self.assertTrue(
-            all(checks[key].status == audit_report.SKIPPED for key in scale_out_keys)
-        )
+        self.assertEqual([check.key for check in checks], ["hbm_memory_exposure.status"])
 
     def test_default_lists_every_check_and_observed_versions(self) -> None:
         report = audit_report.format_report(
@@ -1038,48 +879,23 @@ class AuditReportTests(unittest.TestCase):
     def test_guarded_inconclusive_value_is_not_counted_as_pass(self) -> None:
         values = audit_values()
         values["audit_data"]["containers"]["workerCheckOk"] = False
-
-        checks = audit_report.evaluate(values, RUNTIME_ROOT)
-        by_key = {check.key: check for check in checks}
+        by_key = eval_map(values)
 
         suppressed = by_key["containers.nvidiaContainerToolkit"]
         self.assertEqual(suppressed.status, audit_report.SKIPPED)
         self.assertIn("unverified", suppressed.assessment)
         self.assertEqual(by_key["containers.workerCheckOk"].status, "warning")
 
-    def test_amd_hardware_renders_nvidia_only_check_as_not_applicable(self) -> None:
-        values = audit_values()
-        values["audit_data"]["containers"]["workerCheckOk"] = False
-        values["audit_data"]["gpus"] = {"amd": {"present": True}}
-
-        checks = audit_report.evaluate(values, RUNTIME_ROOT)
-        by_key = {check.key: check for check in checks}
-
-        suppressed = by_key["containers.nvidiaContainerToolkit"]
-        self.assertEqual(suppressed.status, audit_report.SKIPPED)
-        self.assertIn("Not applicable", suppressed.assessment)
-        self.assertIn("AMD", suppressed.assessment)
-        self.assertNotIn("unverified", suppressed.assessment)
-
-    def test_amd_hardware_skips_nvidia_dcgm_and_nccl_checks(self) -> None:
-        values = {
-            "cluster": {"orchestrator": "slurm"},
-            "audit_data": {
-                "gpus": {"amd": {"present": True}},
-                "healthChecks": {
-                    "dcgmInstalled": False,
-                    "dcgmSlurm": False,
-                },
-                "software": {"nccl": {"installed": False}},
-            },
-        }
-
-        by_key = {
-            check.key: check
-            for check in audit_report.evaluate(values, RUNTIME_ROOT)
-        }
+    def test_amd_hardware_skips_nvidia_only_checks_as_not_applicable(self) -> None:
+        by_key = report_rows({
+            "containers": {"workerCheckOk": False, "nvidiaContainerToolkit": False},
+            "gpus": {"amd": {"present": True}},
+            "healthChecks": {"dcgmInstalled": False, "dcgmSlurm": False},
+            "software": {"nccl": {"installed": False}},
+        }, cluster={"orchestrator": "slurm"})
 
         for key in (
+            "containers.nvidiaContainerToolkit",
             "healthChecks.dcgmInstalled",
             "healthChecks.dcgmSlurm",
             "software.nccl.installed",
@@ -1089,6 +905,7 @@ class AuditReportTests(unittest.TestCase):
                 self.assertEqual(check.status, audit_report.SKIPPED)
                 self.assertIn("Not applicable", check.assessment)
                 self.assertIn("AMD", check.assessment)
+                self.assertNotIn("unverified", check.assessment)
 
     def test_absent_prerequisites_skip_dependent_checks(self) -> None:
         values = {
@@ -1506,258 +1323,142 @@ class AuditReportTests(unittest.TestCase):
 
 
 class VersionDetailReportTests(unittest.TestCase):
-    def evaluate_by_key(self, audit_data: dict) -> dict:
-        return {
-            check.key: check
-            for check in audit_report.evaluate(
-                {"audit_data": audit_data}, RUNTIME_ROOT
-            )
-        }
-
-    def test_below_minimum_fail_always_names_observed_and_minimum(self) -> None:
-        by_key = self.evaluate_by_key(
-            {
-                "securityVersions": {
-                    "nvidiaDriver": {
-                        "status": "fail",
-                        "version": "570.100",
-                        "minimum": "570.195.03",
-                    }
-                }
-            }
+    def test_nvidia_driver_fail_and_cve_observation_formatting(self) -> None:
+        cases = (
+            (
+                {"status": "fail", "version": "570.100", "minimum": "570.195.03"},
+                "observed version 570.100; minimum version 570.195.03",
+            ),
+            (
+                {
+                    "status": "fail", "version": "580.178.04", "minimum": "580.178.04",
+                    "cveFindings": {
+                        "CVE-2026-47501": {"name": "ForgePtr", "auditStatus": "fail", "minimum": "615.71.09"},
+                        "CVE-2026-0001": {"name": "Other", "auditStatus": "pass", "minimum": "580.178.04"},
+                    },
+                },
+                "observed version 580.178.04; minimum version 580.178.04; "
+                "fails CVE-2026-47501 (ForgePtr, minimum 615.71.09)",
+            ),
+            (
+                {
+                    "status": "fail", "version": "595.71.05", "minimum": "615.71.09",
+                    "cveFindings": {
+                        "CVE-2026-47591": {"name": "NvRoot", "auditStatus": "fail", "minimum": "595.91.07"},
+                    },
+                },
+                "observed version 595.71.05; minimum version 615.71.09",
+            ),
         )
+        for driver, expected in cases:
+            with self.subTest(version=driver["version"]):
+                check = report_rows({"securityVersions": {"nvidiaDriver": driver}})[
+                    "securityVersions.nvidiaDriver.status"
+                ]
+                self.assertEqual(check.status, audit_report.FAIL)
+                self.assertEqual(check.observed, expected)
 
-        check = by_key["securityVersions.nvidiaDriver.status"]
-        self.assertEqual(check.status, audit_report.FAIL)
-        self.assertEqual(
-            check.observed,
-            "observed version 570.100; minimum version 570.195.03",
+    def test_connectx_firmware_device_observations(self) -> None:
+        cases = (
+            (
+                {
+                    "status": "fail", "minimum": "28.4702",
+                    "devices": [
+                        {"device": "mlx5_0", "version": "28.33.1002"},
+                        {"device": "mlx5_1", "version": "28.39.2048"},
+                    ],
+                },
+                audit_report.FAIL,
+                "device mlx5_0: version 28.33.1002, device mlx5_1: version 28.39.2048; minimum version 28.4702",
+                None,
+            ),
+            (
+                {"status": "unknown", "minimum": "28.4702", "devices": [{"device": "unknown", "version": "unknown"}]},
+                audit_report.WARNING,
+                "no readable device; minimum version 28.4702",
+                None,
+            ),
+            (
+                {
+                    "status": "not_applicable", "minimum": "28.4702", "devices": [],
+                    "detail": "No NVIDIA ConnectX or BlueField NIC is present",
+                },
+                audit_report.SKIPPED,
+                "no device present; minimum version 28.4702",
+                "No NVIDIA ConnectX or BlueField NIC is present",
+            ),
         )
-
-    def test_at_floor_fail_names_the_failing_cve(self) -> None:
-        by_key = self.evaluate_by_key(
-            {
-                "securityVersions": {
-                    "nvidiaDriver": {
-                        "status": "fail",
-                        "version": "580.178.04",
-                        "minimum": "580.178.04",
-                        "cveFindings": {
-                            "CVE-2026-47501": {"name": "ForgePtr", "auditStatus": "fail", "minimum": "615.71.09"},
-                            "CVE-2026-0001": {"name": "Other", "auditStatus": "pass", "minimum": "580.178.04"},
-                        },
-                    }
-                }
-            }
-        )
-
-        self.assertEqual(
-            by_key["securityVersions.nvidiaDriver.status"].observed,
-            "observed version 580.178.04; minimum version 580.178.04; "
-            "fails CVE-2026-47501 (ForgePtr, minimum 615.71.09)",
-        )
-
-    def test_failing_cve_below_the_shown_minimum_is_not_named(self) -> None:
-        by_key = self.evaluate_by_key(
-            {
-                "securityVersions": {
-                    "nvidiaDriver": {
-                        "status": "fail",
-                        "version": "595.71.05",
-                        "minimum": "615.71.09",
-                        "cveFindings": {
-                            "CVE-2026-47591": {"name": "NvRoot", "auditStatus": "fail", "minimum": "595.91.07"},
-                        },
-                    }
-                }
-            }
-        )
-
-        self.assertEqual(
-            by_key["securityVersions.nvidiaDriver.status"].observed,
-            "observed version 595.71.05; minimum version 615.71.09",
-        )
-
-    def test_device_readings_are_labelled_per_device(self) -> None:
-        by_key = self.evaluate_by_key(
-            {
-                "securityVersions": {
-                    "connectxFirmware": {
-                        "status": "fail",
-                        "minimum": "28.4702",
-                        "devices": [
-                            {"device": "mlx5_0", "version": "28.33.1002"},
-                            {"device": "mlx5_1", "version": "28.39.2048"},
-                        ],
-                    }
-                }
-            }
-        )
-
-        check = by_key["securityVersions.connectxFirmware.status"]
-        self.assertEqual(check.status, audit_report.FAIL)
-        self.assertEqual(
-            check.observed,
-            "device mlx5_0: version 28.33.1002, "
-            "device mlx5_1: version 28.39.2048; minimum version 28.4702",
-        )
-
-    def test_placeholder_device_entries_never_print_unknown_unknown(self) -> None:
-        by_key = self.evaluate_by_key(
-            {
-                "securityVersions": {
-                    "connectxFirmware": {
-                        "status": "unknown",
-                        "minimum": "28.4702",
-                        "devices": [{"device": "unknown", "version": "unknown"}],
-                    }
-                }
-            }
-        )
-
-        check = by_key["securityVersions.connectxFirmware.status"]
-        self.assertEqual(check.status, audit_report.WARNING)
-        self.assertEqual(
-            check.observed, "no readable device; minimum version 28.4702"
-        )
-        self.assertNotIn("unknown unknown", str(check.observed))
-
-    def test_completed_empty_device_scan_skips_as_no_device_present(self) -> None:
-        by_key = self.evaluate_by_key(
-            {
-                "securityVersions": {
-                    "connectxFirmware": {
-                        "status": "not_applicable",
-                        "minimum": "28.4702",
-                        "devices": [],
-                        "detail": "No NVIDIA ConnectX or BlueField NIC is present",
-                    }
-                }
-            }
-        )
-
-        check = by_key["securityVersions.connectxFirmware.status"]
-        self.assertEqual(check.status, audit_report.SKIPPED)
-        self.assertEqual(
-            check.observed, "no device present; minimum version 28.4702"
-        )
-        self.assertEqual(
-            check.assessment, "No NVIDIA ConnectX or BlueField NIC is present"
-        )
-
-    def test_missing_toolkit_observation_carries_no_version_noise(self) -> None:
-        values = audit_values()
-        by_key = {
-            check.key: check
-            for check in audit_report.evaluate(values, RUNTIME_ROOT)
-        }
-
-        check = by_key["containers.nvidiaContainerToolkit"]
-        self.assertEqual(check.status, audit_report.FAIL)
-        self.assertEqual(check.observed, "installed=false")
+        for firmware, status, observed, assessment in cases:
+            with self.subTest(status=firmware["status"]):
+                check = report_rows({"securityVersions": {"connectxFirmware": firmware}})[
+                    "securityVersions.connectxFirmware.status"
+                ]
+                self.assertEqual(check.status, status)
+                self.assertEqual(check.observed, observed)
+                self.assertNotIn("unknown unknown", str(check.observed))
+                if assessment is not None:
+                    self.assertEqual(check.assessment, assessment)
 
     def test_gpu_absent_driver_record_skips_with_the_collector_detail(self) -> None:
-        by_key = self.evaluate_by_key(
-            {
-                "securityVersions": {
-                    "nvidiaDriver": {
-                        "status": "not_applicable",
-                        "version": "not-present",
-                        "minimum": "NVIDIA GPUs only",
-                        "detail": (
-                            "No NVIDIA GPU is present in the completed "
-                            "device scan, so the NVIDIA driver minimum does "
-                            "not apply to this target"
-                        ),
-                    }
+        check = report_rows({
+            "securityVersions": {
+                "nvidiaDriver": {
+                    "status": "not_applicable",
+                    "version": "not-present",
+                    "minimum": "NVIDIA GPUs only",
+                    "detail": (
+                        "No NVIDIA GPU is present in the completed "
+                        "device scan, so the NVIDIA driver minimum does "
+                        "not apply to this target"
+                    ),
                 }
             }
-        )
-
-        check = by_key["securityVersions.nvidiaDriver.status"]
+        })["securityVersions.nvidiaDriver.status"]
         self.assertEqual(check.status, audit_report.SKIPPED)
-        self.assertEqual(
-            check.observed,
-            "observed version not-present; minimum version NVIDIA GPUs only",
-        )
+        self.assertEqual(check.observed, "observed version not-present; minimum version NVIDIA GPUs only")
         self.assertIn("No NVIDIA GPU is present", check.assessment)
 
-    def test_dependent_check_skips_only_on_a_positively_false_prerequisite(
-        self,
-    ) -> None:
+    def test_ncu_profiling_prerequisite_skip_conditions(self) -> None:
         cases = (
-            (False, audit_report.SKIPPED),
-            (True, audit_report.WARNING),
-            (None, audit_report.WARNING),
+            (False, None, None, audit_report.SKIPPED),
+            (True, None, None, audit_report.WARNING),
+            (None, None, None, audit_report.WARNING),
+            (False, "pod-failed", None, audit_report.WARNING),
+            (False, "compile-failed", None, audit_report.WARNING),
+            (False, "resource-unavailable", None, audit_report.WARNING),
+            (False, "untested", None, audit_report.WARNING),
+            (False, "unknown", None, audit_report.WARNING),
+            (False, "no-ncu", {"harness": "k8s"}, audit_report.WARNING),
+            (False, "no-ncu", None, audit_report.SKIPPED),
+            (False, "disabled", {"harness": "k8s"}, audit_report.SKIPPED),
         )
-        for installed, expected in cases:
-            with self.subTest(installed=installed):
+        for installed, access, kubernetes, expected in cases:
+            with self.subTest(installed=installed, access=access, k8s=kubernetes is not None):
                 ncu: dict = {"profilingEnabled": "unknown"}
                 if installed is not None:
                     ncu["installed"] = installed
-                by_key = self.evaluate_by_key({"software": {"ncu": ncu}})
-
-                check = by_key["software.ncu.profilingEnabled"]
-                self.assertEqual(check.status, expected)
-                if expected == audit_report.SKIPPED:
-                    self.assertIn("software.ncu.installed", check.assessment)
-
-    def test_dependent_check_skips_only_on_a_conclusive_ncu_absence(self) -> None:
-        cases = (
-            ("pod-failed", None, audit_report.WARNING),
-            ("compile-failed", None, audit_report.WARNING),
-            ("resource-unavailable", None, audit_report.WARNING),
-            ("untested", None, audit_report.WARNING),
-            ("unknown", None, audit_report.WARNING),
-            ("no-ncu", {"harness": "k8s"}, audit_report.WARNING),
-            ("no-ncu", None, audit_report.SKIPPED),
-            ("disabled", {"harness": "k8s"}, audit_report.SKIPPED),
-        )
-        for access, kubernetes, expected in cases:
-            with self.subTest(access=access, kubernetes=kubernetes is not None):
-                audit: dict = {
-                    "software": {
-                        "ncu": {
-                            "installed": False,
-                            "profilingEnabled": "unknown",
-                            "hardwareCounterAccess": access,
-                        }
-                    }
-                }
+                if access is not None:
+                    ncu["hardwareCounterAccess"] = access
+                audit: dict = {"software": {"ncu": ncu}}
                 if kubernetes is not None:
                     audit["kubernetes"] = kubernetes
-                by_key = self.evaluate_by_key(audit)
-
-                check = by_key["software.ncu.profilingEnabled"]
+                check = report_rows(audit)["software.ncu.profilingEnabled"]
                 self.assertEqual(check.status, expected)
                 if expected == audit_report.SKIPPED:
                     self.assertIn("software.ncu.installed", check.assessment)
 
     def test_unverified_kubernetes_gpu_checks_include_rerun_instructions(self) -> None:
-        by_key = self.evaluate_by_key(
-            {
-                "kubernetes": {"version": "v1.36.1"},
-                "software": {
-                    "cudaVisibleDevicesStatus": "unknown",
-                    "ncu": {
-                        "installed": False,
-                        "profilingEnabled": "unknown",
-                        "hardwareCounterAccess": "pod-failed",
-                    },
-                },
-                "securityVersions": {
-                    "virtioNetBluefield": {
-                        "status": "unknown",
-                        "exposure": "unknown",
-                    },
-                    "dpuHostIsolation": {
-                        "status": "unknown",
-                        "bluefieldPresent": None,
-                        "scanComplete": False,
-                    },
-                },
+        by_key = report_rows({
+            "kubernetes": {"version": "v1.36.1"},
+            "software": {
+                "cudaVisibleDevicesStatus": "unknown",
+                "ncu": {"installed": False, "profilingEnabled": "unknown", "hardwareCounterAccess": "pod-failed"},
             },
-        )
+            "securityVersions": {
+                "virtioNetBluefield": {"status": "unknown", "exposure": "unknown"},
+                "dpuHostIsolation": {"status": "unknown", "bluefieldPresent": None, "scanComplete": False},
+            },
+        })
 
         for key in (
             "software.cudaVisibleDevicesStatus",
@@ -1773,24 +1474,15 @@ class VersionDetailReportTests(unittest.TestCase):
         self.assertIn("virtnet version", bluefield.reproduce)
 
     def test_dpu_and_perf_warnings_include_reproduction_commands(self) -> None:
-        by_key = self.evaluate_by_key(
-            {
-                "securityVersions": {
-                    "dpuHostIsolation": {
-                        "status": "fail",
-                        "bluefieldPresent": True,
-                        "detail": "INTERNAL_CPU_RSHIM=0 permits host access.",
-                    }
-                },
-                "software": {
-                    "perf": {
-                        "installed": True,
-                        "perfEventParanoid": "4",
-                        "kptrRestrict": "1",
-                    }
-                },
+        by_key = report_rows({
+            "securityVersions": {
+                "dpuHostIsolation": {
+                    "status": "fail", "bluefieldPresent": True,
+                    "detail": "INTERNAL_CPU_RSHIM=0 permits host access.",
+                }
             },
-        )
+            "software": {"perf": {"installed": True, "perfEventParanoid": "4", "kptrRestrict": "1"}},
+        })
 
         expected_commands = {
             "securityVersions.dpuHostIsolation.status": "mlxconfig",
@@ -1811,51 +1503,25 @@ class VersionDetailReportTests(unittest.TestCase):
             )
 
     def test_live_kubernetes_findings_include_verification_steps(self) -> None:
-        values = {
+        by_key = eval_map({
             "cluster": {"orchestrator": "k8s"},
             "audit_data": {
                 "gpus": {"gdrcopy": {"installed": False}},
-                "kubelet_cpu_manager_policy": {
-                    "status": "warning",
-                    "message": "kubelet CPU Manager policy is none",
-                },
+                "kubelet_cpu_manager_policy": {"status": "warning", "message": "kubelet CPU Manager policy is none"},
                 "networking": {"topologyConfigured": False},
                 "securityVersions": {
-                    "connectxFirmware": {
-                        "status": "fail",
-                        "version": "28.43.2026",
-                        "minimum": "43.8002",
-                    },
-                    "dcgmExporter": {
-                        "status": "fail",
-                        "version": "4.8.0",
-                        "minimum": "4.8.2",
-                    },
-                    "virtioNetBluefield": {
-                        "status": "unknown",
-                        "exposure": "unknown",
-                    },
-                    "dpuHostIsolation": {
-                        "status": "unknown",
-                        "bluefieldPresent": None,
-                        "scanComplete": False,
-                    },
+                    "connectxFirmware": {"status": "fail", "version": "28.43.2026", "minimum": "43.8002"},
+                    "dcgmExporter": {"status": "fail", "version": "4.8.0", "minimum": "4.8.2"},
+                    "virtioNetBluefield": {"status": "unknown", "exposure": "unknown"},
+                    "dpuHostIsolation": {"status": "unknown", "bluefieldPresent": None, "scanComplete": False},
                 },
                 "security": {
-                    "ufmSecuredBareMetalCloud": {
-                        "applicable": True,
-                        "status": "manual",
-                    },
+                    "ufmSecuredBareMetalCloud": {"applicable": True, "status": "manual"},
                     "nvidiaMay2026": {"nvlinkExposed": True},
                     "pciePassthrough": {"hostVerificationRequired": True},
                 },
             },
-        }
-
-        by_key = {
-            check.key: check
-            for check in audit_report.evaluate(values, RUNTIME_ROOT, harness="k8s")
-        }
+        }, harness="k8s")
         expected = {
             "gpus.gdrcopy.installed": "libgdrapi",
             "kubelet_cpu_manager_policy.status": "cpu_manager_state",
@@ -1872,26 +1538,12 @@ class VersionDetailReportTests(unittest.TestCase):
                 self.assertIn(key, by_key)
                 self.assertIn(evidence, by_key[key].reproduce)
 
-    def test_pcie_passthrough_is_skipped_for_a_vm_target(self) -> None:
-        values = {
+    def test_pcie_passthrough_environment_skips(self) -> None:
+        vm_values = {
             "cluster": {"orchestrator": "standalone", "environment": "vm"},
-            "audit_data": {
-                "security": {
-                    "pciePassthrough": {"hostVerificationRequired": True}
-                }
-            },
+            "audit_data": {"security": {"pciePassthrough": {"hostVerificationRequired": True}}},
         }
-
-        vm_check = next(
-            check
-            for check in audit_report.evaluate(
-                values,
-                RUNTIME_ROOT,
-                harness="standalone",
-                environment="vm",
-            )
-            if check.key == "pcie-passthrough"
-        )
+        vm_check = eval_map(vm_values, harness="standalone", environment="vm")["pcie-passthrough"]
         self.assertEqual(vm_check.status, audit_report.SKIPPED)
         self.assertEqual(vm_check.observed, "running in a VM")
         self.assertEqual(
@@ -1899,15 +1551,8 @@ class VersionDetailReportTests(unittest.TestCase):
             "Skipped because this audit is running in a VM; PCIe passthrough "
             "isolation is controlled by the physical host.",
         )
-        self.assertEqual(vm_check.recommendation, "")
-        self.assertEqual(vm_check.reproduce, "")
-
-        reviewed_check = next(
-            check
-            for check in audit_report.evaluate(values, RUNTIME_ROOT)
-            if check.key == "pcie-passthrough"
-        )
-        self.assertEqual(reviewed_check.status, audit_report.SKIPPED)
+        self.assertEqual((vm_check.recommendation, vm_check.reproduce), ("", ""))
+        self.assertEqual(eval_map(vm_values)["pcie-passthrough"].status, audit_report.SKIPPED)
 
         report = audit_report.format_report([vm_check], verbosity=3)
         self.assertIn("SKIPPED  PCIe passthrough isolation", report)
@@ -1915,66 +1560,35 @@ class VersionDetailReportTests(unittest.TestCase):
         self.assertNotIn("Reproduce:", report)
         self.assertNotIn("Recommendation:", report)
 
-        bare_metal_check = next(
-            check
-            for check in audit_report.evaluate(
-                values,
-                RUNTIME_ROOT,
-                harness="standalone",
-                environment="bare-metal",
-            )
-            if check.key == "pcie-passthrough"
-        )
-        self.assertEqual(bare_metal_check.status, audit_report.WARNING)
-        self.assertTrue(bare_metal_check.reproduce)
+        bare_metal = eval_map(vm_values, harness="standalone", environment="bare-metal")["pcie-passthrough"]
+        self.assertEqual(bare_metal.status, audit_report.WARNING)
+        self.assertTrue(bare_metal.reproduce)
 
-
-    def test_pcie_passthrough_is_skipped_for_a_container_on_a_vm(self) -> None:
-        values = {
-            "cluster": {"orchestrator": "standalone", "environment": "container"},
-            "audit_data": {
-                "security": {
-                    "virtualization": {"guest": True},
-                    "pciePassthrough": {"hostVerificationRequired": True},
+        for guest, expected_status in ((True, audit_report.SKIPPED), (False, audit_report.WARNING)):
+            with self.subTest(container_on_vm=guest):
+                container_values = {
+                    "cluster": {"orchestrator": "standalone", "environment": "container"},
+                    "audit_data": {
+                        "security": {
+                            "virtualization": {"guest": guest},
+                            "pciePassthrough": {"hostVerificationRequired": True},
+                        }
+                    },
                 }
-            },
-        }
-
-        def pcie(data: dict) -> audit_report.AuditCheck:
-            return next(
-                check
-                for check in audit_report.evaluate(
-                    data,
-                    RUNTIME_ROOT,
-                    harness="standalone",
-                    environment="container",
-                )
-                if check.key == "pcie-passthrough"
-            )
-
-        self.assertEqual(pcie(values).status, audit_report.SKIPPED)
-        self.assertEqual(pcie(values).observed, "running in a VM")
-
-        values["audit_data"]["security"]["virtualization"]["guest"] = False
-        self.assertEqual(pcie(values).status, audit_report.WARNING)
-
-if __name__ == "__main__":
-    unittest.main()
+                check = eval_map(container_values, harness="standalone", environment="container")["pcie-passthrough"]
+                self.assertEqual(check.status, expected_status)
+                if guest:
+                    self.assertEqual(check.observed, "running in a VM")
 
 
 class ResourceLimitsReportTests(unittest.TestCase):
     def _status(self, limits):
-        values = {"cluster": {"orchestrator": "slurm"}, "audit_data": {"resourceLimits": limits}}
-        return next(c.status for c in audit_report.evaluate(values, RUNTIME_ROOT) if c.key == "resourceLimits")
+        return report_rows({"resourceLimits": limits}, cluster={"orchestrator": "slurm"})["resourceLimits"].status
 
     def test_grades(self) -> None:
         self.assertEqual(self._status({"configRead": True, "maxMemPerNode": 0, "maxMemPerCpu": 0}), audit_report.PASS)
         self.assertEqual(self._status({"configRead": True, "maxMemPerNode": 512000, "maxMemPerCpu": 0}), audit_report.WARNING)
         self.assertEqual(self._status({"configRead": False}), audit_report.WARNING)
-
-
-def report_rows(audit_data: dict, **values) -> dict:
-    return {c.key: c for c in audit_report.evaluate({"audit_data": audit_data, **values}, RUNTIME_ROOT)}
 
 
 def test_vboost_with_no_worker_read_warns_on_the_allowed_row_only() -> None:

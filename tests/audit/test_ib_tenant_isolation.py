@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """IB tenant isolation: PKey verdict in the collector and its graded rule."""
 
 from __future__ import annotations
@@ -36,31 +35,38 @@ def verdict(ports: dict[str, tuple[str, str, str]], worker_ok: str = "true") -> 
 
 
 class CollectorVerdictTests(unittest.TestCase):
-    def test_tenant_pkey_with_limited_default_passes(self) -> None:
-        ports = {f"mlx5_{i}": ("ACTIVE", "InfiniBand", "0x7fff,0x8012") for i in range(2)}
-        ports["mlx5_eth"] = ("ACTIVE", "Ethernet", "0xffff")
-        self.assertEqual(verdict(ports), ("pass", "2/2 active IB ports have a tenant PKey"))
-
-    def test_default_only_fails(self) -> None:
-        ports = {"mlx5_0": ("ACTIVE", "InfiniBand", "0xffff"), "mlx5_1": ("ACTIVE", "InfiniBand", "0x7FFF")}
-        self.assertEqual(verdict(ports)[0], "fail")
-
-    def test_full_default_member_beside_tenant_pkey_is_unknown(self) -> None:
-        status, detail = verdict({"mlx5_0": ("ACTIVE", "InfiniBand", "0xffff,0x8012")})
-        self.assertEqual(status, "unknown")
-        self.assertIn("0xffff", detail)
-
-    def test_mixed_or_unread_ports_are_unknown(self) -> None:
-        mixed = {"mlx5_0": ("ACTIVE", "InfiniBand", "0x8012"), "mlx5_1": ("ACTIVE", "InfiniBand", "0x7fff")}
-        self.assertEqual(verdict(mixed)[0], "unknown")
-        self.assertEqual(verdict({"mlx5_0": ("ACTIVE", "InfiniBand", "")})[0], "unknown")
-
-    def test_no_active_ib_port_is_not_applicable(self) -> None:
-        ports = {"mlx5_0": ("DOWN", "InfiniBand", ""), "mlx5_1": ("ACTIVE", "Ethernet", "0xffff")}
-        self.assertEqual(verdict(ports)[0], "not_applicable")
-
-    def test_missing_worker_check_is_unknown(self) -> None:
-        self.assertEqual(verdict({"mlx5_0": ("ACTIVE", "InfiniBand", "0x8012")}, "false")[0], "unknown")
+    def test_verdict_cases(self) -> None:
+        cases = [
+            ("tenant_pkey_pass",
+             {"mlx5_0": ("ACTIVE", "InfiniBand", "0x7fff,0x8012"),
+              "mlx5_1": ("ACTIVE", "InfiniBand", "0x7fff,0x8012"),
+              "mlx5_eth": ("ACTIVE", "Ethernet", "0xffff")},
+             "true", "pass", "2/2 active IB ports have a tenant PKey"),
+            ("default_only_fail",
+             {"mlx5_0": ("ACTIVE", "InfiniBand", "0xffff"),
+              "mlx5_1": ("ACTIVE", "InfiniBand", "0x7FFF")},
+             "true", "fail", ""),
+            ("full_default_beside_tenant",
+             {"mlx5_0": ("ACTIVE", "InfiniBand", "0xffff,0x8012")},
+             "true", "unknown", "0xffff"),
+            ("mixed_ports",
+             {"mlx5_0": ("ACTIVE", "InfiniBand", "0x8012"),
+              "mlx5_1": ("ACTIVE", "InfiniBand", "0x7fff")},
+             "true", "unknown", ""),
+            ("unread_pkeys", {"mlx5_0": ("ACTIVE", "InfiniBand", "")}, "true", "unknown", ""),
+            ("no_active_ib",
+             {"mlx5_0": ("DOWN", "InfiniBand", ""),
+              "mlx5_1": ("ACTIVE", "Ethernet", "0xffff")},
+             "true", "not_applicable", ""),
+            ("missing_worker_check",
+             {"mlx5_0": ("ACTIVE", "InfiniBand", "0x8012")}, "false", "unknown", ""),
+        ]
+        for label, ports, worker_ok, expected_status, detail_fragment in cases:
+            with self.subTest(case=label):
+                status, detail = verdict(ports, worker_ok)
+                self.assertEqual(status, expected_status)
+                if detail_fragment:
+                    self.assertIn(detail_fragment, detail)
 
     def test_worker_pkey_sample_reads_slots_0_through_15(self) -> None:
         with tempfile.TemporaryDirectory() as root:
@@ -68,46 +74,29 @@ class CollectorVerdictTests(unittest.TestCase):
             pkey_dir.mkdir(parents=True)
             for idx in range(128):
                 (pkey_dir / str(idx)).write_text("0x0000\n")
-            (pkey_dir / "0").write_text("0x7fff\n")
-            (pkey_dir / "2").write_text("0x8012\n")
-            (pkey_dir / "12").write_text("0xffff\n")
-            (pkey_dir / "100").write_text("0x80aa\n")
+            for idx, val in ((0, "0x7fff"), (2, "0x8012"), (12, "0xffff"), (100, "0x80aa")):
+                (pkey_dir / str(idx)).write_text(f"{val}\n")
             block = bashtest.extract_block(
                 AUDIT_SCRIPTS / "host-check.sh",
                 "# PKeys. A port can expose 128 slots, and a few sysfs reads can block.",
                 'echo "WORKER_PKEYS_${dev}=${pkeys}"',
             )
-            run = bashtest.run_bash(
-                "state=ACTIVE\ndev=mlx5_0\n" + block,
-                env={"CLUSTERMAX_AUDIT_ROOT": root},
-            )
+            run = bashtest.run_bash("state=ACTIVE\ndev=mlx5_0\n" + block, env={"CLUSTERMAX_AUDIT_ROOT": root})
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(run.stdout.strip(), "WORKER_PKEYS_mlx5_0=0x7fff,0x8012,0xffff")
 
 
 class RuleTests(unittest.TestCase):
-    def found(self, status: str, harness: str = "slurm") -> set[str]:
-        data = {"cluster": {"orchestrator": harness}, "networking": {"ibTenantIsolation": status}}
-        return {f.title for f in audit_findings.detect_findings(data) if f.key == KEY}
+    def test_rule_findings_and_mapping(self) -> None:
+        def found(status: str, harness: str = "slurm") -> set[str]:
+            data = {"cluster": {"orchestrator": harness}, "networking": {"ibTenantIsolation": status}}
+            return {f.title for f in audit_findings.detect_findings(data) if f.key == KEY}
 
-    def test_pass_and_not_applicable_are_clean(self) -> None:
-        self.assertEqual(self.found("pass"), set())
-        self.assertEqual(self.found("not_applicable"), set())
-
-    def test_fail_is_flagged(self) -> None:
-        (title,) = self.found("fail")
-        self.assertIn("only the default PKey", title)
-
-    def test_unknown_is_unverified_not_fail(self) -> None:
-        (title,) = self.found("unknown")
-        self.assertIn("could not be verified", title)
-
-    def test_rule_is_slurm_only(self) -> None:
-        self.assertEqual(self.found("fail", "k8s"), set())
-
-    def test_rule_maps_to_the_criterion(self) -> None:
+        self.assertEqual(found("pass"), set())
+        self.assertEqual(found("not_applicable"), set())
+        self.assertEqual(found("fail", "k8s"), set())
+        (fail_title,) = found("fail")
+        self.assertIn("only the default PKey", fail_title)
+        (unknown_title,) = found("unknown")
+        self.assertIn("could not be verified", unknown_title)
         self.assertEqual(audit_findings.CHECK_CRITERIA[KEY], "ib-tenant-isolation")
-
-
-if __name__ == "__main__":
-    unittest.main()

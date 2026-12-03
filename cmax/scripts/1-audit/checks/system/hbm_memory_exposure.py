@@ -1,24 +1,5 @@
 #!/usr/bin/env python3
-"""Report coherent GPU HBM exposure and kubelet CPU Manager policy.
-
-The check passively inspects NUMA topology, ``/proc/meminfo``, the NVIDIA
-``CoherentGPUMemoryMode`` driver param, and the kubelet
-``cpu_manager_state`` policy. It emits separate results because HBM exposure
-applies only to coherent GPU platforms, while CPU Manager policy is a general
-Kubernetes configuration advisory. It does not allocate memory or perturb the
-node. Use a separate destructive memory test for the active DRAM-to-HBM spill
-repro.
-
-Kubernetes harness environment variables:
-
-* ``CLUSTERMAX_AUDIT_K8S_NAMESPACE`` (default ``default``)
-* ``CLUSTERMAX_AUDIT_K8S_HOST_CHECK_IMAGE`` (default: digest-pinned
-  ``python:3.12-alpine``) - must be reachable from GPU nodes; use a
-  digest-pinned mirror for air-gapped clusters.
-* ``CLUSTERMAX_AUDIT_K8S_HOST_CHECK_PULL_POLICY`` (default
-  ``IfNotPresent``)
-* ``CLUSTERMAX_AUDIT_K8S_MAX_HOST_CHECKS`` (default: all GPU nodes)
-"""
+"""Passively inspect coherent GPU HBM exposure (NUMA, /proc/meminfo, CoherentGPUMemoryMode) and kubelet CPU Manager policy."""
 
 from __future__ import annotations
 

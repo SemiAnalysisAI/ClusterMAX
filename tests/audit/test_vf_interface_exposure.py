@@ -1,8 +1,6 @@
-#!/usr/bin/env python3
 """Synthetic metadata and runner contracts for passive VF/interface exposure."""
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -12,27 +10,14 @@ import tempfile
 import unittest
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bashtest
 
 AUDIT_SCRIPTS = Path(__file__).resolve().parents[2] / "cmax" / "scripts" / "1-audit"
 CHECK = AUDIT_SCRIPTS / "checks" / "fabric" / "vf-interface-exposure.py"
-SPEC = importlib.util.spec_from_file_location("vf_exposure_under_test", CHECK)
-assert SPEC and SPEC.loader
-exposure = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(exposure)
-
-MERGE_SPEC = importlib.util.spec_from_file_location(
-    "vf_exposure_merge", AUDIT_SCRIPTS / "merge_audit.py"
-)
-assert MERGE_SPEC and MERGE_SPEC.loader
-merge = importlib.util.module_from_spec(MERGE_SPEC)
-MERGE_SPEC.loader.exec_module(merge)
-
-RUNNER_SPEC = importlib.util.spec_from_file_location(
-    "vf_exposure_runner", AUDIT_SCRIPTS / "run_checks.py"
-)
-assert RUNNER_SPEC and RUNNER_SPEC.loader
-runner_module = importlib.util.module_from_spec(RUNNER_SPEC)
-RUNNER_SPEC.loader.exec_module(runner_module)
+exposure = bashtest.load_python_script(CHECK, "vf_exposure_under_test")
+merge = bashtest.load_python_script(AUDIT_SCRIPTS / "merge_audit.py", "vf_exposure_merge")
+runner_module = bashtest.load_python_script(AUDIT_SCRIPTS / "run_checks.py", "vf_exposure_runner")
 
 
 def write(root: Path, name: str, text: str = "") -> Path:
@@ -43,7 +28,6 @@ def write(root: Path, name: str, text: str = "") -> Path:
 
 
 def fixture(root: Path) -> Path:
-    """Synthetic PCI/VF/HCA inventory, never recorded as cluster data."""
     pci = root / "sys/bus/pci/devices/0000:03:00.1"
     write(root, str(pci.relative_to(root) / "vendor"), "0x15b3\n")
     write(root, str(pci.relative_to(root) / "device"), "0x101e\n")
@@ -62,7 +46,6 @@ def fixture(root: Path) -> Path:
     write(root, "sys/class/infiniband/mlx5_test/fw_ver", "32.44.1000\n")
     verbs = root / "sys/class/infiniband_verbs/uverbs7"
     verbs.mkdir(parents=True)
-    # Linux uverbs ibdev_show emits a text attribute, not a symlink.
     (verbs / "ibdev").write_text("mlx5_test\n")
     write(root, "dev/infiniband/uverbs7")
     write(root, "dev/vfio/7")
@@ -76,6 +59,9 @@ class MetadataTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             fixture(root)
+            # Plain sysfs class attribute files beside interface dirs are ignored.
+            (root / "sys/class/infiniband_verbs/abi_version").write_text("6\n")
+            write(root, "sys/bus/pci/devices/0000:03:00.0/vendor", "0x15b3\n")
             original_open = Path.open
 
             def metadata_only(path, *args, **kwargs):
@@ -86,40 +72,25 @@ class MetadataTests(unittest.TestCase):
                 exposure.subprocess, "run", side_effect=AssertionError("no commands")
             ):
                 record = exposure.collect(root=root)
+        self.assertEqual(record["errors"], [])
+        self.assertEqual(record["status"], "observed")
         vf = next(d for d in record["devices"] if d["pci_address"] == "0000:03:00.1")
         self.assertEqual(vf["function_type"], "vf")
         self.assertEqual(vf["physical_function"], "0000:03:00.0")
         self.assertEqual(vf["driver"], "mlx5_core")
         self.assertEqual(vf["hcas"][0]["firmware"], "32.44.1000")
         self.assertEqual(vf["hcas"][0]["name"], "mlx5_test")
-        self.assertEqual(
-            {n["path"] for n in vf["interfaces"]},
-            {"/dev/infiniband/uverbs7", "/dev/vfio/7"},
-        )
+        self.assertEqual({n["path"] for n in vf["interfaces"]}, {"/dev/infiniband/uverbs7", "/dev/vfio/7"})
         self.assertEqual(record["identity"]["process_status"]["CapEff"], "0")
         self.assertEqual(record["evidence"]["command_submission"], "not_tested")
         self.assertEqual(record["evidence"]["vulnerable_handler"], "unverified")
         self.assertEqual(record["evidence"]["device_code_execution"], "unverified")
         self.assertNotIn("pass", json.dumps(record))
 
-    def test_class_attribute_files_do_not_fail_the_inventory(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            fixture(root)
-            # Real kernels expose plain attribute files such as abi_version
-            # next to the interface directories; they are not interfaces.
-            (root / "sys/class/infiniband_verbs/abi_version").write_text("6\n")
-            write(root, "sys/bus/pci/devices/0000:03:00.0/vendor", "0x15b3\n")
-            record = exposure.collect(root=root)
-
-        self.assertEqual(record["errors"], [])
-        self.assertEqual(record["status"], "observed")
-
     def test_hidden_physfn_is_unknown_not_physical_function(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            pci = fixture(root)
-            (pci / "physfn").unlink()
+            (fixture(root) / "physfn").unlink()
             record = exposure.collect(root=root)
         vf = next(d for d in record["devices"] if d["pci_address"] == "0000:03:00.1")
         self.assertEqual(vf["function_type"], "unknown")
@@ -249,9 +220,7 @@ class HarnessTests(unittest.TestCase):
         cases = [
             subprocess.TimeoutExpired("srun", 120),
             subprocess.CompletedProcess([], 0, '{"host":"wrong-record"}', ""),
-            subprocess.CompletedProcess(
-                [], 0, (json.dumps(self.record()) + "\n") * 2, ""
-            ),
+            subprocess.CompletedProcess([], 0, (json.dumps(self.record()) + "\n") * 2, ""),
         ]
         for case in cases:
             with self.subTest(case=case):
@@ -260,16 +229,13 @@ class HarnessTests(unittest.TestCase):
                     else {"return_value": case}
                 ))
                 result = exposure.build_payload(
-                    "slurm", env={"SLURM_JOB_ID": "1", "SLURM_NNODES": "2"},
-                    runner=run,
+                    "slurm", env={"SLURM_JOB_ID": "1", "SLURM_NNODES": "2"}, runner=run
                 )["vf_interface_exposure"]
                 self.assertEqual(result["status"], "unknown")
                 self.assertTrue(result["errors"])
 
     def test_discovery_merge_and_real_entrypoint_preserve_evidence(self):
-        self.assertIn(
-            CHECK, runner_module.iter_checks(AUDIT_SCRIPTS / "checks/fabric", "k8s")
-        )
+        self.assertIn(CHECK, runner_module.iter_checks(AUDIT_SCRIPTS / "checks/fabric", "k8s"))
         proc = subprocess.run(
             [sys.executable, str(CHECK)],
             env={**os.environ, "CLUSTERMAX_AUDIT_HARNESS": "k8s",
@@ -281,7 +247,3 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(
             values["audit_data"]["vf_interface_exposure"], data["vf_interface_exposure"]
         )
-
-
-if __name__ == "__main__":
-    unittest.main()

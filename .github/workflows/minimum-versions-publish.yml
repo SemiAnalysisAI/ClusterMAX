@@ -1,45 +1,7 @@
 name: minimum-versions-publish
 
-# Publish the audit minimum version table
-# (cmax/scripts/1-audit/minimum-versions.json) to the GitHub Pages site of this
-# repository. A "minimum" is the lowest version of a component that has no
-# known applicable vulnerability.
-#
-# The site carries exactly one file:
-#
-#   https://semianalysisai.github.io/ClusterMAX/minimum-versions.json
-#
-# Do not add other files to the Pages site. The deploy replaces the whole site
-# with the one-file directory that this job builds.
-#
-# Why GitHub Pages:
-#   - The job needs no secret. The deploy authenticates with this run's own
-#     OIDC token (`pages: write`, `id-token: write`). Nothing outside this
-#     repository holds a token that can write the public table.
-#   - The job creates no commit, tag, or release, so the release list stays
-#     the list of command line releases.
-#   - The address is stable, served from a CDN, and readable without
-#     authentication, so `cmax audit security` and the website can both read it.
-#
-# Why this job exists:
-#   - `cmax audit security` fetches that public address on startup. A pip
-#     installation carries a read-only table inside the installed package, so
-#     the public copy is the one way it gets current minimums.
-#   - The website (SemiAnalysisAI/ClusterMAX-web) reads the same address
-#     and renders it at https://www.clustermax.ai/minimum-versions.
-#   - The table in this repository stays the single source of truth. This job
-#     copies it. It never edits a minimum and it never runs the generator.
-#   - The publish happens after a merge, never before review. The public copy
-#     is therefore always equal to a reviewed state of master.
-#
-# What the published copy adds (see .github/scripts/minimum_pages.py):
-#   - `refreshed`: when the daily `minimum-versions-refresh` job last completed
-#     successfully. It moves every day, also when no minimum changed. The
-#     command line warns when a failed fetch leaves it on a table whose
-#     `refreshed` stamp is more than 7 days old.
-#   - `changed`: when a minimum value last changed, from the Git history of
-#     the committed table.
-#   Every component block is copied byte for byte.
+# Publish cmax/scripts/1-audit/minimum-versions.json (the sole file on this repo's
+# GitHub Pages site) with `refreshed` and `changed` stamps via .github/scripts/minimum_pages.py.
 
 on:
   push:
@@ -107,12 +69,7 @@ jobs:
           # a lookup alone can return the previous success.
           EVENT_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
           EVENT_STAMP: ${{ github.event.workflow_run.updated_at }}
-        # The latest successful `minimum-versions-refresh` run is the last time
-        # the feeds were read end to end. A run that opened a pull request and a
-        # run that found nothing both count; a failed run does not, so a broken
-        # refresh shows as an aging stamp rather than a fresh one. This step
-        # never fails the job. The build step keeps the published value when
-        # this lookup fails.
+        # Latest successful refresh run (never fails the job; build keeps previous stamp on error).
         continue-on-error: true
         run: |
           set -uo pipefail
@@ -167,11 +124,7 @@ jobs:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url || steps.retry.outputs.page_url }}minimum-versions.json
     steps:
-      # Pages accepts one deployment at a time and answers 400 "due to in
-      # progress deployment" while the previous one is still being processed
-      # on its side, even after that run's job has finished. Two publishes a
-      # few minutes apart (a merge push and a refresh) hit this. Wait for the
-      # previous deployment and try once more instead of failing the publish.
+      # Retry once after 120s if a previous Pages deployment is still finishing (HTTP 400).
       - name: Deploy to GitHub Pages
         id: deploy
         continue-on-error: true

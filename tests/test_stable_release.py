@@ -119,16 +119,19 @@ def test_bundle_verifies_original_identity_and_notes(bundle):
     assert "manifest.json" in (bundle / "release/SHA256SUMS").read_text()
 
 
-@pytest.mark.parametrize("version", ["v0.3.0", "0.3.0rc1", "0.3.0+local", "00.3.0", "../0.3.0", "0.3.0\nx"])
-def test_invalid_stable_identity_is_rejected(version):
+@pytest.mark.parametrize(
+    ("version", "commit"),
+    [
+        *[
+            (v, COMMIT)
+            for v in ("v0.3.0", "0.3.0rc1", "0.3.0+local", "00.3.0", "../0.3.0", "0.3.0\nx")
+        ],
+        *[(VERSION, c) for c in ("master", "a" * 12, "a" * 39, "A" * 40)],
+    ],
+)
+def test_invalid_stable_identity_is_rejected(version, commit):
     with pytest.raises(ValueError):
-        release.identity(version, COMMIT, stable=True)
-
-
-@pytest.mark.parametrize("commit", ["master", "a" * 12, "a" * 39, "A" * 40])
-def test_only_full_commit_sha_is_allowed(commit):
-    with pytest.raises(ValueError):
-        release.identity(VERSION, commit, stable=True)
+        release.identity(version, commit, stable=True)
 
 
 @pytest.mark.parametrize("file", [
@@ -196,7 +199,7 @@ def test_wrong_context_cannot_write_release(bundle, context, monkeypatch, key, v
     assert github.writes == []
 
 
-def test_preflight_requires_new_version_and_matching_smoke_test(context, monkeypatch):
+def test_preflight_checks_version_smoke_test_pypi_and_tag(context, monkeypatch):
     github = FakeGitHub()
     monkeypatch.setattr(release, "pypi_record", lambda version: None)
     release.preflight(VERSION, COMMIT, github)
@@ -208,17 +211,11 @@ def test_preflight_requires_new_version_and_matching_smoke_test(context, monkeyp
     monkeypatch.setenv("EXPECTED_VERSION", "0.2.1")
     with pytest.raises(ValueError, match="Expected version"):
         release.preflight(VERSION, COMMIT, github)
-
-
-def test_preflight_existing_pypi_version_aborts(context, monkeypatch):
+    monkeypatch.setenv("EXPECTED_VERSION", VERSION)
     monkeypatch.setattr(release, "pypi_record", lambda version: {})
     with pytest.raises(ValueError, match="already exists"):
-        release.preflight(VERSION, COMMIT, FakeGitHub())
-
-
-def test_preflight_tag_collision_aborts(context, monkeypatch):
+        release.preflight(VERSION, COMMIT, github)
     monkeypatch.setattr(release, "pypi_record", lambda version: None)
-    github = FakeGitHub()
     github.target = "b" * 40
     with pytest.raises(ValueError, match="another commit"):
         release.preflight(VERSION, COMMIT, github)

@@ -20,8 +20,6 @@ import kvm_svm
 import minimum_versions
 
 audit_findings = bashtest.load_python_script(WORKLOAD / "audit_findings.py", "audit_findings_kvm_svm")
-
-
 CNA_RECORD = Path(__file__).resolve().parent / "fixtures/minimum_refresh/linux-cna-cve-2026-99312.json"
 
 
@@ -33,21 +31,21 @@ class FrozenFeed(minimum_refresh.Fetcher):
         return None
 
 
+def _use_table(monkeypatch, path: Path | None) -> None:
+    if path is None:
+        monkeypatch.delenv(minimum_versions.MINIMUMS_ENV, raising=False)
+    else:
+        monkeypatch.setenv(minimum_versions.MINIMUMS_ENV, str(path))
+    monkeypatch.setattr(minimum_versions, "_CACHE", None)
+
+
 @pytest.fixture(autouse=True)
 def frozen_table(tmp_path, monkeypatch):
-    """Grade against the generator output for the frozen CVE record, not the daily table."""
     spec = minimum_refresh.LINUX_KERNEL_CVE_SPECS[0]
     policy = minimum_refresh.linux_kernel_cve_minimums(spec, fetch=FrozenFeed())
     table = tmp_path / "minimums.json"
     table.write_text(json.dumps({"schemaVersion": 2, "components": {spec["key"]: policy}}))
-    monkeypatch.setenv(minimum_versions.MINIMUMS_ENV, str(table))
-    monkeypatch.setattr(minimum_versions, "_CACHE", None)
-
-
-def test_shipped_table_carries_the_policy(monkeypatch):
-    monkeypatch.delenv(minimum_versions.MINIMUMS_ENV)
-    monkeypatch.setattr(minimum_versions, "_CACHE", None)
-    assert kvm_svm.grade(facts("5.14.0"))["status"] == "not-applicable"
+    _use_table(monkeypatch, table)
 
 
 def facts(running="6.12.118", **extra):
@@ -61,6 +59,11 @@ def facts(running="6.12.118", **extra):
         "WORKER_PWNESCAPE_LIVEPATCH": "none",
         **extra,
     }
+
+
+def test_shipped_table_carries_the_policy(monkeypatch):
+    _use_table(monkeypatch, None)
+    assert kvm_svm.grade(facts("5.14.0"))["status"] == "not-applicable"
 
 
 @pytest.mark.parametrize(("running", "status", "floor"), [
@@ -79,23 +82,19 @@ def test_upstream_floors_and_affected_ranges(running, status, floor):
     assert result["exploitTested"] is False
 
 
-@pytest.mark.parametrize(("running", "status", "floor"), [
-    ("5.15.80", "not-applicable", "unknown"), ("5.15.81", "fail", "5.15.226"),
-    ("5.15.225", "fail", "5.15.226"), ("5.15.226", "pass", "5.15.226"),
-    ("6.0.10", "not-applicable", "unknown"), ("6.0.11", "fail", "unknown"),
-])
-def test_a_backported_branch_with_a_fix_keeps_its_affected_start(
-        running, status, floor, tmp_path, monkeypatch):
-    # kernel.org later fixed 5.15 too (5.15.226). A 5.15 release before the
-    # 5.15.81 backport that brought the bug stays not affected.
+def test_backported_branch_fix_keeps_affected_start(tmp_path, monkeypatch):
     table = json.loads(Path(os.environ[minimum_versions.MINIMUMS_ENV]).read_text())
     table["components"]["linuxKvmSvm"]["branches"]["5.15"] = "5.15.226"
     path = tmp_path / "with-5.15-fix.json"
     path.write_text(json.dumps(table))
-    monkeypatch.setenv(minimum_versions.MINIMUMS_ENV, str(path))
-    monkeypatch.setattr(minimum_versions, "_CACHE", None)
-    result = kvm_svm.grade(facts(running))
-    assert (result["status"], result["minimum"]) == (status, floor)
+    _use_table(monkeypatch, path)
+    for running, status, floor in (
+        ("5.15.80", "not-applicable", "unknown"), ("5.15.81", "fail", "5.15.226"),
+        ("5.15.225", "fail", "5.15.226"), ("5.15.226", "pass", "5.15.226"),
+        ("6.0.10", "not-applicable", "unknown"), ("6.0.11", "fail", "unknown"),
+    ):
+        result = kvm_svm.grade(facts(running))
+        assert (result["status"], result["minimum"]) == (status, floor)
 
 
 @pytest.mark.parametrize(("extra", "status"), [
@@ -125,10 +124,9 @@ def test_collector_uses_same_host_facts_for_both_paths(tmp_path, monkeypatch):
         (tmp_path / name).mkdir(parents=True)
     (tmp_path / "proc/cpuinfo").write_text("processor\t: 0\nvendor_id\t: AuthenticAMD\n")
     monkeypatch.setenv("CLUSTERMAX_AUDIT_ROOT", str(tmp_path))
-    name = "collect_kvm_svm_facts"
-    function = bashtest.extract_function(WORKLOAD / "host-check.sh", name)
-    assert function == bashtest.extract_function(WORKLOAD / "pwnescape-host-facts.sh", name)
-    command = ["bash", "-c", f"{function}\n{name}"]
+    function = bashtest.extract_function(WORKLOAD / "host-check.sh", "collect_kvm_svm_facts")
+    assert function == bashtest.extract_function(WORKLOAD / "pwnescape-host-facts.sh", "collect_kvm_svm_facts")
+    command = ["bash", "-c", f"{function}\ncollect_kvm_svm_facts"]
     output = subprocess.check_output(command, text=True)
     assert "WORKER_CPU_VENDOR=AuthenticAMD" in output
     assert "WORKER_KVM_AMD_LOADED=false" in output
@@ -138,31 +136,26 @@ def test_collector_uses_same_host_facts_for_both_paths(tmp_path, monkeypatch):
 
 def test_fleet_and_default_cli_report_critical_and_unknown():
     def host(node, role, data):
-        text = "\n".join(f"{key}={value}" for key, value in data.items())
-        return {"node": node, "role": role, "checked": True, "facts": text}
+        return {"node": node, "role": role, "checked": True,
+                "facts": "\n".join(f"{k}={v}" for k, v in data.items())}
 
-    check_id = "kvm-svm-cve-2026-99312"
-    control = {"discovered": True}
     worker = host("gpu-1", "worker", facts())
-    unpatched = host("cp-1", "control-plane", facts("6.12.117"))
-    guest = host("cp-1", "control-plane", facts(WORKER_VIRT_GUEST="true"))
     for plane, expected, cli_status in [
-        (unpatched, "fail", security.CRITICAL), (guest, "unknown", security.WARNING)
+        (host("cp-1", "control-plane", facts("6.12.117")), "fail", security.CRITICAL),
+        (host("cp-1", "control-plane", facts(WORKER_VIRT_GUEST="true")), "unknown", security.WARNING),
     ]:
-        result = host_fleet.grade_fleet([worker, plane], control)["kvmSvm"]
+        result = host_fleet.grade_fleet([worker, plane], {"discovered": True})["kvmSvm"]
         assert result["status"] == expected
         assert "cp-1" in result["reason"]
-        check = next(
-            item for item in security.evaluate_security({"security": {"kvmSvm": result}})
-            if item.id == check_id
-        )
+        check = next(i for i in security.evaluate_security({"security": {"kvmSvm": result}})
+                     if i.id == "kvm-svm-cve-2026-99312")
         assert check.status == cli_status
 
     assert host_fleet.grade_fleet([worker], {})["kvmSvm"]["status"] == "coverage-incomplete"
 
 
 def test_shell_advisory_includes_the_running_kernel_verdict():
-    data = "\n".join(f"{key}={value}" for key, value in facts("7.3.4").items())
+    data = "\n".join(f"{k}={v}" for k, v in facts("7.3.4").items())
     command = [
         "bash", "-c",
         'source "$1/audit-common.sh"; printf \'{%s "_end":null}\' '
@@ -182,27 +175,24 @@ def test_shell_advisory_includes_the_running_kernel_verdict():
 def test_full_audit_reports_only_fail_and_unverified_hosts(host, severity, report_status):
     values = {"audit_data": {"security": {"kvmSvm": kvm_svm.grade(host)}}}
     findings = audit_findings.detect_findings(values)
-    assert [finding.severity for finding in findings] == ([severity] if severity else [])
+    assert [f.severity for f in findings] == ([severity] if severity else [])
     for finding in findings:
         assert finding.cves == (kvm_svm.CVE,)
     if severity == audit_findings.VERSION:
         assert "6.12.117" in findings[0].detected and "6.12.118" in findings[0].detected
-    check = next(
-        item for item in audit_report.evaluate(values, runtime_paths.package_runtime_root())
-        if item.key == "security.kvmSvm.status"
-    )
+    check = next(i for i in audit_report.evaluate(values, runtime_paths.package_runtime_root())
+                 if i.key == "security.kvmSvm.status")
     assert check.status == report_status
     if report_status != audit_report.SKIPPED:
-        spec = next(item for item in security.CHECK_SPECS if item.id == "kvm-svm-cve-2026-99312")
-        cited = [reference.url for reference in spec.references]
+        spec = next(i for i in security.CHECK_SPECS if i.id == "kvm-svm-cve-2026-99312")
+        cited = [ref.url for ref in spec.references]
         assert [url for _, url in check.references][:len(cited)] == cited
 
 
 def test_floor_comes_from_the_published_table(tmp_path, monkeypatch):
     table = tmp_path / "published.json"
     published = json.loads(minimum_versions.DEFAULT_PATH.read_text())
-    monkeypatch.setenv(minimum_versions.MINIMUMS_ENV, str(table))
-    monkeypatch.setattr(minimum_versions, "_CACHE", None)
+    _use_table(monkeypatch, table)
     for edit, passes in ((None, True), ("raise", False), ("drop", False)):
         if edit == "raise":
             published["components"]["linuxKvmSvm"]["branches"]["6.12"] = "6.12.119"
