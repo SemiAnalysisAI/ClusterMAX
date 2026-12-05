@@ -430,9 +430,9 @@ class AuditCommonTests(unittest.TestCase):
             self.K8S_SCRIPT.with_name("security-fleet.sh"), "bmc_ipmi_json"
         )
         hosts = [
-            {"node": "gpu-1", "checked": True, "exposed": True},
-            {"node": "gpu-2", "checked": True, "exposed": False},
-            {"node": "cpu-1", "checked": False, "exposed": "unknown"},
+            {"node": "gpu-1", "result": "read-allowed"},
+            {"node": "gpu-2", "result": "no-data-returned"},
+            {"node": "cpu-1", "result": "not-assessed"},
         ]
         run = bashtest.run_bash(
             function + 'printf "%s" "$BMC_HOSTS" | bmc_ipmi_json fleet --harness k8s',
@@ -449,7 +449,7 @@ class AuditCommonTests(unittest.TestCase):
         self.assertEqual(summary["nodesChecked"], 2)
         self.assertFalse(summary["nodeCoverageComplete"])
         self.assertEqual(summary["exposedNodes"], ["gpu-1"])
-        self.assertEqual(summary["blockedNodes"], ["gpu-2"])
+        self.assertEqual(summary["noDataNodes"], ["gpu-2"])
         self.assertEqual(summary["unassessedNodes"], ["cpu-1"])
         self.assertFalse(summary["ordinaryPodExposureTested"])
 

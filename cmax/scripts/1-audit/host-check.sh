@@ -1573,21 +1573,31 @@ TRANSFERBENCH_P=$(find_transferbench_binary || echo "")
 echo "WORKER_TRANSFERBENCH_PATH=${TRANSFERBENCH_P}"
 fi
 
-# In-band BMC probe: two read-only commands per identity, plus device node facts.
+# In-band BMC probe: two read-only commands per identity, plus device node and driver facts.
 # security-fleet.sh sends this function alone to each Kubernetes node.
-# CLUSTERMAX_AUDIT_ROOT re-roots the /dev, /run, and /proc reads for tests.
+# CLUSTERMAX_AUDIT_ROOT re-roots the /dev, /run, /proc, and /sys reads for tests.
 bmc_ipmi_probe() {
     local root="${CLUSTERMAX_AUDIT_ROOT:-}"
-    local tool uid node devices="" container=false sudo_state=not-needed
+    local tool uid node name devices="" device="" openable=false drivers="" interfaces
+    local container=false sudo_state=not-needed
     local mc=not-run chassis=not-run sudo_mc=not-run sudo_chassis=not-run
+    # Usage: ipmi_outcome CAN_OPEN_DEVICE COMMAND... Prints OUTCOME or OUTCOME:REASON.
     ipmi_outcome() {
-        local out rc
+        local can_open="$1" out rc
+        shift
         out=$(timeout 5 "$@" 2>&1)
         rc=$?
         if [[ "$rc" -eq 0 ]]; then echo allowed
         elif [[ "$rc" -eq 124 ]]; then echo timeout
-        elif grep -qiE 'permission denied|operation not permitted|access denied|password is required|not allowed to' <<< "$out"; then echo blocked
-        elif grep -qiE 'could not open device' <<< "$out"; then echo no-device
+        elif grep -qiE '^sudo: .*(password|terminal) is required|is not allowed to (execute|run)' <<< "$out"; then
+            echo not-run:sudo-refused-command
+        # ipmitool prints the errno of the last path that it tries, so the device nodes decide.
+        elif grep -qi 'could not open device' <<< "$out"; then
+            if [[ -z "$device" ]]; then echo no-device
+            elif [[ "$can_open" == true ]]; then echo unknown
+            else echo blocked:device-node-mode
+            fi
+        elif grep -qiE 'permission denied|operation not permitted|access denied' <<< "$out"; then echo blocked
         elif grep -qiE '(Get Device ID command failed|Get Chassis Status failed|Unable to get Chassis Status): 0xff Unspecified error' <<< "$out"; then echo error-response
         else echo unknown
         fi
@@ -1597,8 +1607,18 @@ bmc_ipmi_probe() {
     for node in /dev/ipmi0 /dev/ipmi/0 /dev/ipmidev/0; do
         [[ -e "${root}${node}" ]] || continue
         devices+="${node},$(stat -L -c '%U,%G,%a' "${root}${node}" 2>/dev/null || echo 'unknown,unknown,unknown')"
-        [[ -c "${root}${node}" ]] && devices+=",char;" || devices+=",other;"
+        if [[ -c "${root}${node}" ]]; then
+            devices+=",char;"
+            [[ -n "$device" ]] || device="${root}${node}"
+        else
+            devices+=",other;"
+        fi
     done
+    [[ -n "$device" && -r "$device" && -w "$device" ]] && openable=true
+    for name in ipmi_devintf ipmi_si ipmi_ssif; do
+        [[ -d "${root}/sys/module/${name}" ]] && drivers+="${name},"
+    done
+    interfaces=$(find "${root}/sys/class/ipmi" -mindepth 1 -maxdepth 1 -name 'ipmi*' 2>/dev/null | wc -l)
     if [[ -f "${root}/.dockerenv" || -f "${root}/run/.containerenv" ]] \
         || grep -qE 'docker|containerd|kubepods|libpod|lxc' "${root}/proc/1/cgroup" 2>/dev/null; then
         container=true
@@ -1608,11 +1628,12 @@ bmc_ipmi_probe() {
         command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1 && sudo_state=available
     fi
     if [[ -n "$tool" ]]; then
-        mc=$(ipmi_outcome "$tool" mc info)
-        chassis=$(ipmi_outcome "$tool" chassis status)
+        mc=$(ipmi_outcome "$openable" "$tool" mc info)
+        chassis=$(ipmi_outcome "$openable" "$tool" chassis status)
         if [[ "$sudo_state" == available ]]; then
-            sudo_mc=$(ipmi_outcome sudo -n "$tool" mc info)
-            sudo_chassis=$(ipmi_outcome sudo -n "$tool" chassis status)
+            # The device node mode does not refuse root.
+            sudo_mc=$(ipmi_outcome true sudo -n "$tool" mc info)
+            sudo_chassis=$(ipmi_outcome true sudo -n "$tool" chassis status)
         fi
     fi
     echo "WORKER_IPMITOOL_PATH=$tool"
@@ -1620,12 +1641,16 @@ bmc_ipmi_probe() {
     echo "WORKER_IPMI_PROBE_USER=$(id -un 2>/dev/null || echo unknown)"
     echo "WORKER_IPMI_CONTAINER=$container"
     echo "WORKER_IPMI_DEVICES=${devices:-none}"
+    echo "WORKER_IPMI_KERNEL_DRIVERS=${drivers:-none}"
+    echo "WORKER_IPMI_KERNEL_INTERFACES=${interfaces//[[:space:]]/}"
     echo "WORKER_IPMI_MC_INFO=$mc"
     echo "WORKER_IPMI_CHASSIS_STATUS=$chassis"
     echo "WORKER_IPMI_SUDO=$sudo_state"
     echo "WORKER_IPMI_SUDO_MC_INFO=$sudo_mc"
     echo "WORKER_IPMI_SUDO_CHASSIS_STATUS=$sudo_chassis"
     # Older fact names: mc info as the probe identity, chassis status through sudo.
+    mc="${mc%%:*}"
+    sudo_chassis="${sudo_chassis%%:*}"
     if [[ -z "$tool" ]]; then
         mc=not-installed
         sudo_chassis=not-installed

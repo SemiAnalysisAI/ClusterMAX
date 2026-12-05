@@ -467,7 +467,16 @@
                   ]
                 }
               },
-              "blockedNodes": {
+              "noDataNodes": {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "noInterfaceNodes": {
                 "type": "array",
                 "items": {
                   "type": [
@@ -503,6 +512,7 @@
                     "accessPath",
                     "readNodes",
                     "blockedNodes",
+                    "errorResponseNodes",
                     "inconclusiveNodes",
                     "notRunNodes"
                   ],
@@ -527,6 +537,15 @@
                       }
                     },
                     "blockedNodes": {
+                      "type": "array",
+                      "items": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "errorResponseNodes": {
                       "type": "array",
                       "items": {
                         "type": [
@@ -583,7 +602,8 @@
         "result": {
           "enum": [
             "read-allowed",
-            "blocked",
+            "no-data-returned",
+            "no-in-band-interface",
             "not-applicable",
             "not-assessed"
           ]
@@ -644,6 +664,18 @@
             }
           }
         },
+        "kernelDrivers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "kernelInterfaces": {
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
         "ipmitoolInstalled": {
           "type": [
             "boolean",
@@ -689,6 +721,7 @@
                 "enum": [
                   "read-allowed",
                   "blocked",
+                  "error-response",
                   "inconclusive",
                   "not-run"
                 ]

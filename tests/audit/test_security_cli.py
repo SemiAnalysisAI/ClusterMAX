@@ -199,7 +199,7 @@ def security_values() -> dict:
                     "exposed": True,
                     "status": "host-patch-required",
                 },
-                "bmcIpmi": {"exposed": False, "ipmitoolInstalled": True, "userAccess": "blocked"},
+                "bmcIpmi": {"exposed": False, "result": "no-data-returned"},
                 "ufmSecuredBareMetalCloud": {"applicable": True, "status": "manual"},
                 "pciePassthrough": {"hostVerificationRequired": True},
                 "virtualization": {"type": "none", "guest": False},
@@ -371,7 +371,7 @@ class SecurityReportTests(unittest.TestCase):
         }
         incomplete = _check(values, "bmc-ipmi")
         self.assertEqual(incomplete.status, security.WARNING)
-        self.assertIn("not assessed on 2/6", incomplete.observed)
+        self.assertIn("not assessed on 6/6", incomplete.observed)
         self.assertIn("not evidence", incomplete.assessment)
 
     def test_bmc_ipmi_grade_depends_on_the_probe_context(self) -> None:
@@ -380,7 +380,7 @@ class SecurityReportTests(unittest.TestCase):
             ({"exposed": False}, security.WARNING, "no command outcome"),
             ({"exposed": True, "ipmitoolInstalled": True, "measuredFrom": "privileged-pod"}, security.CRITICAL, "root in a privileged pod"),
             ({"exposed": False, "ipmitoolInstalled": False, "measuredFrom": "privileged-pod"}, security.WARNING, "ipmitool is not installed"),
-            ({"exposed": False, "ipmitoolInstalled": True, "measuredFrom": "privileged-pod"}, security.PASS, "was blocked"),
+            ({"exposed": False, "ipmitoolInstalled": True, "measuredFrom": "privileged-pod"}, security.WARNING, "older collector recorded each failed command as blocked"),
             ({"exposed": True, "userAccess": "blocked", "sudoAccess": "allowed"}, security.CRITICAL, "root through sudo -n read the BMC"),
             ({"exposed": False, "userAccess": "not-installed", "sudoAccess": "not-installed"}, security.WARNING, "not assessed"),
         )
@@ -1279,10 +1279,10 @@ def test_driver_report_keeps_separate_cves_and_source_attribution() -> None:
 
 
 @pytest.mark.parametrize("sudo_access", ["blocked", "no-passwordless-sudo"])
-def test_privileged_pod_blocked_bmc_probe_passes(sudo_access: str) -> None:
+def test_older_blocked_bmc_record_is_not_assessed(sudo_access: str) -> None:
     bmc = {"exposed": False, "userAccess": "blocked", "sudoAccess": sudo_access, "ipmitoolInstalled": True,
            "ipmitoolPath": "/usr/bin/ipmitool", "measuredFrom": "privileged-pod"}
     status, observed, detail = security._bmc_ipmi({"security": {"bmcIpmi": bmc}})
-    assert status == security.PASS
-    assert "privileged pod (uid not recorded) was blocked" in observed
+    assert status == security.WARNING
+    assert "older collector recorded each failed command as blocked" in observed
     assert "does not record the probe uid" in detail

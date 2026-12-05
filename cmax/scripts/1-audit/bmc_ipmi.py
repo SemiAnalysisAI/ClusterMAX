@@ -10,10 +10,8 @@ from typing import Any
 
 INTERFACE = "in-band-host-interface"
 COMMANDS = ("ipmitool mc info", "ipmitool chassis status")
-# Outcomes that returned no BMC data to an identity that sent the command.
-DENIED = frozenset({"blocked", "error-response"})
 # Worst first: one node that returned BMC data decides the fleet result.
-RESULTS = ("read-allowed", "not-assessed", "blocked", "not-applicable")
+RESULTS = ("read-allowed", "not-assessed", "no-data-returned", "no-in-band-interface", "not-applicable")
 NOT_TESTED = {
     "k8s": ["bmc-management-network", "ordinary-workload-pod", "other-ipmi-commands"],
     "slurm": ["bmc-management-network", "other-compute-nodes", "other-ipmi-commands"],
@@ -53,6 +51,16 @@ FLEETS = {
 REASONS = {
     "ipmitool-not-installed": "ipmitool is not installed, so no IPMI command was sent",
     "no-passwordless-sudo": "passwordless sudo is not available",
+    "sudo-refused-command": "sudo refused the ipmitool command",
+    "device-node-mode": "the mode of the device node refused this identity",
+    "kernel-registered-no-interface": (
+        "the kernel IPMI drivers are present and registered no BMC interface, "
+        "so the host has no in-band path to the BMC"
+    ),
+    "ipmi-drivers-not-present": (
+        "no IPMI device node exists and the kernel IPMI drivers are not present; "
+        "the audit does not load kernel modules"
+    ),
     "no-ipmi-device-node": "no IPMI device node exists, so no IPMI command reached the BMC",
     "no-ipmi-device-in-guest": "no IPMI device node is visible in this virtual machine or container",
     "command-timeout": "an ipmitool command got no reply in 5 seconds",
@@ -73,7 +81,19 @@ _NOT_TESTED_LABELS = {
     "other-ipmi-commands": "other IPMI commands",
 }
 PREFIX = "BMC and IPMI: "
-_IDENTITY_NODE_KEYS = {"read-allowed": "readNodes", "blocked": "blockedNodes", "not-run": "notRunNodes"}
+_RESULT_LABELS = {
+    "not-assessed": "not assessed", "not-applicable": "not applicable",
+    "no-in-band-interface": "no in-band path",
+}
+_IDENTITY_NODE_KEYS = {
+    "read-allowed": "readNodes", "blocked": "blockedNodes", "error-response": "errorResponseNodes",
+    "inconclusive": "inconclusiveNodes", "not-run": "notRunNodes",
+}
+# Outcomes where an identity ran the command and got no BMC data, with the wording for each.
+NO_DATA = {
+    "blocked": "was blocked",
+    "error-response": "ran the commands, and the BMC returned a 0xff error and no data",
+}
 
 
 def parse_facts(text: str) -> dict[str, str]:
@@ -121,20 +141,25 @@ def _identity(access_path: str, uid: Any, user: str) -> str:
 
 
 def _probe(
-    access_path: str, uid: Any, user: str, prefix: str, outcomes: list[str], reason: str,
+    access_path: str, uid: Any, user: str, prefix: str, tokens: list[str], reason: str,
 ) -> dict[str, Any]:
+    """Build one identity. A token is OUTCOME or OUTCOME:REASON; `reason` explains a bare not-run."""
     commands = []
-    for command, outcome in zip(COMMANDS, outcomes):
+    for command, token in zip(COMMANDS, tokens):
+        outcome, _, why = token.partition(":")
         entry = {"command": prefix + command, "outcome": outcome}
-        if outcome == "not-run":
-            entry["reason"] = reason
+        if why or outcome == "not-run":
+            entry["reason"] = why or reason
         commands.append(entry)
+    outcomes = [entry["outcome"] for entry in commands]
     if "allowed" in outcomes:
         result = "read-allowed"
     elif all(outcome == "not-run" for outcome in outcomes):
         result = "not-run"
-    elif all(outcome in DENIED for outcome in outcomes):
+    elif all(outcome == "blocked" for outcome in outcomes):
         result = "blocked"
+    elif all(outcome in NO_DATA for outcome in outcomes):
+        result = "error-response"
     else:
         result = "inconclusive"
     probe = {
@@ -142,8 +167,38 @@ def _probe(
         "uid": uid, "user": user, "result": result, "commands": commands,
     }
     if result == "not-run":
-        probe["detail"] = REASONS.get(reason, reason)
+        probe["detail"] = REASONS.get(commands[0]["reason"], commands[0]["reason"])
     return probe
+
+
+def _assess(
+    probes: list[dict[str, Any]], target: str, device_present: bool, drivers_present: bool,
+    no_interface: bool, missing_tool: str,
+) -> tuple[str, str, str]:
+    """Return the host result with the reason code and the detail text for it."""
+    outcomes = [command["outcome"] for probe in probes for command in probe["commands"]]
+    ran = [probe for probe in probes if probe["result"] != "not-run"]
+    no_data = bool(ran) and all(probe["result"] in NO_DATA for probe in ran)
+    if "allowed" in outcomes:
+        return "read-allowed", "", ""
+    if target in {"virtual-machine", "container"} and not device_present:
+        return "not-applicable", "no-ipmi-device-in-guest", ""
+    if no_interface:
+        return "no-in-band-interface", "kernel-registered-no-interface", ""
+    if no_data and any(probe["uid"] == 0 for probe in ran):
+        # A pass needs host root: the BMC must refuse root, and an unprivileged block does not show that.
+        return "no-data-returned", "", ""
+    if no_data:
+        detail = "; ".join(f"{probe['identity']} {NO_DATA[probe['result']]}" for probe in ran)
+        why = probes[-1].get("detail", "no root identity ran")
+        return "not-assessed", "host-root-not-tested", (
+            f"{detail}, and host root did not run the commands ({why})"
+        )
+    if not device_present:
+        return "not-assessed", "no-ipmi-device-node" if drivers_present else "ipmi-drivers-not-present", ""
+    if missing_tool:
+        return "not-assessed", missing_tool, ""
+    return "not-assessed", "command-timeout" if "timeout" in outcomes else "unrecognized-command-error", ""
 
 
 def record(
@@ -159,6 +214,11 @@ def record(
     uid: Any = int(uid_text) if uid_text.isdigit() else "unknown"
     devices = _devices(facts.get("WORKER_IPMI_DEVICES", ""))
     device_present = any(device["characterDevice"] for device in devices)
+    drivers = [name for name in facts.get("WORKER_IPMI_KERNEL_DRIVERS", "").split(",")
+               if name.startswith("ipmi_")]
+    drivers_present = "ipmi_devintf" in drivers and len(drivers) > 1
+    interfaces_text = facts.get("WORKER_IPMI_KERNEL_INTERFACES", "")
+    interfaces: Any = int(interfaces_text) if interfaces_text.isdigit() else "unknown"
     guest = facts.get("WORKER_VIRT_GUEST", "unknown")
     if facts.get("WORKER_IPMI_CONTAINER") == "true":
         target = "container"
@@ -166,14 +226,13 @@ def record(
         target = {"true": "virtual-machine", "false": "bare-metal"}.get(guest, "unknown")
 
     missing_tool = "" if tool else "ipmitool-not-installed"
-    mc = facts["WORKER_IPMI_MC_INFO"]
-    chassis = facts.get("WORKER_IPMI_CHASSIS_STATUS", "unknown")
     probes = [_probe(
         "privileged-host-root-pod" if harness == "k8s" else "audit-account",
-        uid, facts.get("WORKER_IPMI_PROBE_USER", "unknown"), "", [mc, chassis], missing_tool,
+        uid, facts.get("WORKER_IPMI_PROBE_USER", "unknown"), "",
+        [facts["WORKER_IPMI_MC_INFO"], facts.get("WORKER_IPMI_CHASSIS_STATUS", "unknown")],
+        missing_tool,
     )]
-    sudo = facts.get("WORKER_IPMI_SUDO", "not-needed")
-    if sudo != "not-needed":
+    if facts.get("WORKER_IPMI_SUDO", "not-needed") != "not-needed":
         probes.append(_probe(
             "sudo", 0, "root", "sudo -n ",
             [facts.get("WORKER_IPMI_SUDO_MC_INFO", "unknown"),
@@ -181,25 +240,10 @@ def record(
             missing_tool or "no-passwordless-sudo",
         ))
 
-    outcomes = [command["outcome"] for probe in probes for command in probe["commands"]]
-    ran = [probe["result"] for probe in probes if probe["result"] != "not-run"]
-    reason = ""
-    if "allowed" in outcomes:
-        result = "read-allowed"
-    elif target in {"virtual-machine", "container"} and not device_present:
-        result, reason = "not-applicable", "no-ipmi-device-in-guest"
-    elif ran and all(item == "blocked" for item in ran):
-        result = "blocked"
-    else:
-        result = "not-assessed"
-        if missing_tool:
-            reason = missing_tool
-        elif "no-device" in outcomes:
-            reason = "no-ipmi-device-node"
-        elif "timeout" in outcomes:
-            reason = "command-timeout"
-        else:
-            reason = "unrecognized-command-error"
+    no_interface = not device_present and drivers_present and interfaces == 0
+    result, reason, detail = _assess(
+        probes, target, device_present, drivers_present, no_interface, missing_tool,
+    )
 
     host: dict[str, Any] = {"node": node} if node else {}
     host.update(
@@ -209,11 +253,13 @@ def record(
         target=target,
         devicePresent=device_present,
         devices=devices,
+        kernelDrivers=drivers,
+        kernelInterfaces=interfaces,
         ipmitoolInstalled=bool(tool),
         ipmitoolPath=tool or "none",
         probes=probes,
-        mcInfoAccess=mc if tool else "not-installed",
-        chassisStatusAccess=chassis if tool else "not-installed",
+        mcInfoAccess=probes[0]["commands"][0]["outcome"] if tool else "not-installed",
+        chassisStatusAccess=probes[0]["commands"][1]["outcome"] if tool else "not-installed",
         userAccess=facts.get("WORKER_IPMI_USER_ACCESS", "unknown"),
         sudoAccess=facts.get("WORKER_IPMI_SUDO_ACCESS", "unknown"),
         assessmentScope="local-read-commands",
@@ -221,20 +267,18 @@ def record(
         exposed=True if result == "read-allowed" else "unknown" if result == "not-assessed" else False,
     )
     if reason:
-        host.update(reason=reason, detail=REASONS[reason])
+        host.update(reason=reason, detail=detail or REASONS[reason])
     if harness != "k8s":
         host["notTested"] = NOT_TESTED[harness]
     return host
 
 
 def host_result(host: dict[str, Any]) -> str:
-    """Return the result of a host record; older records carry only checked and exposed."""
+    """Return the result of a host record. A record without one shows a read or nothing."""
     result = host.get("result")
     if result in RESULTS:
         return result
-    if host.get("exposed") is True:
-        return "read-allowed"
-    return "blocked" if host.get("checked") is True else "not-assessed"
+    return "read-allowed" if host.get("exposed") is True else "not-assessed"
 
 
 def _identities(hosts: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -244,10 +288,9 @@ def _identities(hosts: list[dict[str, Any]]) -> list[dict[str, Any]]:
         for probe in host.get("probes") or []:
             entry = found.setdefault(probe["identity"], {
                 "identity": probe["identity"], "accessPath": probe["accessPath"],
-                "readNodes": [], "blockedNodes": [], "inconclusiveNodes": [], "notRunNodes": [],
+                **{key: [] for key in _IDENTITY_NODE_KEYS.values()},
             })
-            key = _IDENTITY_NODE_KEYS.get(probe["result"], "inconclusiveNodes")
-            entry[key].append(host.get("node"))
+            entry[_IDENTITY_NODE_KEYS[probe["result"]]].append(host.get("node"))
     return list(found.values())
 
 
@@ -264,7 +307,7 @@ def fleet(hosts: list[Any], harness: str = "k8s") -> dict[str, Any]:
     identities = _identities(hosts)
     spec = FLEETS[harness]
     not_tested = list(spec["notTested"])
-    if harness == "slurm" and not complete:
+    if harness == "slurm" and any("probes" not in host for host in hosts):
         not_tested.insert(1, "other-compute-nodes")
     summary = {
         "exposed": bool(nodes["read-allowed"]),
@@ -281,7 +324,8 @@ def fleet(hosts: list[Any], harness: str = "k8s") -> dict[str, Any]:
         "nodesChecked": checked,
         "nodeCoverageComplete": complete,
         "exposedNodes": nodes["read-allowed"],
-        "blockedNodes": nodes["blocked"],
+        "noDataNodes": nodes["no-data-returned"],
+        "noInterfaceNodes": nodes["no-in-band-interface"],
         "notApplicableNodes": nodes["not-applicable"],
         "unassessedNodes": nodes["not-assessed"],
         "identities": identities,
@@ -308,15 +352,21 @@ def _device_text(host: dict[str, Any]) -> str:
     ) or "none"
 
 
-def _outcome_text(outcome: str) -> str:
-    note = _OUTCOME_NOTES.get(outcome)
+def _kernel_text(host: dict[str, Any]) -> str:
+    drivers = ", ".join(host.get("kernelDrivers") or []) or "none"
+    return f"kernel IPMI drivers: {drivers}; registered interfaces: {host.get('kernelInterfaces', 'unknown')}"
+
+
+def _outcome_text(command: dict[str, str]) -> str:
+    outcome = command["outcome"]
+    note = REASONS.get(command.get("reason", "")) or _OUTCOME_NOTES.get(outcome)
     return f"{outcome} ({note})" if note else outcome
 
 
 def _level(outcome: str) -> str:
     if outcome == "allowed":
         return "error"
-    return "info" if outcome in DENIED else "warn"
+    return "info" if outcome in NO_DATA else "warn"
 
 
 def host_lines(host: dict[str, Any]) -> list[tuple[str, str]]:
@@ -327,7 +377,7 @@ def host_lines(host: dict[str, Any]) -> list[tuple[str, str]]:
     who = " and ".join(probe["identity"] for probe in host["probes"])
     lines = [
         ("detail", intro(f"{who} on {where}", host["notTested"])),
-        ("detail", f"IPMI device nodes: {_device_text(host)}"),
+        ("detail", f"IPMI device nodes: {_device_text(host)}; {_kernel_text(host)}"),
     ]
     for probe in host["probes"]:
         who = probe["identity"]
@@ -335,12 +385,10 @@ def host_lines(host: dict[str, Any]) -> list[tuple[str, str]]:
             lines.append(("detail", f"{who}: not run ({probe['detail']})"))
             continue
         for command in probe["commands"]:
-            outcome = command["outcome"]
-            lines.append((_level(outcome), f"{who}: {command['command']}: {_outcome_text(outcome)}"))
-    if host["result"] == "not-assessed":
-        lines.append(("warn", f"Not assessed: {host['detail']}"))
-    elif host["result"] == "not-applicable":
-        lines.append(("detail", f"Not applicable: {host['detail']}"))
+            lines.append((_level(command["outcome"]), f"{who}: {command['command']}: {_outcome_text(command)}"))
+    if host.get("detail"):
+        level = {"not-assessed": "warn", "not-applicable": "detail"}.get(host["result"], "info")
+        lines.append((level, f"{_RESULT_LABELS[host['result']].capitalize()}: {host['detail']}"))
     return lines
 
 
@@ -361,9 +409,9 @@ def host_line(host: dict[str, Any]) -> tuple[str, str]:
         parts.append(f"{probe['identity']}: {outcomes}")
     text = f"{PREFIX}{node}: {'; '.join(parts)}; device nodes: {_device_text(host)}"
     if host.get("detail"):
-        text += f"; {host['result'].replace('-', ' ')}: {host['detail']}"
-    level = {"read-allowed": "error", "blocked": "info", "not-applicable": "detail"}
-    return level.get(host["result"], "warn"), text
+        text += f"; {_RESULT_LABELS[host['result']]}: {host['detail']}"
+    level = {"read-allowed": "error", "not-assessed": "warn", "not-applicable": "detail"}
+    return level.get(host["result"], "info"), text
 
 
 def fleet_lines(summary: dict[str, Any]) -> list[tuple[str, str]]:
@@ -376,12 +424,14 @@ def fleet_lines(summary: dict[str, Any]) -> list[tuple[str, str]]:
     for item in summary.get("identities", []):
         for key, level, text in (
             ("readNodes", "error", "read the BMC over the in-band host interface"),
-            ("blockedNodes", "info", "was blocked from the BMC over the in-band host interface"),
+            ("blockedNodes", "info", NO_DATA["blocked"]),
+            ("errorResponseNodes", "info", NO_DATA["error-response"]),
             ("notRunNodes", "detail", "did not run the commands"),
         ):
             if item[key]:
                 lines.append((level, f"{PREFIX}{item['identity']} {text} on {len(item[key])}/{total} {nodes}"))
     for key, level, text in (
+        ("noInterfaceNodes", "info", "the kernel registered no BMC interface"),
         ("unassessedNodes", "warn", "in-band BMC access was not assessed"),
         ("notApplicableNodes", "detail", "no IPMI device node is visible in the virtual machine or container"),
     ):

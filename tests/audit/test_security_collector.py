@@ -153,7 +153,7 @@ class SlurmSecurityFleetTests(unittest.TestCase):
         self.assertNotIn("other-compute-nodes", bmc["notTested"])
         user, root = bmc["identities"]
         self.assertEqual((user["readNodes"], user["blockedNodes"]), ([], ["gpu-a", "gpu-b"]))
-        self.assertEqual((root["readNodes"], root["notRunNodes"]), (["gpu-b"], ["gpu-a"]))
+        self.assertEqual((root["readNodes"], root["blockedNodes"]), (["gpu-b"], ["gpu-a"]))
         status, observed, _ = security._bmc_ipmi(payload)
         self.assertEqual(status, security.CRITICAL)
         self.assertIn("root through sudo -n read the BMC over the in-band host interface on 1/2 GPU compute nodes (gpu-b)", observed)
@@ -194,9 +194,7 @@ class SlurmSecurityFleetTests(unittest.TestCase):
         ssh_stub = (
             "printf 'WORKER_HOSTNAME=ctl-0\\nWORKER_GUEST_KERNEL_RUNNING=6.8.0-138-generic\\n'\n"
         )
-        sampled = SLURM_HOST.format(node="gpu-a") + SLURM_BMC.format(
-            sudo="no-passwordless-sudo", outcome="not-run"
-        )
+        sampled = SLURM_HOST.format(node="gpu-a") + SLURM_BMC.format(sudo="available", outcome="blocked")
         container = SLURM_CONTAINER.format(node="gpu-a", docker="29.5.3")
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "audit.json"
@@ -343,8 +341,8 @@ WORKER_CONTAINER_SECURITY_RUNC_VERSION=1.3.6
             '    if grep -q WORKER_CONTAINER_HOSTNAME <<< "$payload"; then\n'
             f"      printf '%b' {container_evidence!r}\n"
             '    elif [[ "${payload##*$\'\\n\'}" == bmc_ipmi_probe ]]; then\n'
-            '      grep -q \'ipmi_outcome "$tool" mc info\' <<< "$payload" || exit 96\n'
-            '      grep -q \'ipmi_outcome "$tool" chassis status\' <<< "$payload" || exit 96\n'
+            '      grep -q \'"$tool" mc info\' <<< "$payload" || exit 96\n'
+            '      grep -q \'"$tool" chassis status\' <<< "$payload" || exit 96\n'
             "      printf '%s\\n' 'WORKER_VIRT_GUEST=false' 'WORKER_IPMITOOL_PATH=/usr/bin/ipmitool' "
             "'WORKER_IPMI_PROBE_UID=0' 'WORKER_IPMI_PROBE_USER=root' "
             "'WORKER_IPMI_DEVICES=/dev/ipmi0,root,root,600,char;' "
