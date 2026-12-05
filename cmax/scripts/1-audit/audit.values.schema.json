@@ -118,6 +118,9 @@
             "properties": {
               "versions": {
                 "$ref": "#/definitions/securityVersions"
+              },
+              "bmcIpmi": {
+                "$ref": "#/definitions/bmcIpmi"
               }
             }
           }
@@ -395,6 +398,393 @@
           "type": "object"
         },
         "type": "object"
+      }
+    },
+    "bmcIpmi": {
+      "$comment": "Standalone records one host. Kubernetes and Slurm record a fleet with one entry in hosts for each node. A Slurm run that reads no GPU node keeps the record of the sampled host.",
+      "if": {
+        "type": "object"
+      },
+      "then": {
+        "allOf": [
+          {
+            "$ref": "#/definitions/bmcIpmiHost"
+          },
+          {
+            "properties": {
+              "harness": {
+                "enum": [
+                  "k8s",
+                  "slurm"
+                ]
+              },
+              "accessMode": {
+                "type": "string"
+              },
+              "accessPaths": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "audit-account",
+                    "sudo",
+                    "privileged-host-root-pod"
+                  ]
+                }
+              },
+              "commands": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "scope": {
+                "type": "string"
+              },
+              "ordinaryPodExposureTested": {
+                "type": "boolean"
+              },
+              "measuredFrom": {
+                "type": "string"
+              },
+              "sampledNode": {
+                "type": "object"
+              },
+              "nodesTotal": {
+                "$ref": "#/definitions/count"
+              },
+              "nodesChecked": {
+                "$ref": "#/definitions/count"
+              },
+              "nodeCoverageComplete": {
+                "type": "boolean"
+              },
+              "exposedNodes": {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "noDataNodes": {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "noInterfaceNodes": {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "notApplicableNodes": {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "unassessedNodes": {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "identities": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "identity",
+                    "accessPath",
+                    "readNodes",
+                    "blockedNodes",
+                    "errorResponseNodes",
+                    "inconclusiveNodes",
+                    "notRunNodes"
+                  ],
+                  "properties": {
+                    "identity": {
+                      "type": "string"
+                    },
+                    "accessPath": {
+                      "enum": [
+                        "audit-account",
+                        "sudo",
+                        "privileged-host-root-pod"
+                      ]
+                    },
+                    "readNodes": {
+                      "type": "array",
+                      "items": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "blockedNodes": {
+                      "type": "array",
+                      "items": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "errorResponseNodes": {
+                      "type": "array",
+                      "items": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "inconclusiveNodes": {
+                      "type": "array",
+                      "items": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "notRunNodes": {
+                      "type": "array",
+                      "items": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "hosts": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/bmcIpmiHost"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "bmcIpmiHost": {
+      "$comment": "One host of the in-band BMC probe. Older artifacts carry only the flat access fields.",
+      "type": "object",
+      "properties": {
+        "node": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "checked": {
+          "type": "boolean"
+        },
+        "result": {
+          "enum": [
+            "read-allowed",
+            "no-data-returned",
+            "no-in-band-interface",
+            "not-applicable",
+            "not-assessed"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "interface": {
+          "const": "in-band-host-interface"
+        },
+        "target": {
+          "enum": [
+            "bare-metal",
+            "virtual-machine",
+            "container",
+            "unknown"
+          ]
+        },
+        "devicePresent": {
+          "type": [
+            "boolean",
+            "string"
+          ]
+        },
+        "devices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "path",
+              "owner",
+              "group",
+              "mode",
+              "characterDevice"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "owner": {
+                "type": "string"
+              },
+              "group": {
+                "type": "string"
+              },
+              "mode": {
+                "type": "string"
+              },
+              "characterDevice": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "kernelDrivers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "kernelInterfaces": {
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "ipmitoolInstalled": {
+          "type": [
+            "boolean",
+            "string"
+          ]
+        },
+        "ipmitoolPath": {
+          "type": "string"
+        },
+        "probes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "identity",
+              "accessPath",
+              "uid",
+              "user",
+              "result",
+              "commands"
+            ],
+            "properties": {
+              "identity": {
+                "type": "string"
+              },
+              "accessPath": {
+                "enum": [
+                  "audit-account",
+                  "sudo",
+                  "privileged-host-root-pod"
+                ]
+              },
+              "uid": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "user": {
+                "type": "string"
+              },
+              "result": {
+                "enum": [
+                  "read-allowed",
+                  "blocked",
+                  "error-response",
+                  "inconclusive",
+                  "not-run"
+                ]
+              },
+              "detail": {
+                "type": "string"
+              },
+              "commands": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "command",
+                    "outcome"
+                  ],
+                  "properties": {
+                    "command": {
+                      "type": "string"
+                    },
+                    "outcome": {
+                      "enum": [
+                        "allowed",
+                        "blocked",
+                        "error-response",
+                        "no-device",
+                        "timeout",
+                        "unknown",
+                        "not-run"
+                      ]
+                    },
+                    "reason": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "mcInfoAccess": {
+          "type": "string"
+        },
+        "chassisStatusAccess": {
+          "type": "string"
+        },
+        "userAccess": {
+          "type": "string"
+        },
+        "sudoAccess": {
+          "type": "string"
+        },
+        "exposed": {
+          "type": [
+            "boolean",
+            "string"
+          ]
+        },
+        "notTested": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
       }
     }
   }

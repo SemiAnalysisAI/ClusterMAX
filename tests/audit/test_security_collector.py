@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 import bashtest
+from cmax import security
 
 
 AUDIT_ROOT = Path(__file__).resolve().parents[2] / "cmax" / "scripts" / "1-audit"
@@ -88,6 +89,17 @@ WORKER_PCIE_SCAN_COMPLETE=true
 WORKER_PCIE_VFIO_DEVICES=0
 WORKER_PCIE_UNSAFE_GROUPS=0
 """
+SLURM_BMC = """\
+WORKER_IPMITOOL_PATH=/usr/bin/ipmitool
+WORKER_IPMI_PROBE_UID=1000
+WORKER_IPMI_PROBE_USER=auditor
+WORKER_IPMI_DEVICES=/dev/ipmi0,root,root,600,char;
+WORKER_IPMI_MC_INFO=blocked
+WORKER_IPMI_CHASSIS_STATUS=blocked
+WORKER_IPMI_SUDO={sudo}
+WORKER_IPMI_SUDO_MC_INFO={outcome}
+WORKER_IPMI_SUDO_CHASSIS_STATUS={outcome}
+"""
 SLURM_CONTAINER = """\
 WORKER_CONTAINER_HOSTNAME={node}
 WORKER_CONTAINER_SECURITY_DOCKER_VERSION={docker}
@@ -133,7 +145,28 @@ class SlurmSecurityFleetTests(unittest.TestCase):
         )
         self.assertEqual(len(run.calls("srun")), 4)
 
-    def run_slurm_merge(self, sampled_json: dict | None = None):
+    def test_bmc_fleet_counts_each_identity_on_each_gpu_node(self) -> None:
+        payload, _ = self.run_slurm_merge()
+        bmc = payload["security"]["bmcIpmi"]
+        self.assertEqual((bmc["harness"], bmc["nodesTotal"], bmc["exposedNodes"]), ("slurm", 2, ["gpu-b"]))
+        self.assertEqual(bmc["accessPaths"], ["audit-account", "sudo"])
+        self.assertNotIn("other-compute-nodes", bmc["notTested"])
+        user, root = bmc["identities"]
+        self.assertEqual((user["readNodes"], user["blockedNodes"]), ([], ["gpu-a", "gpu-b"]))
+        self.assertEqual((root["readNodes"], root["blockedNodes"]), (["gpu-b"], ["gpu-a"]))
+        status, observed, _ = security._bmc_ipmi(payload)
+        self.assertEqual(status, security.CRITICAL)
+        self.assertIn("root through sudo -n read the BMC over the in-band host interface on 1/2 GPU compute nodes (gpu-b)", observed)
+        self.assertIn("audit user auditor (uid 1000) was blocked on 2/2 GPU compute nodes", observed)
+
+        limited, run = self.run_slurm_merge(env={"CLUSTERMAX_AUDIT_SECURITY_HOST_LIMIT": "1"})
+        bmc = limited["security"]["bmcIpmi"]
+        self.assertEqual((bmc["unassessedNodes"], bmc["nodeCoverageComplete"]), (["gpu-b"], False))
+        self.assertIn("other-compute-nodes", bmc["notTested"])
+        self.assertEqual(security._bmc_ipmi(limited)[0], security.WARNING)
+        self.assertIn("BMC and IPMI: gpu-b: not assessed", run.stdout)
+
+    def run_slurm_merge(self, sampled_json: dict | None = None, env: dict | None = None):
         srun_stub = (
             'node=unknown; prev=""\n'
             'for arg in "$@"; do [[ "$prev" == "-w" ]] && node="$arg"; prev="$arg"; done\n'
@@ -144,6 +177,7 @@ class SlurmSecurityFleetTests(unittest.TestCase):
             'else\n'
             "  printf 'WORKER_HOSTNAME=%s\\nWORKER_OS_ID=ubuntu\\nWORKER_OS_VERSION_ID=24.04\\n"
             "WORKER_GUEST_KERNEL_RUNNING=6.8.0-138-generic\\nWORKER_DRIVER_VERSION=580.159.03\\n' \"$node\"\n"
+            f"  printf '%b' {SLURM_BMC.format(sudo='available', outcome='allowed')!r}\n"
             'fi\n'
         )
         sinfo_stub = (
@@ -160,7 +194,7 @@ class SlurmSecurityFleetTests(unittest.TestCase):
         ssh_stub = (
             "printf 'WORKER_HOSTNAME=ctl-0\\nWORKER_GUEST_KERNEL_RUNNING=6.8.0-138-generic\\n'\n"
         )
-        sampled = SLURM_HOST.format(node="gpu-a")
+        sampled = SLURM_HOST.format(node="gpu-a") + SLURM_BMC.format(sudo="available", outcome="blocked")
         container = SLURM_CONTAINER.format(node="gpu-a", docker="29.5.3")
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "audit.json"
@@ -172,7 +206,7 @@ class SlurmSecurityFleetTests(unittest.TestCase):
                     "scontrol": scontrol_stub,
                     "ssh": ssh_stub,
                 },
-                env={"SLURM_JOB_ID": "", "SLURM_JOB_NODELIST": ""},
+                env={"SLURM_JOB_ID": "", "SLURM_JOB_NODELIST": "", **(env or {})},
                 timeout=60,
             )
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
@@ -306,11 +340,13 @@ WORKER_CONTAINER_SECURITY_RUNC_VERSION=1.3.6
             '    payload=$(cat)\n'
             '    if grep -q WORKER_CONTAINER_HOSTNAME <<< "$payload"; then\n'
             f"      printf '%b' {container_evidence!r}\n"
-            '    elif grep -q "PATH=%s" <<< "$payload"; then\n'
-            '      grep -q \'timeout 5 "$path" mc info\' <<< "$payload" || exit 96\n'
-            '      grep -q \'timeout 5 "$path" chassis status\' <<< "$payload" || exit 96\n'
-            "      printf '%s\\n' 'DEVICE=true' 'PATH=/usr/bin/ipmitool' "
-            "'INSTALLED=true' 'MC=allowed' 'CHASSIS=allowed'\n"
+            '    elif [[ "${payload##*$\'\\n\'}" == bmc_ipmi_probe ]]; then\n'
+            '      grep -q \'"$tool" mc info\' <<< "$payload" || exit 96\n'
+            '      grep -q \'"$tool" chassis status\' <<< "$payload" || exit 96\n'
+            "      printf '%s\\n' 'WORKER_VIRT_GUEST=false' 'WORKER_IPMITOOL_PATH=/usr/bin/ipmitool' "
+            "'WORKER_IPMI_PROBE_UID=0' 'WORKER_IPMI_PROBE_USER=root' "
+            "'WORKER_IPMI_DEVICES=/dev/ipmi0,root,root,600,char;' "
+            "'WORKER_IPMI_MC_INFO=allowed' 'WORKER_IPMI_CHASSIS_STATUS=allowed'\n"
             '    else\n'
             f"      printf '%b' {host_evidence!r}\n"
             '    fi\n'
@@ -372,9 +408,51 @@ WORKER_CONTAINER_SECURITY_RUNC_VERSION=1.3.6
         self.assertNotIn("control-plane-01", [host["node"] for host in bmc["hosts"]])
         self.assertTrue(bmc["hosts"][0]["devicePresent"])
         self.assertEqual(bmc["hosts"][0]["chassisStatusAccess"], "allowed")
+        probe = bmc["hosts"][0]["probes"][0]
+        self.assertEqual((probe["uid"], probe["accessPath"]), (0, "privileged-host-root-pod"))
+        self.assertEqual(bmc["hosts"][0]["devices"][0]["mode"], "0600")
+        self.assertIn("bmc-management-network", bmc["notTested"])
         self.assertEqual(bmc["accessMode"], "administrative-privileged-host-root-pod")
         self.assertFalse(bmc["ordinaryPodExposureTested"])
         self.assertEqual(run.calls("srun"), [])
+
+
+def test_k8s_collector_section_runs_the_shared_bmc_probe_up_to_the_node_limit(tmp_path) -> None:
+    collector = AUDIT_ROOT / "cluster-audit-k8s.sh"
+    nodes = {"items": [
+        {"metadata": {"name": name, "labels": labels}}
+        for name, labels in (
+            ("gpu-2", {}), ("gpu-0", {}), ("gpu-1", {}),
+            ("control-plane-1", {"node-role.kubernetes.io/control-plane": ""}),
+        )
+    ]}
+    run = bashtest.run_bash(
+        f"WORKLOAD_DIR={shlex.quote(str(AUDIT_ROOT))}\n"
+        '. "$WORKLOAD_DIR/audit-common.sh"\n. "$WORKLOAD_DIR/security-fleet.sh"\n'
+        'apply_privileged_host_check_pod() { [[ "$1" != gpu-0 ]] && echo "pod-$1"; }\n'
+        'cleanup_audit_check_pod() { :; }\ncheck_deadline() { shift; "$@"; }\n'
+        + bashtest.extract_function(collector, "run_bmc_ipmi_check_on_node")
+        + bashtest.extract_block(
+            collector, 'print_section "BMC and IPMI in-band access"', 'print_bmc_ipmi lines "$BMC_IPMI_JSON"'
+        )
+        + 'printf "%s\n" "$BMC_IPMI_JSON" > "$RECORD"\n',
+        # The kubectl stub runs the payload, so the probe that a node receives runs here.
+        stubs={"kubectl": "bash -s", "ipmitool": "echo 'Device ID : 32'", "id": "echo 0"},
+        env={
+            "NODES_JSON": json.dumps(nodes), "K8S_AUDIT_CHECK_NS": "audit",
+            "CLUSTERMAX_AUDIT_K8S_BMC_NODE_LIMIT": "2", "CLUSTERMAX_AUDIT_ROOT": str(tmp_path),
+            "RECORD": str(tmp_path / "bmc.json"),
+        },
+    )
+    assert run.returncode == 0, run.stderr
+    bmc = json.loads((tmp_path / "bmc.json").read_text())
+    assert [host["node"] for host in bmc["hosts"]] == ["gpu-0", "gpu-1", "gpu-2"]
+    assert (bmc["exposedNodes"], bmc["unassessedNodes"]) == (["gpu-1"], ["gpu-0", "gpu-2"])
+    probe = bmc["hosts"][1]["probes"][0]
+    assert (probe["uid"], probe["accessPath"], probe["result"]) == (0, "privileged-host-root-pod", "read-allowed")
+    assert [call[0] for call in run.calls("kubectl")] == ["exec"]
+    for node in ("gpu-0", "gpu-1", "gpu-2"):
+        assert f"{node}: " in run.stdout
 
 
 class SampledFailureSurvivesFleetMissTests(unittest.TestCase):

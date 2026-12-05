@@ -14,6 +14,7 @@ WORKLOAD_DIR = str(Path(__file__).resolve().parent)
 if WORKLOAD_DIR not in sys.path:
     sys.path.insert(0, WORKLOAD_DIR)
 
+import bmc_ipmi
 from kubernetes_quantities import kubernetes_memory_gib
 
 # Vendor prefixes that nvidia-smi / rocm-smi / k8s gpu.product labels prepend.
@@ -403,11 +404,31 @@ def remap_k8s_canonical(audit: dict[str, Any]) -> None:
         _set_default(mirror, "status", str(check["WORKER_APT_MIRROR"]))
         _set_default(mirror, "archiveHosts", str(check.get("WORKER_APT_ARCHIVE_HOSTS", "")))
 
-    # --- BMC / IPMI exposure (mirror the slurm security.bmcIpmi fold) ---
+    # --- BMC and IPMI: fold the sampled node's probe into security.bmcIpmi ---
     user_access = check.get("WORKER_IPMI_USER_ACCESS")
     sudo_access = check.get("WORKER_IPMI_SUDO_ACCESS")
     ipmitool_path = check.get("WORKER_IPMITOOL_PATH")
-    if user_access is not None or sudo_access is not None or ipmitool_path is not None:
+    if "WORKER_IPMI_MC_INFO" in check:
+        sampled = bmc_ipmi.record(
+            {key: str(value) for key, value in check.items()},
+            "k8s",
+            check.get("WORKER_HOSTNAME"),
+        )
+        bmc = _ensure_dict(_ensure_dict(audit, "security"), "bmcIpmi")
+        # Beside a fleet record, the sampled node fills only the older top-level keys.
+        fleet = isinstance(bmc.get("hosts"), list)
+        older_keys = {"ipmitoolInstalled", "ipmitoolPath", "userAccess", "sudoAccess"}
+        for key, value in sampled.items():
+            if not fleet or key in older_keys:
+                _set_default(bmc, key, value)
+        _set_default(bmc, "measuredFrom", "privileged-pod")
+        if fleet:
+            probe = sampled["probes"][0]
+            _set_default(bmc, "sampledNode", {
+                "node": sampled.get("node"),
+                **{key: probe[key] for key in ("accessPath", "uid", "user")},
+            })
+    elif user_access is not None or sudo_access is not None or ipmitool_path is not None:
         security = _ensure_dict(audit, "security")
         bmc = _ensure_dict(security, "bmcIpmi")
         if ipmitool_path is not None:
