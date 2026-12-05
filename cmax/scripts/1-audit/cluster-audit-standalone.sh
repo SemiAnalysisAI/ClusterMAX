@@ -2075,7 +2075,9 @@ for tool in "${ESSENTIAL_TOOLS[@]}"; do
 done
 ESSENTIAL_TOOLS_JSON="{$(IFS=,; echo "${TOOLS_JSON_ENTRIES[*]}")}"
 
-collect_host_bmc_ipmi standalone
+print_section "BMC and IPMI in-band access"
+build_host_bmc_ipmi standalone
+print_bmc_ipmi lines "$BMC_IPMI_JSON"
 
 print_section "Sudo Access"
 SUDO_AVAILABLE="false"

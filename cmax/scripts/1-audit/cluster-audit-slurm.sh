@@ -3123,7 +3123,8 @@ for tool in "${ESSENTIAL_TOOLS[@]}"; do
 done
 ESSENTIAL_TOOLS_JSON="{$(IFS=,; echo "${TOOLS_JSON_ENTRIES[*]}")}"
 
-collect_host_bmc_ipmi slurm
+# merge_security_fleet prints the BMC and IPMI lines for each GPU node.
+build_host_bmc_ipmi slurm
 
 print_section "Sudo Access"
 SUDO_AVAILABLE="false"

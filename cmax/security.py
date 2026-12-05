@@ -1049,11 +1049,15 @@ _BMC_POSITION = (
     "The BMC must refuse in-band requests from the node, including requests from host root."
 )
 _BMC_NOT_EVIDENCE = "This result is not evidence that the BMC refuses in-band requests."
-_BMC_OLDER = "This older artifact does not record the probe uid or the IPMI device nodes."
+_BMC_OLDER = (
+    "This older artifact does not record the probe uid or the IPMI device nodes, and it can "
+    "record a command that timed out or found no device as blocked."
+)
 _BMC_NOT_TESTED = {
     "bmc-management-network": "the BMC management network (IPMI over LAN, Redfish)",
     "ordinary-workload-pod": "an ordinary workload pod",
-    "other-compute-nodes": "compute nodes other than the sampled node",
+    "other-compute-nodes": "compute nodes that the probe did not run on",
+    "non-gpu-compute-nodes": "compute nodes without a GPU",
     "other-ipmi-commands": "IPMI commands other than `mc info` and `chassis status`",
 }
 
@@ -1090,10 +1094,11 @@ def _bmc_not_assessed_reason(host: dict[str, Any]) -> str:
 
 def _bmc_fleet(value: dict[str, Any]) -> tuple[str, str, str]:
     total = value["nodesTotal"]
+    nodes = "GPU compute nodes" if value.get("harness") == "slurm" else "worker nodes"
     pod = value.get("accessMode") == _BMC_POD_MODE
     limits = _bmc_limits(value, pod=pod)
     if not total:
-        return WARNING, "no worker node was assessed", f"{_BMC_NOT_EVIDENCE} {limits}"
+        return WARNING, f"none of the {nodes} was assessed", f"{_BMC_NOT_EVIDENCE} {limits}"
     hosts = [host for host in value.get("hosts") or [] if isinstance(host, dict)]
     exposed_nodes = value.get("exposedNodes")
     names = [str(name) for name in exposed_nodes] if isinstance(exposed_nodes, list) else []
@@ -1112,78 +1117,92 @@ def _bmc_fleet(value: dict[str, Any]) -> tuple[str, str, str]:
         blocked, not_applicable = max(checked - len(names), 0), 0
     unassessed = max(total - len(names) - blocked - not_applicable, 0)
 
-    probes = [host["probes"][0] for host in hosts if host.get("probes")]
-    if probes:
-        who = str(probes[0].get("identity"))
-    elif pod:
-        who = "root in a privileged host-root pod (uid not recorded)"
-    else:
-        who = "an identity that this artifact does not record"
-    clauses = []
-    if names:
-        clauses.append(f"{_BMC_READ} on {len(names)}/{total} worker nodes ({', '.join(names)})")
-    if blocked:
-        clauses.append(f"was blocked on {blocked}/{total} worker nodes")
-    parts = [f"{who} " + "; ".join(clauses)] if clauses else []
+    # Each identity keeps its own node counts, so a sudo read is never credited to the audit user.
+    identities = value.get("identities")
+    recorded = isinstance(identities, list) and bool(identities)
+    if not recorded:
+        who = (
+            "root in a privileged host-root pod (uid not recorded)" if pod
+            else "an identity that this artifact does not record"
+        )
+        identities = [{"identity": who, "readNodes": names, "blockedNodes": [None] * blocked}]
+    reads, blocks, untested = [], [], []
+    for item in identities:
+        who = str(item.get("identity"))
+        read_nodes = item.get("readNodes") or []
+        if read_nodes:
+            listed = ", ".join(str(name) for name in read_nodes if name)
+            reads.append(f"{who} {_BMC_READ} on {len(read_nodes)}/{total} {nodes} ({listed})")
+        if item.get("blockedNodes"):
+            blocks.append(f"{who} was blocked on {len(item['blockedNodes'])}/{total} {nodes}")
+        if item.get("notRunNodes"):
+            untested.append(f"{who} did not run the commands on {len(item['notRunNodes'])}/{total} {nodes}")
+    parts = [*reads, *blocks, *untested]
     notes = []
     if unassessed:
-        parts.append(f"in-band BMC access was not assessed on {unassessed}/{total} worker nodes")
+        parts.append(f"in-band BMC access was not assessed on {unassessed}/{total} {nodes}")
         listed = "; ".join(f"{reason} ({count})" for reason, count in reasons.items())
         notes.append(
-            f"{unassessed} of {total} worker nodes were not assessed"
+            f"{unassessed} of {total} {nodes} were not assessed"
             + (f": {listed}." if listed else ".")
             + " A node that was not assessed is not evidence that its BMC refuses in-band requests."
         )
     if not_applicable:
         parts.append(
             "no IPMI device node is visible in the virtual machine or container on "
-            f"{not_applicable}/{total} worker nodes"
+            f"{not_applicable}/{total} {nodes}"
         )
-    if clauses and not probes:
+    if not recorded and (reads or blocks):
         notes.append(_BMC_OLDER)
     observed = "; ".join(parts)
     tail = " ".join((*notes, limits))
     if names:
+        readers = " and to ".join(
+            str(item.get("identity")) for item in identities if item.get("readNodes")
+        )
         return CRITICAL, observed, (
-            f"`ipmitool mc info` or `ipmitool chassis status` returned BMC data to {who}. "
+            f"`ipmitool mc info` or `ipmitool chassis status` returned BMC data to {readers}. "
             f"{_BMC_POSITION} {tail}"
         )
     if unassessed:
         return WARNING, observed, tail
     if blocked:
         return PASS, observed, (
-            f"Both commands returned no BMC data to {who} on every assessed worker node. {tail}"
+            "Both commands returned no BMC data to an identity that ran them on an assessed "
+            f"node. {tail}"
         )
     return NOT_APPLICABLE, observed, (
-        f"The in-band host interface check does not apply to these worker nodes. {tail}"
+        f"The in-band host interface check does not apply to these {nodes}. {tail}"
     )
 
 
 def _bmc_older_host(value: dict[str, Any], *, pod: bool) -> dict[str, Any]:
     """Rebuild probes and a result from the flat fields of an older artifact."""
-    who = ("root in a privileged pod" if pod else "the audit user") + " (uid not recorded)"
+    who = (
+        "root in a privileged pod" if pod else "the account that ran the audit"
+    ) + " (uid not recorded)"
+    accesses = {
+        key: str(value.get(key) or "").strip().lower() for key in ("userAccess", "sudoAccess")
+    }
+    probes = [
+        {"identity": identity, "result": "read-allowed" if accesses[key] == "allowed" else "blocked"}
+        for key, identity in (("userAccess", who), ("sudoAccess", "root through sudo -n"))
+        if accesses[key] in {"allowed", "blocked"}
+    ]
     exposed = str(value.get("exposed")).lower()
-    not_installed = (
-        value.get("ipmitoolInstalled") is False
-        or str(value.get("userAccess")).lower() == "not-installed"
-    )
+    ran = value.get("ipmitoolInstalled") is True or "blocked" in accesses.values()
+    detail = ""
     if exposed == "true":
         result = "read-allowed"
-    elif exposed == "false" and not not_installed:
+    elif value.get("ipmitoolInstalled") is False or accesses["userAccess"] == "not-installed":
+        result = "not-assessed"
+    elif exposed == "false" and ran:
         result = "blocked"
     else:
-        result = "not-assessed"
-    probes = []
-    for key, identity in (("userAccess", who), ("sudoAccess", "root through sudo -n")):
-        access = str(value.get(key) or "").strip().lower()
-        if access in {"allowed", "blocked"}:
-            probes.append({
-                "identity": identity,
-                "result": "read-allowed" if access == "allowed" else "blocked",
-            })
+        result, detail = "not-assessed", "the artifact records no command outcome"
     if pod and not probes and result != "not-assessed":
         probes.append({"identity": who, "result": result})
-    return {**value, "probes": probes, "result": result}
+    return {**value, "probes": probes, "result": result, "detail": detail}
 
 
 def _bmc_host(value: dict[str, Any]) -> tuple[str, str, str]:

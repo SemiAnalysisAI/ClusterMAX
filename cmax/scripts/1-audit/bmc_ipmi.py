@@ -19,6 +19,37 @@ NOT_TESTED = {
     "slurm": ["bmc-management-network", "other-compute-nodes", "other-ipmi-commands"],
     "standalone": ["bmc-management-network", "other-ipmi-commands"],
 }
+# What a fleet record states for each harness that probes more than one node.
+FLEETS = {
+    "k8s": {
+        "nodes": "worker nodes",
+        "identity": "root in a privileged host-root pod on each worker node",
+        "accessMode": "administrative-privileged-host-root-pod",
+        "accessPaths": ["privileged-host-root-pod"],
+        "scope": (
+            "Root in a privileged pod that mounts the worker host root ran the two commands "
+            "over the in-band host interface. An ordinary workload pod and the BMC "
+            "management network were not tested."
+        ),
+        "notTested": NOT_TESTED["k8s"],
+    },
+    "slurm": {
+        "nodes": "GPU compute nodes",
+        "identity": (
+            "the audit account and, where passwordless sudo exists, root through sudo -n, "
+            "in an srun step on each GPU compute node"
+        ),
+        "accessMode": "audit-account-and-sudo-through-srun",
+        "accessPaths": ["audit-account", "sudo"],
+        "scope": (
+            "The account that runs the audit ran the two commands over the in-band host "
+            "interface in an srun step on each GPU compute node. Root ran them through sudo -n "
+            "where passwordless sudo exists. Compute nodes without a GPU and the BMC "
+            "management network were not tested."
+        ),
+        "notTested": ["bmc-management-network", "non-gpu-compute-nodes", "other-ipmi-commands"],
+    },
+}
 REASONS = {
     "ipmitool-not-installed": "ipmitool is not installed, so no IPMI command was sent",
     "no-passwordless-sudo": "passwordless sudo is not available",
@@ -38,9 +69,11 @@ _NOT_TESTED_LABELS = {
     "bmc-management-network": "BMC management network (IPMI over LAN, Redfish)",
     "ordinary-workload-pod": "ordinary workload pods",
     "other-compute-nodes": "other compute nodes",
+    "non-gpu-compute-nodes": "compute nodes without a GPU",
     "other-ipmi-commands": "other IPMI commands",
 }
-FLEET_IDENTITY = "root in a privileged host-root pod"
+PREFIX = "BMC and IPMI: "
+_IDENTITY_NODE_KEYS = {"read-allowed": "readNodes", "blocked": "blockedNodes", "not-run": "notRunNodes"}
 
 
 def parse_facts(text: str) -> dict[str, str]:
@@ -83,7 +116,8 @@ def _identity(access_path: str, uid: Any, user: str) -> str:
     name = f"{user} (uid {uid})"
     if access_path == "privileged-host-root-pod":
         return f"{name} in a privileged host-root pod"
-    return f"audit user {name}"
+    # The account that runs the audit can be root, so the label does not say "user" for uid 0.
+    return f"{name} running the audit" if uid == 0 else f"audit user {name}"
 
 
 def _probe(
@@ -112,10 +146,14 @@ def _probe(
     return probe
 
 
-def record(facts: dict[str, str], harness: str, node: str | None = None) -> dict[str, Any]:
-    """Build one host record. A Kubernetes record goes into fleet()."""
+def record(
+    facts: dict[str, str], harness: str, node: str | None = None, error: str = "",
+) -> dict[str, Any]:
+    """Build one host record. `error` says why a host returned no output."""
     if "WORKER_IPMI_MC_INFO" not in facts:
-        return unchecked(node, "the BMC and IPMI probe returned no evidence")
+        if not error or "WORKER_HOSTNAME" in facts:
+            error = "the BMC and IPMI probe returned no evidence"
+        return unchecked(node, error)
     tool = facts.get("WORKER_IPMITOOL_PATH", "").strip()
     uid_text = facts.get("WORKER_IPMI_PROBE_UID", "")
     uid: Any = int(uid_text) if uid_text.isdigit() else "unknown"
@@ -131,7 +169,7 @@ def record(facts: dict[str, str], harness: str, node: str | None = None) -> dict
     mc = facts["WORKER_IPMI_MC_INFO"]
     chassis = facts.get("WORKER_IPMI_CHASSIS_STATUS", "unknown")
     probes = [_probe(
-        "privileged-host-root-pod" if harness == "k8s" else "audit-user",
+        "privileged-host-root-pod" if harness == "k8s" else "audit-account",
         uid, facts.get("WORKER_IPMI_PROBE_USER", "unknown"), "", [mc, chassis], missing_tool,
     )]
     sudo = facts.get("WORKER_IPMI_SUDO", "not-needed")
@@ -199,35 +237,59 @@ def host_result(host: dict[str, Any]) -> str:
     return "blocked" if host.get("checked") is True else "not-assessed"
 
 
-def fleet(hosts: list[Any]) -> dict[str, Any]:
-    """Aggregate the Kubernetes worker records."""
-    hosts = [host for host in hosts if isinstance(host, dict)]
+def _identities(hosts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Count nodes for each probe identity, so that a read is credited to the identity that made it."""
+    found: dict[str, dict[str, Any]] = {}
+    for host in hosts:
+        for probe in host.get("probes") or []:
+            entry = found.setdefault(probe["identity"], {
+                "identity": probe["identity"], "accessPath": probe["accessPath"],
+                "readNodes": [], "blockedNodes": [], "inconclusiveNodes": [], "notRunNodes": [],
+            })
+            key = _IDENTITY_NODE_KEYS.get(probe["result"], "inconclusiveNodes")
+            entry[key].append(host.get("node"))
+    return list(found.values())
+
+
+def fleet(hosts: list[Any], harness: str = "k8s") -> dict[str, Any]:
+    """Aggregate the node records of a Kubernetes or Slurm fleet."""
+    hosts = [
+        {key: value for key, value in host.items() if key != "notTested"}
+        for host in hosts if isinstance(host, dict)
+    ]
     nodes = {result: [host.get("node") for host in hosts if host_result(host) == result]
              for result in RESULTS}
     checked = len(hosts) - len(nodes["not-assessed"])
-    return {
+    complete = bool(hosts) and checked == len(hosts)
+    identities = _identities(hosts)
+    spec = FLEETS[harness]
+    not_tested = list(spec["notTested"])
+    if harness == "slurm" and not complete:
+        not_tested.insert(1, "other-compute-nodes")
+    summary = {
         "exposed": bool(nodes["read-allowed"]),
         "result": next((result for result in RESULTS if nodes[result]), "not-assessed"),
-        "accessMode": "administrative-privileged-host-root-pod",
-        "accessPath": "privileged-host-root-pod",
+        "harness": harness,
+        "accessMode": spec["accessMode"],
+        "accessPaths": list(dict.fromkeys(item["accessPath"] for item in identities))
+        or spec["accessPaths"],
         "interface": INTERFACE,
         "commands": list(COMMANDS),
-        "scope": (
-            "Root in a privileged pod that mounts the worker host root ran the two commands "
-            "over the in-band host interface. An ordinary workload pod and the BMC "
-            "management network were not tested."
-        ),
-        "ordinaryPodExposureTested": False,
-        "notTested": NOT_TESTED["k8s"],
+        "scope": spec["scope"],
+        "notTested": not_tested,
         "nodesTotal": len(hosts),
         "nodesChecked": checked,
-        "nodeCoverageComplete": bool(hosts) and checked == len(hosts),
+        "nodeCoverageComplete": complete,
         "exposedNodes": nodes["read-allowed"],
         "blockedNodes": nodes["blocked"],
         "notApplicableNodes": nodes["not-applicable"],
         "unassessedNodes": nodes["not-assessed"],
+        "identities": identities,
         "hosts": hosts,
     }
+    if harness == "k8s":
+        summary["ordinaryPodExposureTested"] = False
+    return summary
 
 
 def intro(who: str, not_tested: list[str]) -> str:
@@ -283,16 +345,21 @@ def host_lines(host: dict[str, Any]) -> list[tuple[str, str]]:
 
 
 def host_line(host: dict[str, Any]) -> tuple[str, str]:
-    """One console line for one Kubernetes node."""
+    """One console line for one node of a fleet: every identity with its outcomes."""
     node = host.get("node", "unknown")
     if "probes" not in host:
-        return "warn", f"{node}: not assessed ({host.get('error', 'no evidence')})"
-    probe = host["probes"][0]
-    outcomes = ", ".join(
-        f"{command['command'].removeprefix('ipmitool ')} {command['outcome']}"
-        for command in probe["commands"]
-    )
-    text = f"{node}: {probe['identity']}: {outcomes}; device nodes: {_device_text(host)}"
+        return "warn", f"{PREFIX}{node}: not assessed ({host.get('error', 'no evidence')})"
+    parts = []
+    for probe in host["probes"]:
+        if probe["result"] == "not-run":
+            parts.append(f"{probe['identity']}: not run ({probe['detail']})")
+            continue
+        outcomes = ", ".join(
+            f"{command['command'].split('ipmitool ')[-1]} {command['outcome']}"
+            for command in probe["commands"]
+        )
+        parts.append(f"{probe['identity']}: {outcomes}")
+    text = f"{PREFIX}{node}: {'; '.join(parts)}; device nodes: {_device_text(host)}"
     if host.get("detail"):
         text += f"; {host['result'].replace('-', ' ')}: {host['detail']}"
     level = {"read-allowed": "error", "blocked": "info", "not-applicable": "detail"}
@@ -300,44 +367,47 @@ def host_line(host: dict[str, Any]) -> tuple[str, str]:
 
 
 def fleet_lines(summary: dict[str, Any]) -> list[tuple[str, str]]:
+    """Console summary of a fleet: node counts for each identity, then the nodes with no result."""
     total = summary.get("nodesTotal", 0)
+    nodes = FLEETS[summary.get("harness", "k8s")]["nodes"]
     if not total:
-        return [("warn", "BMC and IPMI: no worker node was assessed")]
-    who = next(
-        (host["probes"][0]["identity"] for host in summary.get("hosts", []) if host.get("probes")),
-        FLEET_IDENTITY,
-    )
+        return [("warn", f"{PREFIX}none of the {nodes} was assessed")]
     lines = []
+    for item in summary.get("identities", []):
+        for key, level, text in (
+            ("readNodes", "error", "read the BMC over the in-band host interface"),
+            ("blockedNodes", "info", "was blocked from the BMC over the in-band host interface"),
+            ("notRunNodes", "detail", "did not run the commands"),
+        ):
+            if item[key]:
+                lines.append((level, f"{PREFIX}{item['identity']} {text} on {len(item[key])}/{total} {nodes}"))
     for key, level, text in (
-        ("exposedNodes", "error", f"{who} read the BMC over the in-band host interface"),
-        ("blockedNodes", "info", f"{who} was blocked from the BMC over the in-band host interface"),
         ("unassessedNodes", "warn", "in-band BMC access was not assessed"),
         ("notApplicableNodes", "detail", "no IPMI device node is visible in the virtual machine or container"),
     ):
         count = len(summary.get(key) or [])
         if count:
-            lines.append((level, f"BMC and IPMI: {text} on {count}/{total} worker nodes"))
+            lines.append((level, f"{PREFIX}{text} on {count}/{total} {nodes}"))
     return lines
 
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("record", "unchecked", "fleet", "fleet-intro", "lines", "line"))
+    parser.add_argument("action", choices=("record", "fleet", "fleet-intro", "lines", "line"))
     parser.add_argument("--harness", choices=sorted(NOT_TESTED), default="standalone")
     parser.add_argument("--node")
     parser.add_argument("--error", default="")
     args = parser.parse_args(argv)
     if args.action == "fleet-intro":
-        print(intro(f"{FLEET_IDENTITY} on each worker node", NOT_TESTED["k8s"]))
-        return 0
-    if args.action == "unchecked":
-        print(json.dumps(unchecked(args.node, args.error)))
+        spec = FLEETS[args.harness]
+        print(intro(spec["identity"], spec["notTested"]))
         return 0
     text = sys.stdin.read()
     if args.action == "record":
-        print(json.dumps(record(parse_facts(text), args.harness, args.node)))
+        print(json.dumps(record(parse_facts(text), args.harness, args.node, args.error)))
     elif args.action == "fleet":
-        print(json.dumps(fleet([json.loads(line) for line in text.splitlines() if line.strip()])))
+        hosts = [json.loads(line) for line in text.splitlines() if line.strip()]
+        print(json.dumps(fleet(hosts, args.harness)))
     else:
         value = json.loads(text)
         if args.action == "line":

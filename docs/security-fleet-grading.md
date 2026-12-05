@@ -108,10 +108,14 @@ The check tests one path to the BMC: the in-band host interface. This interface 
 | Harness | Probe identity (`probes[].accessPath`) | Nodes |
 |---|---|---|
 | Kubernetes | root in a privileged pod that mounts the host root (`privileged-host-root-pod`) | Each worker node up to `CLUSTERMAX_AUDIT_K8S_BMC_NODE_LIMIT` (default `32`). An ordinary workload pod is not tested (`ordinaryPodExposureTested: false`). |
-| Slurm | the user that runs the audit (`audit-user`), then root through `sudo -n` (`sudo`) | The sampled compute node |
-| Standalone | the user that runs the audit (`audit-user`), then root through `sudo -n` (`sudo`) | The local host |
+| Slurm | the account that runs the audit (`audit-account`), then root through `sudo -n` (`sudo`), in an `srun` step | Each GPU compute node up to `CLUSTERMAX_AUDIT_SECURITY_HOST_LIMIT` (default `32`). Compute nodes without a GPU are not tested. |
+| Standalone | the account that runs the audit (`audit-account`), then root through `sudo -n` (`sudo`) | The local host |
 
 The Kubernetes collector runs the probe in its `BMC and IPMI in-band access` section through a pod in the audit namespace. `collect_k8s_host_fleet` then runs the same probe in the pod that it has on each node, and that record replaces the first one when the pod starts.
+
+On Slurm, `collect_slurm_security_host_fleet` already runs `host-check.sh` on each GPU compute node, and the probe is part of that script. `apply_slurm_bmc_fleet` builds one record for each node from that output. A node above the host limit and a node where `srun` could not start are `not-assessed` with the reason. When `sinfo` lists no GPU node, the record of the sampled compute node stays.
+
+Kubernetes and Slurm write a fleet record: `harness`, `accessMode`, `accessPaths`, `nodesTotal`, `nodesChecked`, `nodeCoverageComplete`, `exposedNodes`, `blockedNodes`, `notApplicableNodes`, `unassessedNodes`, `identities`, and `hosts`. `identities` has one entry for each probe identity with the nodes where that identity read the BMC (`readNodes`), was blocked (`blockedNodes`), got no conclusive outcome (`inconclusiveNodes`), or did not run the commands (`notRunNodes`). The finding and the console take the node counts of each identity from this list, so a read through sudo is not reported as a read by the audit user. On Slurm, `notTested` contains `other-compute-nodes` only while a GPU compute node is `not-assessed`.
 
 Each command has one outcome:
 
@@ -136,7 +140,7 @@ Each host has one `result`, and the fleet takes the worst result of its hosts:
 
 A result of `not-assessed` is not a pass. The record keeps the device node facts so that a reader can see that `/dev/ipmi0` exists on a host where no command was sent.
 
-The older keys stay in the record. `exposed` is `true` for `read-allowed`, `"unknown"` for `not-assessed`, and `false` for the other results. `userAccess` and `mcInfoAccess` are the `mc info` outcome of the probe identity, and `sudoAccess` is the `chassis status` outcome through sudo. On Kubernetes the top-level `userAccess`, `sudoAccess`, `ipmitoolInstalled`, and `ipmitoolPath` describe the sampled node only, and `sampledNode` names that node and its probe identity. An artifact that has no `probes` list still grades, and the finding says that the artifact does not record the probe uid or the device nodes.
+The older keys stay in the record. `exposed` is `true` for `read-allowed`, `"unknown"` for `not-assessed`, and `false` for the other results. `userAccess` and `mcInfoAccess` are the `mc info` outcome of the probe identity, which can be root, and `sudoAccess` is the `chassis status` outcome through sudo. On Kubernetes the top-level `userAccess`, `sudoAccess`, `ipmitoolInstalled`, and `ipmitoolPath` describe the sampled node only, and `sampledNode` names that node and its probe identity. An artifact that has no `probes` list still grades, and the finding says that the artifact does not record the probe uid or the device nodes. An older flat record passes only when it shows that a command ran and was refused. A record with `exposed: false` and no command outcome is `not-assessed`.
 
 ### NVLink boundary (`nvlink-boundary`)
 

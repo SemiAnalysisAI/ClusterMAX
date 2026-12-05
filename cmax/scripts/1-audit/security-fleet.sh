@@ -30,12 +30,29 @@ print_bmc_ipmi() {
     done < <(bmc_ipmi_json "$1" <<< "$2")
 }
 
-# Usage: collect_host_bmc_ipmi slurm|standalone. Sets BMC_IPMI_JSON from the sampled host facts.
-collect_host_bmc_ipmi() {
-    print_section "BMC and IPMI in-band access"
+# Usage: build_host_bmc_ipmi slurm|standalone. Sets BMC_IPMI_JSON from the sampled host facts.
+build_host_bmc_ipmi() {
     BMC_IPMI_JSON=$(bmc_ipmi_json record --harness "$1" --node "${WORKER_HOSTNAME:-}" \
         <<< "${WORKER_CHECK_OUTPUT:-}") || BMC_IPMI_JSON='{}'
-    print_bmc_ipmi lines "$BMC_IPMI_JSON"
+}
+
+# Usage: add_slurm_bmc_record NODE HOST_CHECK_OUTPUT ERROR. ERROR applies when the host returned nothing.
+add_slurm_bmc_record() {
+    local record
+    record=$(bmc_ipmi_json record --harness slurm --node "$1" --error "$3" <<< "$2") || return 0
+    print_bmc_ipmi line "$record"
+    SLURM_BMC_IPMI_RECORDS+="$record"$'\n'
+}
+
+# Replace the sampled-host record with the fleet record when the fleet pass read GPU nodes.
+apply_slurm_bmc_fleet() {
+    local fleet
+    if [[ -n "$SLURM_BMC_IPMI_RECORDS" ]] \
+            && fleet=$(printf '%s' "$SLURM_BMC_IPMI_RECORDS" | bmc_ipmi_json fleet --harness slurm); then
+        SECURITY_ADVISORY_JSON=$(jq -c --slurpfile bmc <(printf '%s' "$fleet") \
+            '.bmcIpmi = $bmc[0]' <<< "$SECURITY_ADVISORY_JSON")
+    fi
+    print_bmc_ipmi lines "$(jq -c '.bmcIpmi // {}' <<< "$SECURITY_ADVISORY_JSON")"
 }
 
 K8S_SECURITY_NODE=""
@@ -45,6 +62,7 @@ K8S_SECURITY_CHECK_POD=""
 K8S_SECURITY_NODES_JSON='{"items":[]}'
 K8S_SECURITY_WORKER_NODES_JSON='[]'
 K8S_BMC_IPMI_JSON='{}'
+SLURM_BMC_IPMI_RECORDS=""
 PWNESCAPE_HOST_RECORDS=""
 PWNESCAPE_CONTROL_PLANE_JSON='{"discovered": false, "detail": "The audit did not look for control-plane hosts."}'
 SECURITY_HOST_RECORDS=""
@@ -401,7 +419,7 @@ k8s_security_host_record_for_current_pod() {
 }
 
 k8s_bmc_unchecked_record() {
-    bmc_ipmi_json unchecked --node "$1" --error "$2" || true
+    bmc_ipmi_json record --harness k8s --node "$1" --error "$2" < /dev/null || true
 }
 
 collect_k8s_host_fleet() {
@@ -472,7 +490,7 @@ collect_k8s_host_fleet() {
                 "privileged host-root pod could not be created")"
         fi
     done < <(jq -r '.items[].metadata.name' <<< "$K8S_SECURITY_NODES_JSON")
-    K8S_BMC_IPMI_JSON=$(printf '%s\n' "$records" | bmc_ipmi_json fleet) || K8S_BMC_IPMI_JSON='{}'
+    K8S_BMC_IPMI_JSON=$(printf '%s\n' "$records" | bmc_ipmi_json fleet --harness k8s) || K8S_BMC_IPMI_JSON='{}'
     print_bmc_ipmi lines "$K8S_BMC_IPMI_JSON"
     cleanup_k8s_security_pod
 }
@@ -597,7 +615,7 @@ slurm_security_script_on_node() {
 }
 
 collect_slurm_security_host_fleet() {
-    local rows node partition tmp batch_size=0 concurrency sampled n_read=0 srun_err err_msg
+    local rows node partition tmp batch_size=0 concurrency sampled n_read=0 srun_err err_msg host_out
     concurrency="${CLUSTERMAX_AUDIT_SECURITY_CONCURRENCY:-8}"
     [[ "$concurrency" =~ ^[1-9][0-9]*$ ]] || concurrency=8
     SLURM_ALLOCATION_NODES=$'\n'
@@ -629,17 +647,21 @@ collect_slurm_security_host_fleet() {
     done <<< "$rows"
     wait
     n_read=0
+    [[ -n "$rows" ]] && print_detail "BMC and IPMI: $(bmc_ipmi_json fleet-intro --harness slurm)"
     while IFS='|' read -r node partition; do
         [[ -n "$node" ]] || continue
         if [[ "$node" == "$sampled" ]]; then
             add_security_host_record "$node" "$WORKER_CHECK_OUTPUT" \
                 "${CONTAINER_CHECK_OUTPUT:-}" "The sampled worker returned no host evidence."
+            add_slurm_bmc_record "$node" "$WORKER_CHECK_OUTPUT" ""
             continue
         fi
         n_read=$((n_read + 1))
         if (( n_read >= SECURITY_HOST_LIMIT )); then
             add_security_host_record "$node" "" "" \
                 "Skipped because the GPU host limit is ${SECURITY_HOST_LIMIT} (CLUSTERMAX_AUDIT_SECURITY_HOST_LIMIT)."
+            add_slurm_bmc_record "$node" "" \
+                "the probe was skipped because the GPU host limit is ${SECURITY_HOST_LIMIT} (CLUSTERMAX_AUDIT_SECURITY_HOST_LIMIT)"
             continue
         fi
         srun_err=""
@@ -651,8 +673,10 @@ collect_slurm_security_host_fleet() {
         else
             err_msg="srun could not start on this node; it may be busy, down, or outside the tenant's partitions."
         fi
-        add_security_host_record "$node" "$(cat "$tmp/$node.host" 2>/dev/null)" \
+        host_out=$(cat "$tmp/$node.host" 2>/dev/null)
+        add_security_host_record "$node" "$host_out" \
             "$(cat "$tmp/$node.container" 2>/dev/null)" "$err_msg"
+        add_slurm_bmc_record "$node" "$host_out" "$err_msg"
     done <<< "$rows"
     rm -rf "$tmp"
 }
@@ -683,6 +707,7 @@ merge_security_fleet() {
         WORKER_CHECK_OUTPUT="$sampled_out"
         collect_slurm_pwnescape_fleet
         collect_slurm_security_host_fleet
+        apply_slurm_bmc_fleet
     elif [[ "$harness" == "k8s" ]]; then
         if prepare_k8s_security_pod; then
             # collect_k8s_host_fleet moves K8S_SECURITY_NODE from node to node.
@@ -695,8 +720,8 @@ merge_security_fleet() {
                     < "$WORKLOAD_DIR/container-check.sh" 2>/dev/null || true)
             fi
             collect_k8s_host_fleet
-            SECURITY_ADVISORY_JSON=$(jq -c --argjson bmc "$K8S_BMC_IPMI_JSON" \
-                '.bmcIpmi = $bmc' <<< "$SECURITY_ADVISORY_JSON")
+            SECURITY_ADVISORY_JSON=$(jq -c --slurpfile bmc <(printf '%s' "$K8S_BMC_IPMI_JSON") \
+                '.bmcIpmi = $bmc[0]' <<< "$SECURITY_ADVISORY_JSON")
         else
             cleanup_k8s_security_pod
             print_warn "Security fleet: the host-root pod could not start; host-level checks cover only the sampled worker"

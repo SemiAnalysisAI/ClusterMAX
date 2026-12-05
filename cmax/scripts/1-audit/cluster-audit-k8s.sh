@@ -3410,7 +3410,7 @@ fi
 # Probe each worker up to the node limit. merge_security_fleet replaces this
 # record when its own host-root pod starts.
 print_section "BMC and IPMI in-band access"
-print_detail "$(bmc_ipmi_json fleet-intro || true)"
+print_detail "$(bmc_ipmi_json fleet-intro --harness k8s || true)"
 BMC_NODE_LIMIT="${CLUSTERMAX_AUDIT_K8S_BMC_NODE_LIMIT:-32}"
 if ! [[ "$BMC_NODE_LIMIT" =~ ^[1-9][0-9]*$ ]]; then
     BMC_NODE_LIMIT=32
@@ -3436,7 +3436,7 @@ for node in "${BMC_NODE_NAMES[@]}"; do
     print_bmc_ipmi line "$BMC_HOST_JSON"
     BMC_HOSTS_JSONL+="${BMC_HOST_JSON}"$'\n'
 done
-BMC_IPMI_JSON=$(printf '%s' "$BMC_HOSTS_JSONL" | bmc_ipmi_json fleet) || BMC_IPMI_JSON='{}'
+BMC_IPMI_JSON=$(printf '%s' "$BMC_HOSTS_JSONL" | bmc_ipmi_json fleet --harness k8s) || BMC_IPMI_JSON='{}'
 print_bmc_ipmi lines "$BMC_IPMI_JSON"
 
 # =============================================================================

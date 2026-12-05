@@ -435,7 +435,7 @@ class AuditCommonTests(unittest.TestCase):
             {"node": "cpu-1", "checked": False, "exposed": "unknown"},
         ]
         run = bashtest.run_bash(
-            function + 'printf "%s" "$BMC_HOSTS" | bmc_ipmi_json fleet',
+            function + 'printf "%s" "$BMC_HOSTS" | bmc_ipmi_json fleet --harness k8s',
             env={
                 "BMC_HOSTS": "\n".join(json.dumps(host) for host in hosts),
                 "WORKLOAD_DIR": str(self.K8S_SCRIPT.parent),

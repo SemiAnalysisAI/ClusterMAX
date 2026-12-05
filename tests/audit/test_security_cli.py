@@ -199,7 +199,7 @@ def security_values() -> dict:
                     "exposed": True,
                     "status": "host-patch-required",
                 },
-                "bmcIpmi": {"exposed": False},
+                "bmcIpmi": {"exposed": False, "ipmitoolInstalled": True, "userAccess": "blocked"},
                 "ufmSecuredBareMetalCloud": {"applicable": True, "status": "manual"},
                 "pciePassthrough": {"hostVerificationRequired": True},
                 "virtualization": {"type": "none", "guest": False},
@@ -377,7 +377,7 @@ class SecurityReportTests(unittest.TestCase):
     def test_bmc_ipmi_grade_depends_on_the_probe_context(self) -> None:
         cases = (
             ({"exposed": True}, security.CRITICAL, "access path was not recorded"),
-            ({"exposed": False}, security.PASS, "access path was not recorded"),
+            ({"exposed": False}, security.WARNING, "no command outcome"),
             ({"exposed": True, "ipmitoolInstalled": True, "measuredFrom": "privileged-pod"}, security.CRITICAL, "root in a privileged pod"),
             ({"exposed": False, "ipmitoolInstalled": False, "measuredFrom": "privileged-pod"}, security.WARNING, "ipmitool is not installed"),
             ({"exposed": False, "ipmitoolInstalled": True, "measuredFrom": "privileged-pod"}, security.PASS, "was blocked"),

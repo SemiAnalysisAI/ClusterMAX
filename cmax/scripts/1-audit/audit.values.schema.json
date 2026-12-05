@@ -401,7 +401,7 @@
       }
     },
     "bmcIpmi": {
-      "$comment": "Slurm and standalone record one sampled host. Kubernetes records a fleet with one entry in hosts for each worker node.",
+      "$comment": "Standalone records one host. Kubernetes and Slurm record a fleet with one entry in hosts for each node. A Slurm run that reads no GPU node keeps the record of the sampled host.",
       "if": {
         "type": "object"
       },
@@ -412,11 +412,24 @@
           },
           {
             "properties": {
+              "harness": {
+                "enum": [
+                  "k8s",
+                  "slurm"
+                ]
+              },
               "accessMode": {
                 "type": "string"
               },
-              "accessPath": {
-                "const": "privileged-host-root-pod"
+              "accessPaths": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "audit-account",
+                    "sudo",
+                    "privileged-host-root-pod"
+                  ]
+                }
               },
               "commands": {
                 "type": "array",
@@ -479,6 +492,68 @@
                     "string",
                     "null"
                   ]
+                }
+              },
+              "identities": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "identity",
+                    "accessPath",
+                    "readNodes",
+                    "blockedNodes",
+                    "inconclusiveNodes",
+                    "notRunNodes"
+                  ],
+                  "properties": {
+                    "identity": {
+                      "type": "string"
+                    },
+                    "accessPath": {
+                      "enum": [
+                        "audit-account",
+                        "sudo",
+                        "privileged-host-root-pod"
+                      ]
+                    },
+                    "readNodes": {
+                      "type": "array",
+                      "items": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "blockedNodes": {
+                      "type": "array",
+                      "items": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "inconclusiveNodes": {
+                      "type": "array",
+                      "items": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "notRunNodes": {
+                      "type": "array",
+                      "items": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    }
+                  }
                 }
               },
               "hosts": {
@@ -596,7 +671,7 @@
               },
               "accessPath": {
                 "enum": [
-                  "audit-user",
+                  "audit-account",
                   "sudo",
                   "privileged-host-root-pod"
                 ]

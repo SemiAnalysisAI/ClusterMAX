@@ -66,7 +66,7 @@ def test_bmc_probe_separates_the_audit_user_from_sudo(sudo, sudo_result, result,
         "slurm", tmp_path, uid="1000", sudo=sudo,
     )
     user, root = record["probes"]
-    assert (user["uid"], user["accessPath"], user["result"]) == (1000, "audit-user", "blocked")
+    assert (user["uid"], user["accessPath"], user["result"]) == (1000, "audit-account", "blocked")
     assert (root["accessPath"], root["result"]) == ("sudo", sudo_result)
     assert root["commands"][0]["command"] == "sudo -n ipmitool mc info"
     assert record["result"] == result and bmc_grade(record) == expected
@@ -94,6 +94,24 @@ def test_bmc_absent_ipmitool_is_not_assessed_unless_the_guest_has_no_device(
     assert bmc_grade(record) == expected
 
 
+def bmc_node(node, result, harness="k8s", sudo=""):
+    """Build the record of one fleet node from probe facts that give `result`."""
+    if result == "not-assessed":
+        return bmc_ipmi.unchecked(node, "srun could not start on this node")
+    outcome = {"read-allowed": "allowed", "blocked": "blocked"}.get(result, "not-run")
+    facts = {
+        "WORKER_IPMITOOL_PATH": "/usr/bin/ipmitool" if outcome != "not-run" else "",
+        "WORKER_IPMI_PROBE_UID": "0" if harness == "k8s" else "1000",
+        "WORKER_IPMI_PROBE_USER": "root" if harness == "k8s" else "auditor",
+        "WORKER_VIRT_GUEST": "true" if result == "not-applicable" else "false",
+        "WORKER_IPMI_MC_INFO": outcome, "WORKER_IPMI_CHASSIS_STATUS": outcome,
+    }
+    if sudo:
+        facts.update(WORKER_IPMI_SUDO="available", WORKER_IPMI_SUDO_MC_INFO=sudo,
+                     WORKER_IPMI_SUDO_CHASSIS_STATUS=sudo)
+    return bmc_ipmi.record(facts, harness, node)
+
+
 @pytest.mark.parametrize("results,expected", [
     (("read-allowed", "blocked", "not-assessed"), security.CRITICAL),
     (("blocked", "not-applicable"), security.PASS),
@@ -102,17 +120,32 @@ def test_bmc_absent_ipmitool_is_not_assessed_unless_the_guest_has_no_device(
     ((), security.WARNING),
 ])
 def test_bmc_fleet_fails_on_any_read_and_warns_on_a_node_that_was_not_assessed(results, expected):
-    identity = "root (uid 0) in a privileged host-root pod"
-    fleet = bmc_ipmi.fleet([
-        {"node": f"node-{index}", "result": result, "probes": [{"identity": identity}]}
-        for index, result in enumerate(results)
-    ])
+    fleet = bmc_ipmi.fleet([bmc_node(f"node-{index}", result) for index, result in enumerate(results)])
     assert fleet["nodeCoverageComplete"] is (bool(results) and "not-assessed" not in results)
     status, observed, detail = security._bmc_ipmi({"security": {"bmcIpmi": fleet}})
     assert status == expected
     if expected == security.CRITICAL:
-        assert f"{identity} read the BMC over the in-band host interface on 1/3 worker nodes" in observed
+        assert ("root (uid 0) in a privileged host-root pod read the BMC over the in-band host "
+                "interface on 1/3 worker nodes (node-0)") in observed
     assert "ordinary workload pod" in detail and "BMC management network" in detail
+
+
+def test_bmc_slurm_fleet_credits_each_read_to_the_identity_that_made_it():
+    fleet = bmc_ipmi.fleet([
+        bmc_node("n1", "blocked", "slurm", sudo="allowed"),
+        bmc_node("n2", "read-allowed", "slurm"),
+        bmc_node("n3", "blocked", "slurm", sudo="blocked"),
+        bmc_node("n4", "not-assessed"),
+    ], "slurm")
+    assert (fleet["exposedNodes"], fleet["blockedNodes"], fleet["unassessedNodes"]) == (["n1", "n2"], ["n3"], ["n4"])
+    status, observed, detail = security._bmc_ipmi({"security": {"bmcIpmi": fleet}})
+    console = "\n".join(text for _, text in bmc_ipmi.fleet_lines(fleet))
+    for text in (observed, console):
+        assert "root through sudo -n read the BMC over the in-band host interface on 1/4 GPU compute nodes" in text
+        assert "audit user auditor (uid 1000) read the BMC over the in-band host interface on 1/4 GPU compute nodes" in text
+        assert "pod" not in text
+    assert status == security.CRITICAL and "(n1)" in observed and "(n2)" in observed
+    assert "srun could not start on this node (1)" in detail and "ordinary workload pod" not in detail
 
 
 def test_csaf_ga_ranges_retain_products_and_or_newer(connectx_block):
