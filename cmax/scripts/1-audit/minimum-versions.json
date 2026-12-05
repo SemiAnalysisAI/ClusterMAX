@@ -6719,7 +6719,8 @@
               "trackerNote": "end of kernel support"
             },
             "linux-xilinx-zynqmp": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "5.15.0-1083.87"
             }
           },
           "priority": "high"
@@ -8701,7 +8702,8 @@
               "trackerNote": "end of kernel support"
             },
             "linux-xilinx-zynqmp": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "5.15.0-1083.87"
             }
           },
           "priority": "critical"
@@ -9147,7 +9149,8 @@
               "trackerNote": "end of kernel support"
             },
             "linux-xilinx-zynqmp": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "5.15.0-1083.87"
             }
           },
           "priority": "high"
@@ -9593,7 +9596,8 @@
               "trackerNote": "end of kernel support"
             },
             "linux-xilinx-zynqmp": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "5.15.0-1083.87"
             }
           },
           "priority": "high"
@@ -15940,7 +15944,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-aws-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.20~24.04.1"
             },
             "linux-aws-fips": {
               "status": "needed"
@@ -15961,7 +15966,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1022.23~24.04.1"
             },
             "linux-azure-fde": {
               "status": "needed"
@@ -15975,7 +15981,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-fde-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21~24.04.1"
             },
             "linux-azure-fips": {
               "status": "needed"
@@ -16006,7 +16013,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-gcp-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.21~24.04.1"
             },
             "linux-gcp-fips": {
               "status": "needed"
@@ -16091,7 +16099,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-oracle-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1018.22~24.04.1"
             },
             "linux-raspi": {
               "status": "needed"
@@ -16138,7 +16147,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-aws-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.20~24.04.1"
             },
             "linux-aws-fips": {
               "status": "needed"
@@ -16159,7 +16169,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1022.23~24.04.1"
             },
             "linux-azure-fde": {
               "status": "needed"
@@ -16173,7 +16184,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-fde-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21~24.04.1"
             },
             "linux-azure-fips": {
               "status": "needed"
@@ -16204,7 +16216,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-gcp-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.21~24.04.1"
             },
             "linux-gcp-fips": {
               "status": "needed"
@@ -16289,7 +16302,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-oracle-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1018.22~24.04.1"
             },
             "linux-raspi": {
               "status": "needed"
@@ -16338,7 +16352,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-aws-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.20~24.04.1"
             },
             "linux-aws-fips": {
               "status": "not-affected",
@@ -16361,7 +16376,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1022.23~24.04.1"
             },
             "linux-azure-fde": {
               "status": "not-affected",
@@ -16376,7 +16392,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-fde-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21~24.04.1"
             },
             "linux-azure-fips": {
               "status": "not-affected",
@@ -16411,7 +16428,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-gcp-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.21~24.04.1"
             },
             "linux-gcp-fips": {
               "status": "not-affected",
@@ -16505,7 +16523,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-oracle-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1018.22~24.04.1"
             },
             "linux-raspi": {
               "status": "not-affected",
@@ -16557,7 +16576,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-aws-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.20~24.04.1"
             },
             "linux-aws-fips": {
               "status": "needed"
@@ -16578,7 +16598,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1022.23~24.04.1"
             },
             "linux-azure-fde": {
               "status": "needed"
@@ -16592,7 +16613,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-fde-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21~24.04.1"
             },
             "linux-azure-fips": {
               "status": "needed"
@@ -16623,7 +16645,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-gcp-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.21~24.04.1"
             },
             "linux-gcp-fips": {
               "status": "needed"
@@ -16708,7 +16731,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-oracle-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1018.22~24.04.1"
             },
             "linux-raspi": {
               "status": "needed"
@@ -16755,7 +16779,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-aws-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.20~24.04.1"
             },
             "linux-aws-fips": {
               "status": "needed"
@@ -16776,7 +16801,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1022.23~24.04.1"
             },
             "linux-azure-fde": {
               "status": "needed"
@@ -16790,7 +16816,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-fde-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21~24.04.1"
             },
             "linux-azure-fips": {
               "status": "needed"
@@ -16821,7 +16848,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-gcp-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.21~24.04.1"
             },
             "linux-gcp-fips": {
               "status": "needed"
@@ -16906,7 +16934,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-oracle-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1018.22~24.04.1"
             },
             "linux-raspi": {
               "status": "needed"
@@ -22317,7 +22346,15 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-aws-7.0": {
-              "status": "needed"
+              "abi": 1018,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-99153",
+                "version": "7.0.0-1018.19~24.04.1"
+              },
+              "fixed": "7.0.0-1018.19~24.04.1",
+              "status": "released"
             },
             "linux-aws-fips": {
               "abi": 1070,
@@ -22354,7 +22391,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.22~24.04.1"
             },
             "linux-azure-fde": {
               "abi": 1072,
@@ -22376,7 +22414,15 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-fde-7.0": {
-              "status": "needed"
+              "abi": 1020,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-99153",
+                "version": "7.0.0-1020.20~24.04.1"
+              },
+              "fixed": "7.0.0-1020.20~24.04.1",
+              "status": "released"
             },
             "linux-azure-fips": {
               "abi": 1074,
@@ -22398,7 +22444,15 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-fips": {
-              "status": "needed"
+              "abi": 151,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-99153",
+                "version": "6.8.0-151.151+fips1"
+              },
+              "fixed": "6.8.0-151.151+fips1",
+              "status": "released"
             },
             "linux-gcp": {
               "abi": 1074,
@@ -22435,7 +22489,15 @@
               "status": "released"
             },
             "linux-gcp-fips": {
-              "status": "needed"
+              "abi": 1074,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-99153",
+                "version": "6.8.0-1074.82+fips1"
+              },
+              "fixed": "6.8.0-1074.82+fips1",
+              "status": "released"
             },
             "linux-gke": {
               "abi": 1069,
@@ -22665,7 +22727,15 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-aws-7.0": {
-              "status": "needed"
+              "abi": 1018,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-99154",
+                "version": "7.0.0-1018.19~24.04.1"
+              },
+              "fixed": "7.0.0-1018.19~24.04.1",
+              "status": "released"
             },
             "linux-aws-fips": {
               "abi": 1070,
@@ -22702,7 +22772,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.22~24.04.1"
             },
             "linux-azure-fde": {
               "abi": 1072,
@@ -22724,7 +22795,15 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-fde-7.0": {
-              "status": "needed"
+              "abi": 1020,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-99154",
+                "version": "7.0.0-1020.20~24.04.1"
+              },
+              "fixed": "7.0.0-1020.20~24.04.1",
+              "status": "released"
             },
             "linux-azure-fips": {
               "abi": 1074,
@@ -22746,7 +22825,15 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-fips": {
-              "status": "needed"
+              "abi": 151,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-99154",
+                "version": "6.8.0-151.151+fips1"
+              },
+              "fixed": "6.8.0-151.151+fips1",
+              "status": "released"
             },
             "linux-gcp": {
               "abi": 1074,
@@ -22783,7 +22870,15 @@
               "status": "released"
             },
             "linux-gcp-fips": {
-              "status": "needed"
+              "abi": 1074,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-99154",
+                "version": "6.8.0-1074.82+fips1"
+              },
+              "fixed": "6.8.0-1074.82+fips1",
+              "status": "released"
             },
             "linux-gke": {
               "abi": 1069,
@@ -22997,7 +23092,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-aws-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.20~24.04.1"
             },
             "linux-aws-fips": {
               "status": "needed"
@@ -23018,7 +23114,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1022.23~24.04.1"
             },
             "linux-azure-fde": {
               "status": "needed"
@@ -23032,7 +23129,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-fde-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21~24.04.1"
             },
             "linux-azure-fips": {
               "status": "needed"
@@ -23063,7 +23161,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-gcp-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.21~24.04.1"
             },
             "linux-gcp-fips": {
               "status": "needed"
@@ -23148,7 +23247,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-oracle-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1018.22~24.04.1"
             },
             "linux-raspi": {
               "status": "needed"
@@ -23195,7 +23295,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-aws-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.20~24.04.1"
             },
             "linux-aws-fips": {
               "status": "needed"
@@ -23216,7 +23317,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1022.23~24.04.1"
             },
             "linux-azure-fde": {
               "status": "needed"
@@ -23230,7 +23332,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-fde-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21~24.04.1"
             },
             "linux-azure-fips": {
               "status": "needed"
@@ -23261,7 +23364,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-gcp-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.21~24.04.1"
             },
             "linux-gcp-fips": {
               "status": "needed"
@@ -23346,7 +23450,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-oracle-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1018.22~24.04.1"
             },
             "linux-raspi": {
               "status": "needed"
@@ -23393,7 +23498,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-aws-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.20~24.04.1"
             },
             "linux-aws-fips": {
               "status": "needed"
@@ -23414,7 +23520,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1022.23~24.04.1"
             },
             "linux-azure-fde": {
               "status": "needed"
@@ -23428,7 +23535,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-fde-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21~24.04.1"
             },
             "linux-azure-fips": {
               "status": "needed"
@@ -23459,7 +23567,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-gcp-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.21~24.04.1"
             },
             "linux-gcp-fips": {
               "status": "needed"
@@ -23544,7 +23653,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-oracle-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1018.22~24.04.1"
             },
             "linux-raspi": {
               "status": "needed"
@@ -23591,7 +23701,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-aws-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.20~24.04.1"
             },
             "linux-aws-fips": {
               "status": "needed"
@@ -23612,7 +23723,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1022.23~24.04.1"
             },
             "linux-azure-fde": {
               "status": "needed"
@@ -23626,7 +23738,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-fde-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21~24.04.1"
             },
             "linux-azure-fips": {
               "status": "needed"
@@ -23657,7 +23770,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-gcp-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.21~24.04.1"
             },
             "linux-gcp-fips": {
               "status": "needed"
@@ -23742,7 +23856,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-oracle-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1018.22~24.04.1"
             },
             "linux-raspi": {
               "status": "needed"
@@ -23789,7 +23904,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-aws-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.20~24.04.1"
             },
             "linux-aws-fips": {
               "status": "needed"
@@ -23810,7 +23926,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1022.23~24.04.1"
             },
             "linux-azure-fde": {
               "status": "needed"
@@ -23824,7 +23941,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-fde-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21~24.04.1"
             },
             "linux-azure-fips": {
               "status": "needed"
@@ -23855,7 +23973,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-gcp-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.21~24.04.1"
             },
             "linux-gcp-fips": {
               "status": "needed"
@@ -23940,7 +24059,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-oracle-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1018.22~24.04.1"
             },
             "linux-raspi": {
               "status": "needed"
@@ -23987,7 +24107,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-aws-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.20~24.04.1"
             },
             "linux-aws-fips": {
               "status": "needed"
@@ -24008,7 +24129,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1022.23~24.04.1"
             },
             "linux-azure-fde": {
               "status": "needed"
@@ -24022,7 +24144,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-fde-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21~24.04.1"
             },
             "linux-azure-fips": {
               "status": "needed"
@@ -24053,7 +24176,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-gcp-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.21~24.04.1"
             },
             "linux-gcp-fips": {
               "status": "needed"
@@ -24138,7 +24262,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-oracle-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1018.22~24.04.1"
             },
             "linux-raspi": {
               "status": "needed"
@@ -24185,7 +24310,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-aws-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.20~24.04.1"
             },
             "linux-aws-fips": {
               "status": "needed"
@@ -24206,7 +24332,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1022.23~24.04.1"
             },
             "linux-azure-fde": {
               "status": "needed"
@@ -24220,7 +24347,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-fde-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21~24.04.1"
             },
             "linux-azure-fips": {
               "status": "needed"
@@ -24251,7 +24379,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-gcp-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.21~24.04.1"
             },
             "linux-gcp-fips": {
               "status": "needed"
@@ -24336,7 +24465,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-oracle-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1018.22~24.04.1"
             },
             "linux-raspi": {
               "status": "needed"
@@ -24383,7 +24513,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-aws-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.20~24.04.1"
             },
             "linux-aws-fips": {
               "status": "needed"
@@ -24404,7 +24535,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1022.23~24.04.1"
             },
             "linux-azure-fde": {
               "status": "needed"
@@ -24418,7 +24550,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-fde-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21~24.04.1"
             },
             "linux-azure-fips": {
               "status": "needed"
@@ -24449,7 +24582,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-gcp-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.21~24.04.1"
             },
             "linux-gcp-fips": {
               "status": "needed"
@@ -24534,7 +24668,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-oracle-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1018.22~24.04.1"
             },
             "linux-raspi": {
               "status": "needed"
@@ -24581,7 +24716,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-aws-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.20~24.04.1"
             },
             "linux-aws-fips": {
               "status": "needed"
@@ -24602,7 +24738,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1022.23~24.04.1"
             },
             "linux-azure-fde": {
               "status": "needed"
@@ -24616,7 +24753,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-fde-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21~24.04.1"
             },
             "linux-azure-fips": {
               "status": "needed"
@@ -24647,7 +24785,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-gcp-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.21~24.04.1"
             },
             "linux-gcp-fips": {
               "status": "needed"
@@ -24732,7 +24871,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-oracle-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1018.22~24.04.1"
             },
             "linux-raspi": {
               "status": "needed"
@@ -24779,7 +24919,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-aws-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.20~24.04.1"
             },
             "linux-aws-fips": {
               "status": "needed"
@@ -24800,7 +24941,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1022.23~24.04.1"
             },
             "linux-azure-fde": {
               "status": "needed"
@@ -24814,7 +24956,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-fde-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21~24.04.1"
             },
             "linux-azure-fips": {
               "status": "needed"
@@ -24845,7 +24988,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-gcp-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.21~24.04.1"
             },
             "linux-gcp-fips": {
               "status": "needed"
@@ -24930,7 +25074,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-oracle-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1018.22~24.04.1"
             },
             "linux-raspi": {
               "status": "needed"
@@ -24977,7 +25122,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-aws-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.20~24.04.1"
             },
             "linux-aws-fips": {
               "status": "needed"
@@ -24998,7 +25144,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1022.23~24.04.1"
             },
             "linux-azure-fde": {
               "status": "needed"
@@ -25012,7 +25159,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-fde-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21~24.04.1"
             },
             "linux-azure-fips": {
               "status": "needed"
@@ -25043,7 +25191,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-gcp-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.21~24.04.1"
             },
             "linux-gcp-fips": {
               "status": "needed"
@@ -25128,7 +25277,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-oracle-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1018.22~24.04.1"
             },
             "linux-raspi": {
               "status": "needed"
@@ -25175,7 +25325,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-aws-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.20~24.04.1"
             },
             "linux-aws-fips": {
               "status": "needed"
@@ -25196,7 +25347,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1022.23~24.04.1"
             },
             "linux-azure-fde": {
               "status": "needed"
@@ -25210,7 +25362,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-fde-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21~24.04.1"
             },
             "linux-azure-fips": {
               "status": "needed"
@@ -25241,7 +25394,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-gcp-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.21~24.04.1"
             },
             "linux-gcp-fips": {
               "status": "needed"
@@ -25326,7 +25480,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-oracle-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1018.22~24.04.1"
             },
             "linux-raspi": {
               "status": "needed"
@@ -25373,7 +25528,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-aws-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.20~24.04.1"
             },
             "linux-aws-fips": {
               "status": "needed"
@@ -25394,7 +25550,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1022.23~24.04.1"
             },
             "linux-azure-fde": {
               "status": "needed"
@@ -25408,7 +25565,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-fde-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21~24.04.1"
             },
             "linux-azure-fips": {
               "status": "needed"
@@ -25439,7 +25597,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-gcp-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.21~24.04.1"
             },
             "linux-gcp-fips": {
               "status": "needed"
@@ -25524,7 +25683,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-oracle-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1018.22~24.04.1"
             },
             "linux-raspi": {
               "status": "needed"
@@ -25571,7 +25731,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-aws-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.20~24.04.1"
             },
             "linux-aws-fips": {
               "status": "needed"
@@ -25592,7 +25753,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1022.23~24.04.1"
             },
             "linux-azure-fde": {
               "status": "needed"
@@ -25606,7 +25768,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-fde-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21~24.04.1"
             },
             "linux-azure-fips": {
               "status": "needed"
@@ -25637,7 +25800,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-gcp-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.21~24.04.1"
             },
             "linux-gcp-fips": {
               "status": "needed"
@@ -25722,7 +25886,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-oracle-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1018.22~24.04.1"
             },
             "linux-raspi": {
               "status": "needed"
@@ -26360,7 +26525,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-aws-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.20~24.04.1"
             },
             "linux-aws-fips": {
               "status": "needed"
@@ -26381,7 +26547,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1022.23~24.04.1"
             },
             "linux-azure-fde": {
               "status": "needed"
@@ -26395,7 +26562,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-fde-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21~24.04.1"
             },
             "linux-azure-fips": {
               "status": "needed"
@@ -26426,7 +26594,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-gcp-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.21~24.04.1"
             },
             "linux-gcp-fips": {
               "status": "needed"
@@ -26511,7 +26680,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-oracle-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1018.22~24.04.1"
             },
             "linux-raspi": {
               "status": "needed"
@@ -26558,7 +26728,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-aws-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.20~24.04.1"
             },
             "linux-aws-fips": {
               "status": "needed"
@@ -26579,7 +26750,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1022.23~24.04.1"
             },
             "linux-azure-fde": {
               "status": "needed"
@@ -26593,7 +26765,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-fde-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21~24.04.1"
             },
             "linux-azure-fips": {
               "status": "needed"
@@ -26624,7 +26797,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-gcp-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.21~24.04.1"
             },
             "linux-gcp-fips": {
               "status": "needed"
@@ -26709,7 +26883,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-oracle-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1018.22~24.04.1"
             },
             "linux-raspi": {
               "status": "needed"
@@ -26756,7 +26931,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-aws-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.20~24.04.1"
             },
             "linux-aws-fips": {
               "status": "needed"
@@ -26777,7 +26953,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1022.23~24.04.1"
             },
             "linux-azure-fde": {
               "status": "needed"
@@ -26791,7 +26968,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-fde-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21~24.04.1"
             },
             "linux-azure-fips": {
               "status": "needed"
@@ -26822,7 +27000,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-gcp-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.21~24.04.1"
             },
             "linux-gcp-fips": {
               "status": "needed"
@@ -26907,7 +27086,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-oracle-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1018.22~24.04.1"
             },
             "linux-raspi": {
               "status": "needed"
@@ -26954,7 +27134,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-aws-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.20~24.04.1"
             },
             "linux-aws-fips": {
               "status": "needed"
@@ -26975,7 +27156,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1022.23~24.04.1"
             },
             "linux-azure-fde": {
               "status": "needed"
@@ -26989,7 +27171,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-fde-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21~24.04.1"
             },
             "linux-azure-fips": {
               "status": "needed"
@@ -27020,7 +27203,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-gcp-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.21~24.04.1"
             },
             "linux-gcp-fips": {
               "status": "needed"
@@ -27105,7 +27289,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-oracle-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1018.22~24.04.1"
             },
             "linux-raspi": {
               "status": "needed"
@@ -27152,7 +27337,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-aws-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.20~24.04.1"
             },
             "linux-aws-fips": {
               "status": "needed"
@@ -27173,7 +27359,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1022.23~24.04.1"
             },
             "linux-azure-fde": {
               "status": "needed"
@@ -27187,7 +27374,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-fde-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21~24.04.1"
             },
             "linux-azure-fips": {
               "status": "needed"
@@ -27218,7 +27406,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-gcp-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.21~24.04.1"
             },
             "linux-gcp-fips": {
               "status": "needed"
@@ -27303,7 +27492,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-oracle-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1018.22~24.04.1"
             },
             "linux-raspi": {
               "status": "needed"
@@ -27350,7 +27540,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-aws-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.20~24.04.1"
             },
             "linux-aws-fips": {
               "status": "needed"
@@ -27371,7 +27562,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1022.23~24.04.1"
             },
             "linux-azure-fde": {
               "status": "needed"
@@ -27385,7 +27577,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-fde-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21~24.04.1"
             },
             "linux-azure-fips": {
               "status": "needed"
@@ -27416,7 +27609,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-gcp-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.21~24.04.1"
             },
             "linux-gcp-fips": {
               "status": "needed"
@@ -27501,7 +27695,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-oracle-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1018.22~24.04.1"
             },
             "linux-raspi": {
               "status": "needed"
@@ -27548,7 +27743,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-aws-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.20~24.04.1"
             },
             "linux-aws-fips": {
               "status": "needed"
@@ -27569,7 +27765,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1022.23~24.04.1"
             },
             "linux-azure-fde": {
               "status": "needed"
@@ -27583,7 +27780,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-azure-fde-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21~24.04.1"
             },
             "linux-azure-fips": {
               "status": "needed"
@@ -27614,7 +27812,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-gcp-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1019.21~24.04.1"
             },
             "linux-gcp-fips": {
               "status": "needed"
@@ -27699,7 +27898,8 @@
               "trackerNote": "end of life, was needs-triage"
             },
             "linux-oracle-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1018.22~24.04.1"
             },
             "linux-raspi": {
               "status": "needed"
@@ -28865,7 +29065,8 @@
               "trackerNote": "7.0.0-1022.23"
             },
             "linux-azure-fde": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21"
             },
             "linux-gcp": {
               "status": "pending",
@@ -28876,7 +29077,8 @@
               "trackerNote": "7.0.0-1012.13"
             },
             "linux-ibm": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1020.20"
             },
             "linux-nvidia": {
               "status": "needed"
@@ -28901,7 +29103,8 @@
               "trackerNote": "7.0.0-45.45.1"
             },
             "linux-vmware": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1008.8"
             }
           },
           "priority": "critical"
@@ -28923,7 +29126,8 @@
               "trackerNote": "7.0.0-1022.23"
             },
             "linux-azure-fde": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21"
             },
             "linux-gcp": {
               "status": "pending",
@@ -28934,7 +29138,8 @@
               "trackerNote": "7.0.0-1012.13"
             },
             "linux-ibm": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1020.20"
             },
             "linux-nvidia": {
               "status": "needed"
@@ -28959,7 +29164,8 @@
               "trackerNote": "7.0.0-45.45.1"
             },
             "linux-vmware": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1008.8"
             }
           },
           "priority": "high"
@@ -28981,7 +29187,8 @@
               "trackerNote": "7.0.0-1022.23"
             },
             "linux-azure-fde": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21"
             },
             "linux-gcp": {
               "status": "pending",
@@ -28992,7 +29199,8 @@
               "trackerNote": "7.0.0-1012.13"
             },
             "linux-ibm": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1020.20"
             },
             "linux-nvidia": {
               "status": "needed"
@@ -29017,7 +29225,8 @@
               "trackerNote": "7.0.0-45.45.1"
             },
             "linux-vmware": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1008.8"
             }
           },
           "priority": "critical"
@@ -29039,7 +29248,8 @@
               "trackerNote": "7.0.0-1022.23"
             },
             "linux-azure-fde": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21"
             },
             "linux-gcp": {
               "status": "pending",
@@ -29050,7 +29260,8 @@
               "trackerNote": "7.0.0-1012.13"
             },
             "linux-ibm": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1020.20"
             },
             "linux-nvidia": {
               "status": "needed"
@@ -29075,7 +29286,8 @@
               "trackerNote": "7.0.0-45.45.1"
             },
             "linux-vmware": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1008.8"
             }
           },
           "priority": "critical"
@@ -29097,7 +29309,8 @@
               "trackerNote": "7.0.0-1022.23"
             },
             "linux-azure-fde": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21"
             },
             "linux-gcp": {
               "status": "pending",
@@ -29108,7 +29321,8 @@
               "trackerNote": "7.0.0-1012.13"
             },
             "linux-ibm": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1020.20"
             },
             "linux-nvidia": {
               "status": "needed"
@@ -29133,7 +29347,8 @@
               "trackerNote": "7.0.0-45.45.1"
             },
             "linux-vmware": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1008.8"
             }
           },
           "priority": "critical"
@@ -31108,7 +31323,8 @@
               "trackerNote": "7.0.0-1022.23"
             },
             "linux-azure-fde": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21"
             },
             "linux-gcp": {
               "status": "pending",
@@ -31119,7 +31335,8 @@
               "trackerNote": "7.0.0-1012.13"
             },
             "linux-ibm": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1020.20"
             },
             "linux-nvidia": {
               "status": "needed"
@@ -31144,7 +31361,8 @@
               "trackerNote": "7.0.0-45.45.1"
             },
             "linux-vmware": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1008.8"
             }
           },
           "priority": "critical"
@@ -31166,7 +31384,8 @@
               "trackerNote": "7.0.0-1022.23"
             },
             "linux-azure-fde": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21"
             },
             "linux-gcp": {
               "status": "pending",
@@ -31177,7 +31396,8 @@
               "trackerNote": "7.0.0-1012.13"
             },
             "linux-ibm": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1020.20"
             },
             "linux-nvidia": {
               "status": "needed"
@@ -31202,7 +31422,8 @@
               "trackerNote": "7.0.0-45.45.1"
             },
             "linux-vmware": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1008.8"
             }
           },
           "priority": "high"
@@ -31224,7 +31445,8 @@
               "trackerNote": "7.0.0-1022.23"
             },
             "linux-azure-fde": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21"
             },
             "linux-gcp": {
               "status": "pending",
@@ -31235,7 +31457,8 @@
               "trackerNote": "7.0.0-1012.13"
             },
             "linux-ibm": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1020.20"
             },
             "linux-nvidia": {
               "status": "needed"
@@ -31260,7 +31483,8 @@
               "trackerNote": "7.0.0-45.45.1"
             },
             "linux-vmware": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1008.8"
             }
           },
           "priority": "critical"
@@ -31282,7 +31506,8 @@
               "trackerNote": "7.0.0-1022.23"
             },
             "linux-azure-fde": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21"
             },
             "linux-gcp": {
               "status": "pending",
@@ -31293,7 +31518,8 @@
               "trackerNote": "7.0.0-1012.13"
             },
             "linux-ibm": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1020.20"
             },
             "linux-nvidia": {
               "status": "needed"
@@ -31318,7 +31544,8 @@
               "trackerNote": "7.0.0-45.45.1"
             },
             "linux-vmware": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1008.8"
             }
           },
           "priority": "critical"
@@ -31340,7 +31567,8 @@
               "trackerNote": "7.0.0-1022.23"
             },
             "linux-azure-fde": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21"
             },
             "linux-gcp": {
               "status": "pending",
@@ -31351,7 +31579,8 @@
               "trackerNote": "7.0.0-1012.13"
             },
             "linux-ibm": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1020.20"
             },
             "linux-nvidia": {
               "status": "needed"
@@ -31376,7 +31605,8 @@
               "trackerNote": "7.0.0-45.45.1"
             },
             "linux-vmware": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1008.8"
             }
           },
           "priority": "critical"
@@ -31398,7 +31628,8 @@
               "trackerNote": "7.0.0-1022.23"
             },
             "linux-azure-fde": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21"
             },
             "linux-gcp": {
               "status": "pending",
@@ -31409,7 +31640,8 @@
               "trackerNote": "7.0.0-1012.13"
             },
             "linux-ibm": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1020.20"
             },
             "linux-nvidia": {
               "status": "needed"
@@ -31434,7 +31666,8 @@
               "trackerNote": "7.0.0-45.45.1"
             },
             "linux-vmware": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1008.8"
             }
           },
           "priority": "critical"
@@ -31456,7 +31689,8 @@
               "trackerNote": "7.0.0-1022.23"
             },
             "linux-azure-fde": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21"
             },
             "linux-gcp": {
               "status": "pending",
@@ -31467,7 +31701,8 @@
               "trackerNote": "7.0.0-1012.13"
             },
             "linux-ibm": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1020.20"
             },
             "linux-nvidia": {
               "status": "needed"
@@ -31492,7 +31727,8 @@
               "trackerNote": "7.0.0-45.45.1"
             },
             "linux-vmware": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1008.8"
             }
           },
           "priority": "critical"
@@ -31514,7 +31750,8 @@
               "trackerNote": "7.0.0-1022.23"
             },
             "linux-azure-fde": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21"
             },
             "linux-gcp": {
               "status": "pending",
@@ -31525,7 +31762,8 @@
               "trackerNote": "7.0.0-1012.13"
             },
             "linux-ibm": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1020.20"
             },
             "linux-nvidia": {
               "status": "needed"
@@ -31550,7 +31788,8 @@
               "trackerNote": "7.0.0-45.45.1"
             },
             "linux-vmware": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1008.8"
             }
           },
           "priority": "high"
@@ -31572,7 +31811,8 @@
               "trackerNote": "7.0.0-1022.23"
             },
             "linux-azure-fde": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21"
             },
             "linux-gcp": {
               "status": "pending",
@@ -31583,7 +31823,8 @@
               "trackerNote": "7.0.0-1012.13"
             },
             "linux-ibm": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1020.20"
             },
             "linux-nvidia": {
               "status": "needed"
@@ -31608,7 +31849,8 @@
               "trackerNote": "7.0.0-45.45.1"
             },
             "linux-vmware": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1008.8"
             }
           },
           "priority": "critical"
@@ -31630,7 +31872,8 @@
               "trackerNote": "7.0.0-1022.23"
             },
             "linux-azure-fde": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21"
             },
             "linux-gcp": {
               "status": "pending",
@@ -31641,7 +31884,8 @@
               "trackerNote": "7.0.0-1012.13"
             },
             "linux-ibm": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1020.20"
             },
             "linux-nvidia": {
               "status": "needed"
@@ -31666,7 +31910,8 @@
               "trackerNote": "7.0.0-45.45.1"
             },
             "linux-vmware": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1008.8"
             }
           },
           "priority": "critical"
@@ -31688,7 +31933,8 @@
               "trackerNote": "7.0.0-1022.23"
             },
             "linux-azure-fde": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21"
             },
             "linux-gcp": {
               "status": "pending",
@@ -31699,7 +31945,8 @@
               "trackerNote": "7.0.0-1012.13"
             },
             "linux-ibm": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1020.20"
             },
             "linux-nvidia": {
               "status": "needed"
@@ -31724,7 +31971,8 @@
               "trackerNote": "7.0.0-45.45.1"
             },
             "linux-vmware": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1008.8"
             }
           },
           "priority": "critical"
@@ -31746,7 +31994,8 @@
               "trackerNote": "7.0.0-1022.23"
             },
             "linux-azure-fde": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21"
             },
             "linux-gcp": {
               "status": "pending",
@@ -31757,7 +32006,8 @@
               "trackerNote": "7.0.0-1012.13"
             },
             "linux-ibm": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1020.20"
             },
             "linux-nvidia": {
               "status": "needed"
@@ -31782,7 +32032,8 @@
               "trackerNote": "7.0.0-45.45.1"
             },
             "linux-vmware": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1008.8"
             }
           },
           "priority": "critical"
@@ -31804,7 +32055,8 @@
               "trackerNote": "7.0.0-1022.23"
             },
             "linux-azure-fde": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21"
             },
             "linux-gcp": {
               "status": "pending",
@@ -31815,7 +32067,8 @@
               "trackerNote": "7.0.0-1012.13"
             },
             "linux-ibm": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1020.20"
             },
             "linux-nvidia": {
               "status": "needed"
@@ -31840,7 +32093,8 @@
               "trackerNote": "7.0.0-45.45.1"
             },
             "linux-vmware": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1008.8"
             }
           },
           "priority": "critical"
@@ -31862,7 +32116,8 @@
               "trackerNote": "7.0.0-1022.23"
             },
             "linux-azure-fde": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21"
             },
             "linux-gcp": {
               "status": "pending",
@@ -31873,7 +32128,8 @@
               "trackerNote": "7.0.0-1012.13"
             },
             "linux-ibm": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1020.20"
             },
             "linux-nvidia": {
               "status": "needed"
@@ -31898,7 +32154,8 @@
               "trackerNote": "7.0.0-45.45.1"
             },
             "linux-vmware": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1008.8"
             }
           },
           "priority": "high"
@@ -32067,7 +32324,8 @@
               "trackerNote": "7.0.0-1022.23"
             },
             "linux-azure-fde": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21"
             },
             "linux-gcp": {
               "status": "pending",
@@ -32078,7 +32336,8 @@
               "trackerNote": "7.0.0-1012.13"
             },
             "linux-ibm": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1020.20"
             },
             "linux-nvidia": {
               "status": "needed"
@@ -32103,7 +32362,8 @@
               "trackerNote": "7.0.0-45.45.1"
             },
             "linux-vmware": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1008.8"
             }
           },
           "priority": "critical"
@@ -32125,7 +32385,8 @@
               "trackerNote": "7.0.0-1022.23"
             },
             "linux-azure-fde": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21"
             },
             "linux-gcp": {
               "status": "pending",
@@ -32136,7 +32397,8 @@
               "trackerNote": "7.0.0-1012.13"
             },
             "linux-ibm": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1020.20"
             },
             "linux-nvidia": {
               "status": "needed"
@@ -32161,7 +32423,8 @@
               "trackerNote": "7.0.0-45.45.1"
             },
             "linux-vmware": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1008.8"
             }
           },
           "priority": "high"
@@ -32183,7 +32446,8 @@
               "trackerNote": "7.0.0-1022.23"
             },
             "linux-azure-fde": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21"
             },
             "linux-gcp": {
               "status": "pending",
@@ -32194,7 +32458,8 @@
               "trackerNote": "7.0.0-1012.13"
             },
             "linux-ibm": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1020.20"
             },
             "linux-nvidia": {
               "status": "needed"
@@ -32219,7 +32484,8 @@
               "trackerNote": "7.0.0-45.45.1"
             },
             "linux-vmware": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1008.8"
             }
           },
           "priority": "critical"
@@ -32241,7 +32507,8 @@
               "trackerNote": "7.0.0-1022.23"
             },
             "linux-azure-fde": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21"
             },
             "linux-gcp": {
               "status": "pending",
@@ -32252,7 +32519,8 @@
               "trackerNote": "7.0.0-1012.13"
             },
             "linux-ibm": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1020.20"
             },
             "linux-nvidia": {
               "status": "needed"
@@ -32277,7 +32545,8 @@
               "trackerNote": "7.0.0-45.45.1"
             },
             "linux-vmware": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1008.8"
             }
           },
           "priority": "high"
@@ -32299,7 +32568,8 @@
               "trackerNote": "7.0.0-1022.23"
             },
             "linux-azure-fde": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21"
             },
             "linux-gcp": {
               "status": "pending",
@@ -32310,7 +32580,8 @@
               "trackerNote": "7.0.0-1012.13"
             },
             "linux-ibm": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1020.20"
             },
             "linux-nvidia": {
               "status": "needed"
@@ -32335,7 +32606,8 @@
               "trackerNote": "7.0.0-45.45.1"
             },
             "linux-vmware": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1008.8"
             }
           },
           "priority": "high"
@@ -32357,7 +32629,8 @@
               "trackerNote": "7.0.0-1022.23"
             },
             "linux-azure-fde": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21"
             },
             "linux-gcp": {
               "status": "pending",
@@ -32368,7 +32641,8 @@
               "trackerNote": "7.0.0-1012.13"
             },
             "linux-ibm": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1020.20"
             },
             "linux-nvidia": {
               "status": "needed"
@@ -32393,7 +32667,8 @@
               "trackerNote": "7.0.0-45.45.1"
             },
             "linux-vmware": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1008.8"
             }
           },
           "priority": "high"
@@ -32415,7 +32690,8 @@
               "trackerNote": "7.0.0-1022.23"
             },
             "linux-azure-fde": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1021.21"
             },
             "linux-gcp": {
               "status": "pending",
@@ -32426,7 +32702,8 @@
               "trackerNote": "7.0.0-1012.13"
             },
             "linux-ibm": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1020.20"
             },
             "linux-nvidia": {
               "status": "needed"
@@ -32451,7 +32728,8 @@
               "trackerNote": "7.0.0-45.45.1"
             },
             "linux-vmware": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1008.8"
             }
           },
           "priority": "critical"
@@ -32912,7 +33190,7 @@
       }
     }
   },
-  "generated": "2026-12-04T07:26:16Z",
+  "generated": "2026-12-05T07:23:46Z",
   "gracePeriodDays": 3,
   "maxAgeDays": 10,
   "schemaVersion": 2
