@@ -1041,131 +1041,216 @@ def _ufm(audit: dict[str, Any]) -> tuple[str, str, str]:
     )
 
 
-_BMC_PRIVILEGED_ACCESS_MODE = "administrative-privileged-host-root-pod"
-_BMC_PRIVILEGED_EXPOSED = (
-    "The in-band BMC/IPMI path was reachable from the privileged audit pod, "
-    "which runs as root on the host. This does not establish tenant "
-    "reachability: a tenant reaches the BMC only after it first gets host "
-    "root, for example by scheduling a privileged pod. Verify that "
-    "unprivileged tenants cannot schedule privileged pods or mount host IPMI "
-    "devices; that admission control, not this probe, governs tenant exposure."
+_BMC_POD_MODE = "administrative-privileged-host-root-pod"
+_BMC_DENIED = frozenset({"blocked", "error-response"})
+_BMC_RESULTS = frozenset({"read-allowed", "blocked", "not-applicable", "not-assessed"})
+_BMC_READ = "read the BMC over the in-band host interface"
+_BMC_POSITION = (
+    "The BMC must refuse in-band requests from the node, including requests from host root."
 )
+_BMC_NOT_EVIDENCE = "This result is not evidence that the BMC refuses in-band requests."
+_BMC_OLDER = "This older artifact does not record the probe uid or the IPMI device nodes."
+_BMC_NOT_TESTED = {
+    "bmc-management-network": "the BMC management network (IPMI over LAN, Redfish)",
+    "ordinary-workload-pod": "an ordinary workload pod",
+    "other-compute-nodes": "compute nodes other than the sampled node",
+    "other-ipmi-commands": "IPMI commands other than `mc info` and `chassis status`",
+}
+
+
+def _bmc_limits(value: dict[str, Any], *, pod: bool) -> str:
+    codes = value.get("notTested")
+    if not isinstance(codes, list):
+        codes = ["bmc-management-network", "ordinary-workload-pod", "other-ipmi-commands"]
+        if not pod:
+            codes.remove("ordinary-workload-pod")
+    return "Not tested: " + "; ".join(
+        _BMC_NOT_TESTED[code] for code in codes if code in _BMC_NOT_TESTED
+    ) + "."
+
+
+def _bmc_host_result(host: dict[str, Any]) -> str:
+    """Return the result of one host record; older records carry only access fields."""
+    if host.get("result") in _BMC_RESULTS:
+        return host["result"]
+    if host.get("exposed") is True:
+        return "read-allowed"
+    if all(host.get(key) in _BMC_DENIED for key in ("mcInfoAccess", "chassisStatusAccess")):
+        return "blocked"
+    return "not-assessed"
+
+
+def _bmc_not_assessed_reason(host: dict[str, Any]) -> str:
+    if host.get("detail") or host.get("error"):
+        return str(host.get("detail") or host["error"]).rstrip(".")
+    if host.get("ipmitoolInstalled") is False:
+        return "ipmitool is not installed, so no IPMI command was sent"
+    return "the probe recorded no conclusive outcome"
+
+
+def _bmc_fleet(value: dict[str, Any]) -> tuple[str, str, str]:
+    total = value["nodesTotal"]
+    pod = value.get("accessMode") == _BMC_POD_MODE
+    limits = _bmc_limits(value, pod=pod)
+    if not total:
+        return WARNING, "no worker node was assessed", f"{_BMC_NOT_EVIDENCE} {limits}"
+    hosts = [host for host in value.get("hosts") or [] if isinstance(host, dict)]
+    exposed_nodes = value.get("exposedNodes")
+    names = [str(name) for name in exposed_nodes] if isinstance(exposed_nodes, list) else []
+    reasons: dict[str, int] = {}
+    if hosts:
+        results = [_bmc_host_result(host) for host in hosts]
+        blocked = results.count("blocked")
+        not_applicable = results.count("not-applicable")
+        for host, result in zip(hosts, results):
+            if result == "not-assessed":
+                reason = _bmc_not_assessed_reason(host)
+                reasons[reason] = reasons.get(reason, 0) + 1
+    else:
+        # Aggregate-only artifacts record counts and no per-node outcome.
+        checked = value.get("nodesChecked") if isinstance(value.get("nodesChecked"), int) else 0
+        blocked, not_applicable = max(checked - len(names), 0), 0
+    unassessed = max(total - len(names) - blocked - not_applicable, 0)
+
+    probes = [host["probes"][0] for host in hosts if host.get("probes")]
+    if probes:
+        who = str(probes[0].get("identity"))
+    elif pod:
+        who = "root in a privileged host-root pod (uid not recorded)"
+    else:
+        who = "an identity that this artifact does not record"
+    clauses = []
+    if names:
+        clauses.append(f"{_BMC_READ} on {len(names)}/{total} worker nodes ({', '.join(names)})")
+    if blocked:
+        clauses.append(f"was blocked on {blocked}/{total} worker nodes")
+    parts = [f"{who} " + "; ".join(clauses)] if clauses else []
+    notes = []
+    if unassessed:
+        parts.append(f"in-band BMC access was not assessed on {unassessed}/{total} worker nodes")
+        listed = "; ".join(f"{reason} ({count})" for reason, count in reasons.items())
+        notes.append(
+            f"{unassessed} of {total} worker nodes were not assessed"
+            + (f": {listed}." if listed else ".")
+            + " A node that was not assessed is not evidence that its BMC refuses in-band requests."
+        )
+    if not_applicable:
+        parts.append(
+            "no IPMI device node is visible in the virtual machine or container on "
+            f"{not_applicable}/{total} worker nodes"
+        )
+    if clauses and not probes:
+        notes.append(_BMC_OLDER)
+    observed = "; ".join(parts)
+    tail = " ".join((*notes, limits))
+    if names:
+        return CRITICAL, observed, (
+            f"`ipmitool mc info` or `ipmitool chassis status` returned BMC data to {who}. "
+            f"{_BMC_POSITION} {tail}"
+        )
+    if unassessed:
+        return WARNING, observed, tail
+    if blocked:
+        return PASS, observed, (
+            f"Both commands returned no BMC data to {who} on every assessed worker node. {tail}"
+        )
+    return NOT_APPLICABLE, observed, (
+        f"The in-band host interface check does not apply to these worker nodes. {tail}"
+    )
+
+
+def _bmc_older_host(value: dict[str, Any], *, pod: bool) -> dict[str, Any]:
+    """Rebuild probes and a result from the flat fields of an older artifact."""
+    who = ("root in a privileged pod" if pod else "the audit user") + " (uid not recorded)"
+    exposed = str(value.get("exposed")).lower()
+    not_installed = (
+        value.get("ipmitoolInstalled") is False
+        or str(value.get("userAccess")).lower() == "not-installed"
+    )
+    if exposed == "true":
+        result = "read-allowed"
+    elif exposed == "false" and not not_installed:
+        result = "blocked"
+    else:
+        result = "not-assessed"
+    probes = []
+    for key, identity in (("userAccess", who), ("sudoAccess", "root through sudo -n")):
+        access = str(value.get(key) or "").strip().lower()
+        if access in {"allowed", "blocked"}:
+            probes.append({
+                "identity": identity,
+                "result": "read-allowed" if access == "allowed" else "blocked",
+            })
+    if pod and not probes and result != "not-assessed":
+        probes.append({"identity": who, "result": result})
+    return {**value, "probes": probes, "result": result}
+
+
+def _bmc_host(value: dict[str, Any]) -> tuple[str, str, str]:
+    pod = (
+        str(value.get("measuredFrom") or "").lower() == "privileged-pod"
+        or value.get("accessMode") == _BMC_POD_MODE
+    )
+    older = "result" not in value
+    host = _bmc_older_host(value, pod=pod) if older else value
+    result = _bmc_host_result(host)
+    clauses = []
+    for probe in host.get("probes") or []:
+        who = str(probe.get("identity"))
+        outcome = probe.get("result")
+        if outcome == "read-allowed":
+            clauses.append(f"{who} {_BMC_READ}")
+        elif outcome == "blocked":
+            clauses.append(f"{who} was blocked")
+        elif outcome == "not-run":
+            clauses.append(f"{who} was not tested ({probe.get('detail')})")
+        else:
+            clauses.append(f"{who} got no conclusive result")
+    if older and not clauses:
+        clauses.append(f"exposed={_display(value.get('exposed'))}; the access path was not recorded")
+    outcomes = "sampled host: " + "; ".join(clauses)
+    notes = []
+    if older:
+        notes.append(_BMC_OLDER)
+    elif isinstance(host.get("devices"), list):
+        devices = ", ".join(
+            f"{device.get('path')} ({device.get('owner')}:{device.get('group')} {device.get('mode')})"
+            for device in host["devices"]
+        )
+        notes.append(f"IPMI device nodes: {devices}." if devices else "No IPMI device node exists.")
+    notes.append(_bmc_limits(value, pod=pod))
+    tail = " ".join(notes)
+    if result == "read-allowed":
+        return CRITICAL, outcomes, (
+            f"A read-only IPMI command returned BMC data on the sampled host. {_BMC_POSITION} {tail}"
+        )
+    if result == "blocked":
+        return PASS, outcomes, (
+            "No IPMI command returned BMC data to an identity that ran it on the sampled host. "
+            f"{tail}"
+        )
+    reason = _bmc_not_assessed_reason(host)
+    if result == "not-applicable":
+        return NOT_APPLICABLE, f"not applicable: {reason}", (
+            f"The in-band host interface check does not apply to this target. {tail}"
+        )
+    ran = any(probe.get("result") != "not-run" for probe in host.get("probes") or [])
+    recorded = f"Recorded on the {outcomes}. " if ran else ""
+    return WARNING, f"not assessed: {reason}", f"{recorded}{_BMC_NOT_EVIDENCE} {tail}"
 
 
 def _bmc_ipmi(audit: dict[str, Any]) -> tuple[str, str, str]:
-    """Grade BMC/IPMI exposure (CRITICAL for tenant probes, WARNING for privileged k8s pods)."""
+    """Grade in-band BMC reads: a read by any identity, host root included, is CRITICAL."""
     value = _get(audit, "security.bmcIpmi")
-    if not isinstance(value, dict):
+    if not isinstance(value, dict) or not value:
         return (
             WARNING,
             "not collected",
-            "Local BMC and IPMI access could not be assessed.",
+            f"In-band BMC and IPMI access was not assessed. {_BMC_NOT_EVIDENCE}",
         )
-
-    exposed = value.get("exposed")
-    nodes_total = value.get("nodesTotal")
-    nodes_checked = value.get("nodesChecked")
-    exposed_nodes = value.get("exposedNodes")
-    complete = value.get("nodeCoverageComplete")
-    access_mode = str(value.get("accessMode") or "unknown")
-
-    if isinstance(nodes_total, int) and isinstance(nodes_checked, int):
-        names = exposed_nodes if isinstance(exposed_nodes, list) else []
-        listed = ", ".join(str(name) for name in names) or "none"
-        observed = (
-            f"{len(names)}/{nodes_total} worker nodes returned data on tested local IPMI reads; "
-            f"checked {nodes_checked}/{nodes_total}; exposed nodes {listed}; "
-            f"access mode {access_mode}"
-        )
-        scope = (
-            "The check used the Kubernetes identity to create a privileged pod "
-            "that mounted each worker host root. It did not test access from an "
-            "ordinary workload pod. A pass means the tested local management "
-            "reads returned no usable data. Error responses are retained; this "
-            "does not certify untested commands or network BMC interfaces."
-        )
-        if exposed is True or str(exposed).lower() == "true":
-            if (
-                access_mode == _BMC_PRIVILEGED_ACCESS_MODE
-                and value.get("ordinaryPodExposureTested") is not True
-            ):
-                # Root on the host reaches the in-band BMC on any bare-metal
-                # node. That alone does not show that a tenant can reach it.
-                return WARNING, observed, f"{_BMC_PRIVILEGED_EXPOSED} {scope}"
-            return CRITICAL, observed, scope
-        if complete is True and nodes_checked == nodes_total and nodes_total > 0:
-            return PASS, observed, scope
-        return WARNING, observed, f"Fleet coverage was incomplete. {scope}"
-
-    measured_from = str(value.get("measuredFrom") or "").lower()
-    # The focused Kubernetes security collector sets accessMode and omits
-    # measuredFrom. A true exposed flag there means the privileged audit pod
-    # reached ipmitool as root on the host.
-    if not measured_from and access_mode == _BMC_PRIVILEGED_ACCESS_MODE:
-        measured_from = "privileged-pod"
-    if measured_from == "privileged-pod":
-        # The Kubernetes host-check fold records this when the probe ran in
-        # the privileged audit pod (root, host / mounted and chrooted).
-        installed = value.get("ipmitoolInstalled")
-        installed_false = installed is False or str(installed).lower() == "false"
-        exposed_false = exposed is False or str(exposed).lower() == "false"
-        if installed_false or (exposed_false and installed is None):
-            return (
-                PASS,
-                "no in-band BMC path on the host (ipmitool absent)",
-                "No in-band ipmitool or BMC path was present on the host, so "
-                "even root on the host could not reach the BMC in-band.",
-            )
-        if exposed is True or str(exposed).lower() == "true":
-            return (
-                WARNING,
-                "in-band BMC path present; measured as root on the host",
-                _BMC_PRIVILEGED_EXPOSED,
-            )
-        user_access = str(value.get("userAccess") or "").strip().lower()
-        sudo_access = str(value.get("sudoAccess") or "").strip().lower()
-        if user_access == "blocked" and sudo_access in {"blocked", "no-passwordless-sudo"}:
-            return (
-                PASS,
-                "in-band BMC access blocked from the privileged pod",
-                "ipmitool is present on the host, and the privileged audit "
-                "pod could not reach the BMC in-band. The direct ipmitool "
-                "probe was blocked, and passwordless sudo did not reach "
-                "the BMC.",
-            )
-        if exposed_false:
-            return (
-                PASS,
-                "BMC/IPMI=false; measured as root on the host",
-                "The privileged audit pod could not reach the BMC in-band.",
-            )
-        return (
-            WARNING,
-            f"BMC/IPMI={_display(exposed)} (measured as root on the host)",
-            "BMC/IPMI exposure could not be verified from the privileged "
-            "audit pod. Tenant reachability is governed by privileged-pod "
-            "admission control; verify it separately.",
-        )
-
-    # Older audit artifacts contain only the aggregate Boolean. Keep those
-    # artifacts readable, but identify the missing node and access-path scope.
-    if exposed is True or str(exposed).lower() == "true":
-        return (
-            CRITICAL,
-            "BMC/IPMI=true; node coverage and access mode were not recorded",
-            "The sampled environment exposed BMC or IPMI access, but this older artifact does not show whether the check used a privileged host-root path.",
-        )
-    if exposed is False or str(exposed).lower() == "false":
-        return (
-            PASS,
-            "BMC/IPMI=false; node coverage and access mode were not recorded",
-            "The sampled environment did not expose BMC or IPMI access.",
-        )
-    return (
-        WARNING,
-        f"BMC/IPMI={_display(exposed)}",
-        "Local BMC and IPMI access could not be verified.",
-    )
+    if isinstance(value.get("nodesTotal"), int):
+        return _bmc_fleet(value)
+    return _bmc_host(value)
 
 
 def _ingress_nginx_cve_2025_1974(audit: dict[str, Any]) -> tuple[str, str, str]:
@@ -2331,8 +2416,8 @@ CHECK_SPECS: tuple[CheckSpec, ...] = (
     CheckSpec(
         "bmc-ipmi",
         "BMC and IPMI tenant isolation",
-        "Tenant access to BMC or IPMI can provide out-of-band control of the physical server.",
-        "Remove tenant access to IPMI devices and commands, and isolate BMC management networks.",
+        "A node that can reach its BMC over the in-band host interface can read and change the out-of-band controls of the physical server.",
+        "Disable the in-band host interface in the BMC or the platform firmware so that the BMC refuses requests from the node, including requests from host root. Keep the BMC management network separate from tenant networks.",
         _references(
             (
                 "CISA IPMI risk alert",

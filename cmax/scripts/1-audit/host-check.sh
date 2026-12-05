@@ -1573,28 +1573,69 @@ TRANSFERBENCH_P=$(find_transferbench_binary || echo "")
 echo "WORKER_TRANSFERBENCH_PATH=${TRANSFERBENCH_P}"
 fi
 
-# Check whether BMC/IPMI is reachable without interactive sudo.
-IPMITOOL_P=$(command -v ipmitool 2>/dev/null || echo "")
-echo "WORKER_IPMITOOL_PATH=$IPMITOOL_P"
-if [[ -n "$IPMITOOL_P" ]]; then
-    if timeout 5 "$IPMITOOL_P" mc info >/dev/null 2>&1; then
-        echo "WORKER_IPMI_USER_ACCESS=allowed"
-    else
-        echo "WORKER_IPMI_USER_ACCESS=blocked"
-    fi
-    if command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
-        if timeout 5 sudo -n "$IPMITOOL_P" chassis status >/dev/null 2>&1; then
-            echo "WORKER_IPMI_SUDO_ACCESS=allowed"
-        else
-            echo "WORKER_IPMI_SUDO_ACCESS=blocked"
+# In-band BMC probe: two read-only commands per identity, plus device node facts.
+# security-fleet.sh sends this function alone to each Kubernetes node.
+# CLUSTERMAX_AUDIT_ROOT re-roots the /dev, /run, and /proc reads for tests.
+bmc_ipmi_probe() {
+    local root="${CLUSTERMAX_AUDIT_ROOT:-}"
+    local tool uid node devices="" container=false sudo_state=not-needed
+    local mc=not-run chassis=not-run sudo_mc=not-run sudo_chassis=not-run
+    ipmi_outcome() {
+        local out rc
+        out=$(timeout 5 "$@" 2>&1)
+        rc=$?
+        if [[ "$rc" -eq 0 ]]; then echo allowed
+        elif [[ "$rc" -eq 124 ]]; then echo timeout
+        elif grep -qiE 'permission denied|operation not permitted|access denied|password is required|not allowed to' <<< "$out"; then echo blocked
+        elif grep -qiE 'could not open device' <<< "$out"; then echo no-device
+        elif grep -qiE '(Get Device ID command failed|Get Chassis Status failed|Unable to get Chassis Status): 0xff Unspecified error' <<< "$out"; then echo error-response
+        else echo unknown
         fi
-    else
-        echo "WORKER_IPMI_SUDO_ACCESS=no-passwordless-sudo"
+    }
+    tool=$(command -v ipmitool 2>/dev/null || true)
+    uid=$(id -u 2>/dev/null || echo unknown)
+    for node in /dev/ipmi0 /dev/ipmi/0 /dev/ipmidev/0; do
+        [[ -e "${root}${node}" ]] || continue
+        devices+="${node},$(stat -L -c '%U,%G,%a' "${root}${node}" 2>/dev/null || echo 'unknown,unknown,unknown')"
+        [[ -c "${root}${node}" ]] && devices+=",char;" || devices+=",other;"
+    done
+    if [[ -f "${root}/.dockerenv" || -f "${root}/run/.containerenv" ]] \
+        || grep -qE 'docker|containerd|kubepods|libpod|lxc' "${root}/proc/1/cgroup" 2>/dev/null; then
+        container=true
     fi
-else
-    echo "WORKER_IPMI_USER_ACCESS=not-installed"
-    echo "WORKER_IPMI_SUDO_ACCESS=not-installed"
-fi
+    if [[ "$uid" != 0 ]]; then
+        sudo_state=no-passwordless-sudo
+        command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1 && sudo_state=available
+    fi
+    if [[ -n "$tool" ]]; then
+        mc=$(ipmi_outcome "$tool" mc info)
+        chassis=$(ipmi_outcome "$tool" chassis status)
+        if [[ "$sudo_state" == available ]]; then
+            sudo_mc=$(ipmi_outcome sudo -n "$tool" mc info)
+            sudo_chassis=$(ipmi_outcome sudo -n "$tool" chassis status)
+        fi
+    fi
+    echo "WORKER_IPMITOOL_PATH=$tool"
+    echo "WORKER_IPMI_PROBE_UID=$uid"
+    echo "WORKER_IPMI_PROBE_USER=$(id -un 2>/dev/null || echo unknown)"
+    echo "WORKER_IPMI_CONTAINER=$container"
+    echo "WORKER_IPMI_DEVICES=${devices:-none}"
+    echo "WORKER_IPMI_MC_INFO=$mc"
+    echo "WORKER_IPMI_CHASSIS_STATUS=$chassis"
+    echo "WORKER_IPMI_SUDO=$sudo_state"
+    echo "WORKER_IPMI_SUDO_MC_INFO=$sudo_mc"
+    echo "WORKER_IPMI_SUDO_CHASSIS_STATUS=$sudo_chassis"
+    # Older fact names: mc info as the probe identity, chassis status through sudo.
+    if [[ -z "$tool" ]]; then
+        mc=not-installed
+        sudo_chassis=not-installed
+    elif [[ "$sudo_state" == no-passwordless-sudo ]]; then
+        sudo_chassis=no-passwordless-sudo
+    fi
+    echo "WORKER_IPMI_USER_ACCESS=$mc"
+    echo "WORKER_IPMI_SUDO_ACCESS=$sudo_chassis"
+}
+bmc_ipmi_probe
 
 if ! security_checks_only; then
 # --- GPU idle thermal/power snapshot ---

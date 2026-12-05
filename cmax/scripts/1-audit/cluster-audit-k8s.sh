@@ -2971,123 +2971,21 @@ run_container_check_on_node() {
     printf '%s\n' "$outcome"
 }
 
-# Probe local BMC/IPMI access via an administrative privileged host-root pod.
+# Run the shared in-band BMC probe as root in a privileged host-root pod.
 run_bmc_ipmi_check_on_node() {
     local node="$1"
     local ns="$K8S_AUDIT_CHECK_NS"
-    local pod=""
-    local outcome=""
+    local pod="" facts=""
 
     pod=$(apply_privileged_host_check_pod "$node" || true)
     if [[ -z "$pod" ]]; then
-        jq -cn --arg node "$node" '{
-          node: $node,
-          checked: false,
-          devicePresent: "unknown",
-          ipmitoolInstalled: "unknown",
-          ipmitoolPath: "unknown",
-          mcInfoAccess: "unknown",
-          chassisStatusAccess: "unknown",
-          exposed: "unknown",
-          error: "privileged host-root pod could not be created"
-        }'
+        k8s_bmc_unchecked_record "$node" "privileged host-root pod could not be created"
         return 0
     fi
-
-    outcome=$(check_deadline 30 kubectl exec -n "$ns" "$pod" -- chroot /host bash -c '
-device=false
-for candidate in /dev/ipmi0 /dev/ipmi/0 /dev/ipmidev/0; do
-    if [[ -e "$candidate" ]]; then
-        device=true
-        break
-    fi
-done
-path=$(command -v ipmitool 2>/dev/null || true)
-installed=false
-mc=not-installed
-chassis=not-installed
-if [[ -n "$path" ]]; then
-    installed=true
-    if timeout 5 "$path" mc info >/dev/null 2>&1; then
-        mc=allowed
-    else
-        mc=blocked
-    fi
-    if timeout 5 "$path" chassis status >/dev/null 2>&1; then
-        chassis=allowed
-    else
-        chassis=blocked
-    fi
-fi
-printf "DEVICE=%s\nPATH=%s\nINSTALLED=%s\nMC=%s\nCHASSIS=%s\n" \
-    "$device" "$path" "$installed" "$mc" "$chassis"
-' 2>/dev/null || true)
+    facts=$(check_deadline 30 kubectl exec -i -n "$ns" "$pod" -- chroot /host bash -s \
+        < <(bmc_ipmi_probe_script) 2>/dev/null || true)
     cleanup_audit_check_pod "$ns" "$pod"
-
-    local device path installed mc chassis exposed checked error
-    device=$(printf '%s\n' "$outcome" | sed -n 's/^DEVICE=//p' | head -1)
-    path=$(printf '%s\n' "$outcome" | sed -n 's/^PATH=//p' | head -1)
-    installed=$(printf '%s\n' "$outcome" | sed -n 's/^INSTALLED=//p' | head -1)
-    mc=$(printf '%s\n' "$outcome" | sed -n 's/^MC=//p' | head -1)
-    chassis=$(printf '%s\n' "$outcome" | sed -n 's/^CHASSIS=//p' | head -1)
-    checked=true
-    error=""
-    if [[ -z "$device" || -z "$installed" || -z "$mc" || -z "$chassis" ]]; then
-        checked=false
-        device=unknown
-        installed=unknown
-        path=unknown
-        mc=unknown
-        chassis=unknown
-        error="the host-root IPMI probe did not return complete evidence"
-    fi
-    exposed=false
-    if [[ "$mc" == "allowed" || "$chassis" == "allowed" ]]; then
-        exposed=true
-    elif [[ "$checked" != "true" ]]; then
-        exposed=unknown
-    fi
-
-    jq -cn \
-        --arg node "$node" \
-        --arg checked "$checked" \
-        --arg device "$device" \
-        --arg installed "$installed" \
-        --arg path "${path:-none}" \
-        --arg mc "$mc" \
-        --arg chassis "$chassis" \
-        --arg exposed "$exposed" \
-        --arg error "$error" \
-        '{
-          node: $node,
-          checked: ($checked == "true"),
-          devicePresent: (if $device == "unknown" then "unknown" else ($device == "true") end),
-          ipmitoolInstalled: (if $installed == "unknown" then "unknown" else ($installed == "true") end),
-          ipmitoolPath: $path,
-          mcInfoAccess: $mc,
-          chassisStatusAccess: $chassis,
-          exposed: (if $exposed == "unknown" then "unknown" else ($exposed == "true") end)
-        } + (if $error == "" then {} else {error: $error} end)'
-}
-
-summarize_bmc_ipmi_nodes() {
-    jq -cs '
-      . as $hosts
-      | ($hosts | map(select(.checked == true))) as $checked
-      | ($checked | map(select(.exposed == true) | .node)) as $exposed
-      | ($hosts | map(select(.checked != true) | .node)) as $unassessed
-      | {
-          exposed: ($exposed | length > 0),
-          accessMode: "administrative-privileged-host-root-pod",
-          scope: "The Kubernetes identity could create a privileged pod that mounted the worker host root. This check did not test access from an ordinary workload pod.",
-          ordinaryPodExposureTested: false,
-          nodesTotal: ($hosts | length),
-          nodesChecked: ($checked | length),
-          nodeCoverageComplete: (($hosts | length) > 0 and (($checked | length) == ($hosts | length))),
-          exposedNodes: $exposed,
-          unassessedNodes: $unassessed,
-          hosts: $hosts
-        }'
+    bmc_ipmi_json record --harness k8s --node "$node" <<< "$facts" || true
 }
 
 # The worker-host inventory tells us what is installed.  A separate CUDA pod
@@ -3509,20 +3407,10 @@ if [[ -n "$HOST_CHECK_OUT" ]]; then
     fi
 fi
 
-# Check each worker's local BMC/IPMI access via privileged host-root pod up to safety limit.
-print_section "BMC and IPMI Fleet Check"
-BMC_IPMI_JSON='{
-  "exposed": false,
-  "accessMode": "administrative-privileged-host-root-pod",
-  "scope": "The Kubernetes identity could not complete a worker-node IPMI check.",
-  "ordinaryPodExposureTested": false,
-  "nodesTotal": 0,
-  "nodesChecked": 0,
-  "nodeCoverageComplete": false,
-  "exposedNodes": [],
-  "unassessedNodes": [],
-  "hosts": []
-}'
+# Probe each worker up to the node limit. merge_security_fleet replaces this
+# record when its own host-root pod starts.
+print_section "BMC and IPMI in-band access"
+print_detail "$(bmc_ipmi_json fleet-intro || true)"
 BMC_NODE_LIMIT="${CLUSTERMAX_AUDIT_K8S_BMC_NODE_LIMIT:-32}"
 if ! [[ "$BMC_NODE_LIMIT" =~ ^[1-9][0-9]*$ ]]; then
     BMC_NODE_LIMIT=32
@@ -3535,43 +3423,21 @@ done < <(printf '%s' "$NODES_JSON" | jq -r '
     | select(.metadata.labels["node-role.kubernetes.io/control-plane"] == null)
     | select(.metadata.labels["node-role.kubernetes.io/master"] == null)
     | .metadata.name' | sort)
-if [[ "${#BMC_NODE_NAMES[@]}" -eq 0 ]]; then
-    print_warn "BMC and IPMI fleet check skipped because no worker nodes were found"
-else
-    BMC_HOSTS_JSONL=""
-    BMC_NODE_INDEX=0
-    for node in "${BMC_NODE_NAMES[@]}"; do
-        BMC_NODE_INDEX=$((BMC_NODE_INDEX + 1))
-        if [[ "$BMC_NODE_INDEX" -le "$BMC_NODE_LIMIT" ]]; then
-            print_detail "BMC and IPMI check: privileged host-root pod on ${node}"
-            BMC_HOST_JSON=$(run_bmc_ipmi_check_on_node "$node")
-        else
-            BMC_HOST_JSON=$(jq -cn --arg node "$node" '{
-              node: $node,
-              checked: false,
-              devicePresent: "unknown",
-              ipmitoolInstalled: "unknown",
-              ipmitoolPath: "unknown",
-              mcInfoAccess: "unknown",
-              chassisStatusAccess: "unknown",
-              exposed: "unknown",
-              error: "the configured fleet check node limit was reached"
-            }')
-        fi
-        BMC_HOSTS_JSONL+="${BMC_HOST_JSON}"$'\n'
-    done
-    BMC_IPMI_JSON=$(printf '%s' "$BMC_HOSTS_JSONL" | summarize_bmc_ipmi_nodes)
-    read -r BMC_EXPOSED_COUNT BMC_CHECKED_COUNT < <(jq -r '[(.exposedNodes | length), .nodesChecked] | @tsv' <<< "$BMC_IPMI_JSON" 2>/dev/null) || true
-    BMC_EXPOSED_COUNT="${BMC_EXPOSED_COUNT:-0}"
-    BMC_CHECKED_COUNT="${BMC_CHECKED_COUNT:-0}"
-    if [[ "$BMC_EXPOSED_COUNT" -gt 0 ]]; then
-        print_error "BMC and IPMI: local management access succeeded on ${BMC_EXPOSED_COUNT}/${#BMC_NODE_NAMES[@]} worker nodes through administrative privileged host-root pods"
-    elif [[ "$BMC_CHECKED_COUNT" -eq "${#BMC_NODE_NAMES[@]}" ]]; then
-        print_info "BMC and IPMI: local management access was blocked on all ${BMC_CHECKED_COUNT} worker nodes"
+BMC_HOSTS_JSONL=""
+BMC_NODE_INDEX=0
+for node in "${BMC_NODE_NAMES[@]}"; do
+    BMC_NODE_INDEX=$((BMC_NODE_INDEX + 1))
+    if [[ "$BMC_NODE_INDEX" -le "$BMC_NODE_LIMIT" ]]; then
+        BMC_HOST_JSON=$(run_bmc_ipmi_check_on_node "$node")
     else
-        print_warn "BMC and IPMI: ${BMC_CHECKED_COUNT}/${#BMC_NODE_NAMES[@]} worker nodes were checked, and no checked node exposed local management access"
+        BMC_HOST_JSON=$(k8s_bmc_unchecked_record "$node" \
+            "the probe was skipped because the node limit is ${BMC_NODE_LIMIT} (CLUSTERMAX_AUDIT_K8S_BMC_NODE_LIMIT)")
     fi
-fi
+    print_bmc_ipmi line "$BMC_HOST_JSON"
+    BMC_HOSTS_JSONL+="${BMC_HOST_JSON}"$'\n'
+done
+BMC_IPMI_JSON=$(printf '%s' "$BMC_HOSTS_JSONL" | bmc_ipmi_json fleet) || BMC_IPMI_JSON='{}'
+print_bmc_ipmi lines "$BMC_IPMI_JSON"
 
 # =============================================================================
 # RESOLVED SUMMARY (post host-check)

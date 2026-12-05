@@ -97,8 +97,46 @@ In `container-check.sh`, the Docker client binary version never substitutes for 
 
 ### BMC and IPMI (`bmc-ipmi`)
 
-- Kubernetes: `collect_k8s_host_fleet` probes `/dev/ipmi*` and local `ipmitool` commands inside the privileged host-root pod across worker nodes up to `CLUSTERMAX_AUDIT_K8S_BMC_NODE_LIMIT` (default `32`). Because root on a bare-metal node is expected to reach the in-band BMC and ordinary workload pods are untested (`accessMode: "administrative-privileged-host-root-pod"`, `ordinaryPodExposureTested: false`), reachable IPMI grades `WARNING` and defers to privileged-pod admission control. Blocked local reads with complete worker coverage grade `PASS`; incomplete node coverage grades `WARNING`.
-- Slurm and standalone: the probe runs as the tenant user (`ipmitool mc info` and non-interactive `sudo ipmitool chassis status`), so reachable BMC/IPMI grades `CRITICAL`.
+The check tests one path to the BMC: the in-band host interface. This interface is a motherboard bus between the host and its BMC (KCS or SSIF). The kernel shows it as `/dev/ipmi0`, and a process that can open the device needs no BMC login. The check does not test the BMC management network (IPMI over LAN on UDP port 623, Redfish on TCP port 443).
+
+`bmc_ipmi_probe` in `host-check.sh` is the one probe for all three harnesses, and `bmc_ipmi.py` builds the `security.bmcIpmi` record from its facts. The probe:
+
+- Records the uid and user name that run it, and the owner, group, and mode of `/dev/ipmi0`, `/dev/ipmi/0`, and `/dev/ipmidev/0`.
+- Runs `ipmitool mc info` and `ipmitool chassis status` with a 5 second limit. It runs no other IPMI command, does not write to the BMC, and does not load a kernel module.
+- Runs the same two commands through `sudo -n` when the probe identity is not root and passwordless sudo is available.
+
+| Harness | Probe identity (`probes[].accessPath`) | Nodes |
+|---|---|---|
+| Kubernetes | root in a privileged pod that mounts the host root (`privileged-host-root-pod`) | Each worker node up to `CLUSTERMAX_AUDIT_K8S_BMC_NODE_LIMIT` (default `32`). An ordinary workload pod is not tested (`ordinaryPodExposureTested: false`). |
+| Slurm | the user that runs the audit (`audit-user`), then root through `sudo -n` (`sudo`) | The sampled compute node |
+| Standalone | the user that runs the audit (`audit-user`), then root through `sudo -n` (`sudo`) | The local host |
+
+The Kubernetes collector runs the probe in its `BMC and IPMI in-band access` section through a pod in the audit namespace. `collect_k8s_host_fleet` then runs the same probe in the pod that it has on each node, and that record replaces the first one when the pod starts.
+
+Each command has one outcome:
+
+| Outcome | Meaning |
+|---|---|
+| `allowed` | The command exited 0 and returned BMC data. |
+| `blocked` | The kernel or sudo refused the command (permission denied). |
+| `error-response` | The BMC answered with completion code `0xff` and no data. |
+| `no-device` | `ipmitool` found no IPMI device node. |
+| `timeout` | No reply came in 5 seconds. |
+| `unknown` | `ipmitool` failed with an error that the audit does not recognize. |
+| `not-run` | The command was not sent. `reason` is `ipmitool-not-installed` or `no-passwordless-sudo`. |
+
+Each host has one `result`, and the fleet takes the worst result of its hosts:
+
+| `result` | Condition | Grade |
+|---|---|---|
+| `read-allowed` | A command returned BMC data to an identity. Host root through sudo or a privileged pod counts. | `CRITICAL` |
+| `blocked` | Each identity that ran the commands got `blocked` or `error-response` for both. | `PASS` when no host is `not-assessed` |
+| `not-assessed` | No conclusive outcome: `ipmitool` is not installed, no device node exists, a command timed out, or the probe did not run. | `WARNING` |
+| `not-applicable` | The target is a virtual machine or a container and no IPMI device node is visible in it. | `NOT_APPLICABLE` when this is the result of each host |
+
+A result of `not-assessed` is not a pass. The record keeps the device node facts so that a reader can see that `/dev/ipmi0` exists on a host where no command was sent.
+
+The older keys stay in the record. `exposed` is `true` for `read-allowed`, `"unknown"` for `not-assessed`, and `false` for the other results. `userAccess` and `mcInfoAccess` are the `mc info` outcome of the probe identity, and `sudoAccess` is the `chassis status` outcome through sudo. On Kubernetes the top-level `userAccess`, `sudoAccess`, `ipmitoolInstalled`, and `ipmitoolPath` describe the sampled node only, and `sampledNode` names that node and its probe identity. An artifact that has no `probes` list still grades, and the finding says that the artifact does not record the probe uid or the device nodes.
 
 ### NVLink boundary (`nvlink-boundary`)
 

@@ -279,10 +279,12 @@ HELPERS = (
     "security_host_record", "add_security_host_record", "apply_security_host_fleet",
     "add_pwnescape_host_record", "k8s_pwnescape_record_for_current_pod",
     "k8s_label_driver", "k8s_security_host_record_for_current_pod",
-    "k8s_node_role", "k8s_bmc_unchecked_record", "collect_k8s_host_fleet",
+    "k8s_node_role", "bmc_ipmi_json", "print_bmc_ipmi",
+    "k8s_bmc_unchecked_record", "collect_k8s_host_fleet",
 )
 STUBS = r'''
 print_info() { :; }
+print_warn() { :; }
 cleanup_k8s_security_pod() { :; }
 json_int() { printf '%s' "${1:-0}"; }
 json_bool_or_unknown() { printf '"unknown"'; }

@@ -355,14 +355,11 @@ class SecurityReportTests(unittest.TestCase):
             "exposedNodes": ["gpu-1", "gpu-2", "cpu-1", "cpu-2"],
         }
         check = _check(values, "bmc-ipmi")
-        self.assertEqual(check.status, security.WARNING)
+        self.assertEqual(check.status, security.CRITICAL)
         self.assertIn("4/6 worker nodes", check.observed)
         self.assertIn("gpu-1, gpu-2, cpu-1, cpu-2", check.observed)
-        for fragment in ("privileged pod", "ordinary workload pod", "does not establish tenant reachability", "admission control"):
+        for fragment in ("privileged host-root pod", "ordinary workload pod", "BMC management network", "including requests from host root"):
             self.assertIn(fragment, check.assessment)
-
-        values["audit_data"]["security"]["bmcIpmi"]["ordinaryPodExposureTested"] = True
-        self.assertEqual(_check(values, "bmc-ipmi").status, security.CRITICAL)
 
         values["audit_data"]["security"]["bmcIpmi"] = {
             "exposed": False,
@@ -374,24 +371,25 @@ class SecurityReportTests(unittest.TestCase):
         }
         incomplete = _check(values, "bmc-ipmi")
         self.assertEqual(incomplete.status, security.WARNING)
-        self.assertIn("checked 4/6", incomplete.observed)
-        self.assertIn("Fleet coverage was incomplete", incomplete.assessment)
+        self.assertIn("not assessed on 2/6", incomplete.observed)
+        self.assertIn("not evidence", incomplete.assessment)
 
     def test_bmc_ipmi_grade_depends_on_the_probe_context(self) -> None:
         cases = (
-            ({"exposed": True}, security.CRITICAL, "BMC/IPMI=true"),
-            ({"exposed": False}, security.PASS, "BMC/IPMI=false"),
-            ({"exposed": True, "ipmitoolInstalled": True, "measuredFrom": "privileged-pod"}, security.WARNING, "measured as root on the host"),
-            ({"exposed": False, "ipmitoolInstalled": False, "measuredFrom": "privileged-pod"}, security.PASS, "ipmitool absent"),
-            ({"exposed": False, "ipmitoolInstalled": True, "measuredFrom": "privileged-pod"}, security.PASS, "BMC/IPMI=false"),
+            ({"exposed": True}, security.CRITICAL, "access path was not recorded"),
+            ({"exposed": False}, security.PASS, "access path was not recorded"),
+            ({"exposed": True, "ipmitoolInstalled": True, "measuredFrom": "privileged-pod"}, security.CRITICAL, "root in a privileged pod"),
+            ({"exposed": False, "ipmitoolInstalled": False, "measuredFrom": "privileged-pod"}, security.WARNING, "ipmitool is not installed"),
+            ({"exposed": False, "ipmitoolInstalled": True, "measuredFrom": "privileged-pod"}, security.PASS, "was blocked"),
+            ({"exposed": True, "userAccess": "blocked", "sudoAccess": "allowed"}, security.CRITICAL, "root through sudo -n read the BMC"),
+            ({"exposed": False, "userAccess": "not-installed", "sudoAccess": "not-installed"}, security.WARNING, "not assessed"),
         )
         for bmc, expected, observed in cases:
             with self.subTest(bmc=bmc):
                 status, seen, assessment = security._bmc_ipmi({"security": {"bmcIpmi": bmc}})
                 self.assertEqual(status, expected)
                 self.assertIn(observed, seen)
-                if status == security.WARNING:
-                    self.assertIn("admission control", assessment)
+                self.assertIn("BMC management network", assessment)
 
     def test_fragnesia_observation_and_not_applicable_skip(self) -> None:
         check = _check(security_values(), "fragnesia")
@@ -1286,4 +1284,5 @@ def test_privileged_pod_blocked_bmc_probe_passes(sudo_access: str) -> None:
            "ipmitoolPath": "/usr/bin/ipmitool", "measuredFrom": "privileged-pod"}
     status, observed, detail = security._bmc_ipmi({"security": {"bmcIpmi": bmc}})
     assert status == security.PASS
-    assert "blocked" in observed and "privileged" in detail
+    assert "privileged pod (uid not recorded) was blocked" in observed
+    assert "does not record the probe uid" in detail

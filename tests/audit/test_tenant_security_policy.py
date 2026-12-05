@@ -8,15 +8,27 @@ from test_minimum_refresh import StubFetcher, baseline
 from test_security_release_evidence import WORK, bashtest, runtime
 
 policy = runtime.policy
-BMC_RECORD = bashtest.extract_function(WORK / "security-fleet.sh", "k8s_bmc_record_for_current_pod")
+BMC_PROBE = bashtest.extract_function(WORK / "host-check.sh", "bmc_ipmi_probe")
+bmc_ipmi = bashtest.load_python_script(WORK / "bmc_ipmi.py", "tenant_bmc_ipmi")
+PERMISSION_DENIED = "Could not open device at /dev/ipmi0 or /dev/ipmi/0 or /dev/ipmidev/0: Permission denied"
+NO_DEVICE = "Could not open device at /dev/ipmi0 or /dev/ipmi/0 or /dev/ipmidev/0: No such file or directory"
 
 
-def bmc_record(setup, **kwargs):
+def bmc_probe(ipmitool, harness, root, *, uid="0", sudo="exit 1", guest="false", **stubs):
+    """Run the real probe against stubbed tools and build the host record."""
+    stubs.update(id=f'[ "$1" = -u ] && echo {uid} || echo fixture-user', sudo=sudo)
+    if ipmitool is not None:
+        stubs["ipmitool"] = ipmitool
     run = bashtest.run_bash(
-        setup + BMC_RECORD + "\nk8s_bmc_record_for_current_pod fixture-node", **kwargs
+        BMC_PROBE + "\nbmc_ipmi_probe", stubs=stubs, env={"CLUSTERMAX_AUDIT_ROOT": str(root)},
     )
     assert run.returncode == 0, run.stderr
-    return json.loads(run.stdout)
+    facts = {**bmc_ipmi.parse_facts(run.stdout), "WORKER_VIRT_GUEST": guest}
+    return bmc_ipmi.record(facts, harness, "fixture-node")
+
+
+def bmc_grade(record):
+    return security._bmc_ipmi({"security": {"bmcIpmi": record}})[0]
 
 
 @pytest.fixture(scope="module")
@@ -24,21 +36,83 @@ def connectx_block():
     return minimum_refresh.connectx_minimums(fetch=StubFetcher())
 
 
-@pytest.mark.parametrize("message", [
-    "Get Chassis Status failed: 0xff Unspecified error",
-    "Unable to get Chassis Status: 0xff Unspecified error",
-    "Get Device ID command failed: 0xff Unspecified error",
+@pytest.mark.parametrize("ipmitool,stubs,outcome,result,exposed", [
+    ("echo 'Device ID : 32'", {}, "allowed", "read-allowed", True),
+    (f"echo '{PERMISSION_DENIED}'; exit 1", {}, "blocked", "blocked", False),
+    ("echo 'Get Device ID command failed: 0xff Unspecified error'; exit 1", {}, "error-response", "blocked", False),
+    ("echo 'Unable to get Chassis Status: 0xff Unspecified error'; exit 1", {}, "error-response", "blocked", False),
+    (f"echo '{NO_DEVICE}'; exit 1", {}, "no-device", "not-assessed", "unknown"),
+    ("echo 'unexpected failure'; exit 1", {}, "unknown", "not-assessed", "unknown"),
+    ("exit 0", {"timeout": "exit 124"}, "timeout", "not-assessed", "unknown"),
+    (None, {}, "not-run", "not-assessed", "unknown"),
 ])
-def test_bmc_chassis_command_error_is_preserved(message):
-    record = bmc_record(
-        "run_k8s_security_script() { bash; }\n",
-        env={"CHASSIS_ERROR": message},
-        stubs={"ipmitool": (
-            'if [ "$1" = mc ]; then echo "Get Device ID command failed: 0xff Unspecified error"; '
-            'else echo "$CHASSIS_ERROR"; fi\nexit 1'
-        )},
+def test_bmc_probe_records_identity_command_and_outcome(ipmitool, stubs, outcome, result, exposed, tmp_path):
+    record = bmc_probe(ipmitool, "k8s", tmp_path, **stubs)
+    probe = record["probes"][0]
+    assert (probe["uid"], probe["accessPath"]) == (0, "privileged-host-root-pod")
+    assert [command["outcome"] for command in probe["commands"]] == [outcome, outcome]
+    assert (record["result"], record["exposed"], record["checked"]) == (result, exposed, result != "not-assessed")
+    assert record["errorResponseIsAccessDenial"] is False
+    assert len(record["probes"]) == 1
+
+
+@pytest.mark.parametrize("sudo,sudo_result,result,expected", [
+    ('shift; BMC_AS_ROOT=1 "$@"', "read-allowed", "read-allowed", security.CRITICAL),
+    ("exit 1", "not-run", "blocked", security.PASS),
+])
+def test_bmc_probe_separates_the_audit_user_from_sudo(sudo, sudo_result, result, expected, tmp_path):
+    record = bmc_probe(
+        f'[ -n "$BMC_AS_ROOT" ] && exit 0; echo "{PERMISSION_DENIED}"; exit 1',
+        "slurm", tmp_path, uid="1000", sudo=sudo,
     )
-    assert (record["checked"], record["exposed"], record["errorResponseIsAccessDenial"]) == (True, False, False)
+    user, root = record["probes"]
+    assert (user["uid"], user["accessPath"], user["result"]) == (1000, "audit-user", "blocked")
+    assert (root["accessPath"], root["result"]) == ("sudo", sudo_result)
+    assert root["commands"][0]["command"] == "sudo -n ipmitool mc info"
+    assert record["result"] == result and bmc_grade(record) == expected
+
+
+@pytest.mark.parametrize("target,guest,result,expected", [
+    ("bare-metal", "false", "not-assessed", security.WARNING),
+    ("virtual-machine", "true", "not-applicable", security.NOT_APPLICABLE),
+    ("container", "false", "not-applicable", security.NOT_APPLICABLE),
+    ("virtual-machine-with-device", "true", "not-assessed", security.WARNING),
+])
+def test_bmc_absent_ipmitool_is_not_assessed_unless_the_guest_has_no_device(
+    target, guest, result, expected, tmp_path,
+):
+    devices = []
+    if target == "container":
+        (tmp_path / ".dockerenv").touch()
+    elif target == "virtual-machine-with-device":
+        (tmp_path / "dev").mkdir()
+        (tmp_path / "dev/ipmi0").symlink_to("/dev/null")
+        devices = [{"path": "/dev/ipmi0", "owner": "root", "group": "root", "mode": "0666",
+                    "characterDevice": True}]
+    record = bmc_probe(None, "standalone", tmp_path, guest=guest)
+    assert (record["result"], record["devices"]) == (result, devices)
+    assert bmc_grade(record) == expected
+
+
+@pytest.mark.parametrize("results,expected", [
+    (("read-allowed", "blocked", "not-assessed"), security.CRITICAL),
+    (("blocked", "not-applicable"), security.PASS),
+    (("blocked", "not-assessed"), security.WARNING),
+    (("not-applicable",), security.NOT_APPLICABLE),
+    ((), security.WARNING),
+])
+def test_bmc_fleet_fails_on_any_read_and_warns_on_a_node_that_was_not_assessed(results, expected):
+    identity = "root (uid 0) in a privileged host-root pod"
+    fleet = bmc_ipmi.fleet([
+        {"node": f"node-{index}", "result": result, "probes": [{"identity": identity}]}
+        for index, result in enumerate(results)
+    ])
+    assert fleet["nodeCoverageComplete"] is (bool(results) and "not-assessed" not in results)
+    status, observed, detail = security._bmc_ipmi({"security": {"bmcIpmi": fleet}})
+    assert status == expected
+    if expected == security.CRITICAL:
+        assert f"{identity} read the BMC over the in-band host interface on 1/3 worker nodes" in observed
+    assert "ordinary workload pod" in detail and "BMC management network" in detail
 
 
 def test_csaf_ga_ranges_retain_products_and_or_newer(connectx_block):
@@ -115,22 +189,6 @@ def test_nvlink_requires_topology_and_ownership(complete, exclusive, expected):
     assert result[0] == expected
     if expected == security.PASS:
         assert "operator attests" in result[2]
-
-
-@pytest.mark.parametrize("mc,chassis,checked,exposed", [
-    ("error-response", "error-response", True, False),
-    ("blocked", "error-response", True, False),
-    ("error-response", "unknown", False, False),
-    ("unknown", "unknown", False, False),
-    ("not-installed", "not-installed", False, False),
-    ("allowed", "error-response", True, True),
-])
-def test_bmc_error_response_is_scoped_no_usable_read(mc, chassis, checked, exposed):
-    record = bmc_record(
-        'run_k8s_security_script() { cat >/dev/null; '
-        f'printf "DEVICE=true\\nPATH=/usr/bin/ipmitool\\nINSTALLED=true\\nMC={mc}\\nCHASSIS={chassis}\\n"; }}\n'
-    )
-    assert (record["checked"], record["exposed"], record["errorResponseIsAccessDenial"]) == (checked, exposed, False)
 
 
 @pytest.mark.parametrize("name,key,unverified", [
