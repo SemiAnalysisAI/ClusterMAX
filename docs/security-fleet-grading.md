@@ -137,25 +137,28 @@ Each host has one `result`, and the fleet takes the worst result of its hosts:
 | `result` | Condition | Grade |
 |---|---|---|
 | `read-allowed` | A command returned BMC data to an identity. Host root through sudo or a privileged pod counts. | `CRITICAL` |
-| `no-data-returned` | A root identity ran both commands, and each identity that ran them got `blocked` or `error-response` for both. | `PASS` when no host is `not-assessed` |
+| `no-data-returned` | A host root identity ran both commands, and each identity that ran them got `blocked` or `error-response` for both. Root inside a container is not host root. | `PASS` when no host is `not-assessed` |
 | `no-in-band-interface` | No IPMI device node exists, `ipmi_devintf` and one of `ipmi_si` and `ipmi_ssif` are present, and the kernel registered no interface. The host has no in-band path to the BMC. | `PASS` when no host is `not-assessed` |
 | `not-assessed` | No evidence from host root. See the reasons below. | `WARNING` |
-| `not-applicable` | The target is a virtual machine or a container and no IPMI device node is visible in it. | `NOT_APPLICABLE` when this is the result of each host |
+| `not-applicable` | No IPMI device node is visible, and the target is a virtual machine or a standalone container. | `NOT_APPLICABLE` when this is the result of each host |
 
 A host is `not-assessed` for one of these reasons (`reason`):
 
-- `host-root-not-tested`: an unprivileged identity ran the commands and got no BMC data, and no root identity ran them.
-- `ipmi-drivers-not-present`: no device node exists and the kernel IPMI drivers are not present. The audit does not load kernel modules.
+- `host-root-not-tested`: an unprivileged identity, or root inside a container, ran the commands and got no BMC data, and host root did not run them.
+- `ipmi-drivers-not-present`: no device node is visible, and the kernel does not have `ipmi_devintf` with `ipmi_si` or `ipmi_ssif`. The audit does not load kernel modules.
 - `no-ipmi-device-node`: the kernel registered an interface, but no device node exists.
+- `no-ipmi-device-in-container`: the kernel registered an interface, and the container that the probe ran in has no device node.
 - `ipmitool-not-installed`: a device node exists and `ipmitool` is not installed, so no command was sent. The audit has no other tool that sends an IPMI command.
 - `command-timeout` and `unrecognized-command-error`.
 - The probe did not run on the node (`error`).
+
+A cluster node can run inside a container, for example a Slurm compute node that runs as a pod on a bare-metal host. The probe marks such a node (`target: container`, from `/.dockerenv`, `/run/.containerenv`, or the cgroup of process 1) and names its identities "inside a container". The `/dev` of the container is its own, so a missing device node there says nothing about the host, and the node is not `not-applicable`. `/sys/module` and `/sys/class/ipmi` show the host kernel, so `no-in-band-interface` stays valid. A read from inside the container is `read-allowed`. On a virtual machine (`systemd-detect-virt --vm`, or the hypervisor CPU flag) the result is `not-applicable`. The Kubernetes probe runs in the host root with the host process tree, so it does not see itself as a container.
 
 A result of `not-assessed` is not a pass. The record keeps the device node and driver facts so that a reader can see that `/dev/ipmi0` exists on a host where no command was sent.
 
 Kubernetes and Slurm write a fleet record: `harness`, `accessMode`, `accessPaths`, `nodesTotal`, `nodesChecked`, `nodeCoverageComplete`, `exposedNodes`, `noDataNodes`, `noInterfaceNodes`, `notApplicableNodes`, `unassessedNodes`, `identities`, and `hosts`. `identities` has one entry for each probe identity with the nodes where that identity read the BMC (`readNodes`), was blocked (`blockedNodes`), got a `0xff` error (`errorResponseNodes`), got no conclusive outcome (`inconclusiveNodes`), or did not run the commands (`notRunNodes`). The finding and the console take the node counts of each identity from this list, so a read through sudo is not reported as a read by the audit user. On Slurm, `notTested` contains `other-compute-nodes` only while the probe did not run on a GPU compute node.
 
-The older keys stay in the record. `exposed` is `true` for `read-allowed`, `"unknown"` for `not-assessed`, and `false` for the other results. `userAccess` and `mcInfoAccess` are the `mc info` outcome of the probe identity, which can be root, and `sudoAccess` is the `chassis status` outcome through sudo. On Kubernetes the top-level `userAccess`, `sudoAccess`, `ipmitoolInstalled`, and `ipmitoolPath` describe the sampled node only, and `sampledNode` names that node and its probe identity.
+The older keys stay in the record. `exposed` is `true` for `read-allowed`, `"unknown"` for `not-assessed`, and `false` for the other results. The fleet record applies the same rule to the fleet `result`. `userAccess` and `mcInfoAccess` are the `mc info` outcome of the probe identity, which can be root, and `sudoAccess` is the `chassis status` outcome through sudo. On Kubernetes the top-level `userAccess`, `sudoAccess`, `ipmitoolInstalled`, and `ipmitoolPath` describe the sampled node only, and `sampledNode` names that node and its probe identity.
 
 An artifact that has no `result` field still grades. Its collector recorded each failed command as `blocked`, also a timeout and an absent device. A read in such an artifact is `CRITICAL`, and each other record is `not-assessed`.
 

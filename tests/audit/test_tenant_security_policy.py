@@ -137,6 +137,23 @@ def test_bmc_absent_ipmitool_passes_only_when_the_kernel_registered_no_interface
                           "characterDevice": True}
 
 
+@pytest.mark.parametrize("ipmitool,layout,guest,result,reason,expected", [
+    (None, {"drivers": DRIVERS[:1]}, "false", "not-assessed", "ipmi-drivers-not-present", security.WARNING),
+    (None, {"drivers": DRIVERS}, "false", "no-in-band-interface", "kernel-registered-no-interface", security.PASS),
+    (None, {"drivers": DRIVERS, "interfaces": 1}, "false", "not-assessed", "no-ipmi-device-in-container", security.WARNING),
+    (f"echo '{REFUSED}'; exit 1", {"device": "/dev/null"}, "false", "not-assessed", "host-root-not-tested", security.WARNING),
+    ("echo 'Device ID : 32'", {"device": "/dev/null"}, "false", "read-allowed", None, security.CRITICAL),
+    (None, {}, "true", "not-applicable", "no-ipmi-device-in-guest", security.NOT_APPLICABLE),
+])
+def test_bmc_cluster_node_in_a_container_is_assessed_and_its_root_is_not_host_root(
+    ipmitool, layout, guest, result, reason, expected, tmp_path,
+):
+    record = bmc_probe(ipmitool, "slurm", bmc_root(tmp_path, container=True, **layout), guest=guest)
+    assert (record["target"], record["result"], record.get("reason")) == ("container", result, reason)
+    assert record["probes"][0]["identity"] == "fixture-user (uid 0) running the audit inside a container"
+    assert bmc_grade(record) == expected
+
+
 def bmc_node(node, result, harness="k8s", sudo=""):
     """Build the record of one fleet node from probe facts that give `result`."""
     if result == "not-assessed":
@@ -154,16 +171,17 @@ def bmc_node(node, result, harness="k8s", sudo=""):
     return bmc_ipmi.record(facts, harness, node)
 
 
-@pytest.mark.parametrize("results,expected", [
-    (("read-allowed", "no-data-returned", "not-assessed"), security.CRITICAL),
-    (("no-data-returned", "not-applicable"), security.PASS),
-    (("no-data-returned", "not-assessed"), security.WARNING),
-    (("not-applicable",), security.NOT_APPLICABLE),
-    ((), security.WARNING),
+@pytest.mark.parametrize("results,exposed,expected", [
+    (("read-allowed", "no-data-returned", "not-assessed"), True, security.CRITICAL),
+    (("no-data-returned", "not-applicable"), False, security.PASS),
+    (("no-data-returned", "not-assessed"), "unknown", security.WARNING),
+    (("not-applicable",), False, security.NOT_APPLICABLE),
+    ((), "unknown", security.WARNING),
 ])
-def test_bmc_fleet_fails_on_any_read_and_warns_on_a_node_that_was_not_assessed(results, expected):
+def test_bmc_fleet_fails_on_any_read_and_warns_on_a_node_that_was_not_assessed(results, exposed, expected):
     fleet = bmc_ipmi.fleet([bmc_node(f"node-{index}", result) for index, result in enumerate(results)])
     assert fleet["nodeCoverageComplete"] is (bool(results) and "not-assessed" not in results)
+    assert fleet["exposed"] == exposed and type(fleet["exposed"]) is type(exposed)
     status, observed, detail = security._bmc_ipmi({"security": {"bmcIpmi": fleet}})
     assert status == expected
     if expected == security.CRITICAL:

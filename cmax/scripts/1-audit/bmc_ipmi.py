@@ -58,8 +58,12 @@ REASONS = {
         "so the host has no in-band path to the BMC"
     ),
     "ipmi-drivers-not-present": (
-        "no IPMI device node exists and the kernel IPMI drivers are not present; "
-        "the audit does not load kernel modules"
+        "no IPMI device node is visible, and the kernel does not have ipmi_devintf with "
+        "ipmi_si or ipmi_ssif; the audit does not load kernel modules"
+    ),
+    "no-ipmi-device-in-container": (
+        "the container has no IPMI device node, so the probe could not test the in-band "
+        "path of the host"
     ),
     "no-ipmi-device-node": "no IPMI device node exists, so no IPMI command reached the BMC",
     "no-ipmi-device-in-guest": "no IPMI device node is visible in this virtual machine or container",
@@ -130,18 +134,21 @@ def _devices(raw: str) -> list[dict[str, Any]]:
     return devices
 
 
-def _identity(access_path: str, uid: Any, user: str) -> str:
-    if access_path == "sudo":
-        return "root through sudo -n"
+def _identity(access_path: str, uid: Any, user: str, in_container: bool) -> str:
     name = f"{user} (uid {uid})"
     if access_path == "privileged-host-root-pod":
         return f"{name} in a privileged host-root pod"
-    # The account that runs the audit can be root, so the label does not say "user" for uid 0.
-    return f"{name} running the audit" if uid == 0 else f"audit user {name}"
+    if access_path == "sudo":
+        label = "root through sudo -n"
+    else:
+        # The account that runs the audit can be root, so the label does not say "user" for uid 0.
+        label = f"{name} running the audit" if uid == 0 else f"audit user {name}"
+    return f"{label} inside a container" if in_container else label
 
 
 def _probe(
     access_path: str, uid: Any, user: str, prefix: str, tokens: list[str], reason: str,
+    in_container: bool,
 ) -> dict[str, Any]:
     """Build one identity. A token is OUTCOME or OUTCOME:REASON; `reason` explains a bare not-run."""
     commands = []
@@ -163,7 +170,7 @@ def _probe(
     else:
         result = "inconclusive"
     probe = {
-        "identity": _identity(access_path, uid, user), "accessPath": access_path,
+        "identity": _identity(access_path, uid, user, in_container), "accessPath": access_path,
         "uid": uid, "user": user, "result": result, "commands": commands,
     }
     if result == "not-run":
@@ -172,8 +179,8 @@ def _probe(
 
 
 def _assess(
-    probes: list[dict[str, Any]], target: str, device_present: bool, drivers_present: bool,
-    no_interface: bool, missing_tool: str,
+    probes: list[dict[str, Any]], *, not_applicable: bool, in_container: bool,
+    device_present: bool, drivers_present: bool, no_interface: bool, missing_tool: str,
 ) -> tuple[str, str, str]:
     """Return the host result with the reason code and the detail text for it."""
     outcomes = [command["outcome"] for probe in probes for command in probe["commands"]]
@@ -181,24 +188,33 @@ def _assess(
     no_data = bool(ran) and all(probe["result"] in NO_DATA for probe in ran)
     if "allowed" in outcomes:
         return "read-allowed", "", ""
-    if target in {"virtual-machine", "container"} and not device_present:
+    if not_applicable:
         return "not-applicable", "no-ipmi-device-in-guest", ""
     if no_interface:
         return "no-in-band-interface", "kernel-registered-no-interface", ""
-    if no_data and any(probe["uid"] == 0 for probe in ran):
-        # A pass needs host root: the BMC must refuse root, and an unprivileged block does not show that.
+    # A pass needs host root: the BMC must refuse root. An unprivileged block does not show that,
+    # and root in a container is not host root.
+    if no_data and not in_container and any(probe["uid"] == 0 for probe in ran):
         return "no-data-returned", "", ""
     if no_data:
         detail = "; ".join(f"{probe['identity']} {NO_DATA[probe['result']]}" for probe in ran)
-        why = probes[-1].get("detail", "no root identity ran")
+        why = "root in a container is not host root" if in_container else probes[-1].get(
+            "detail", "no root identity ran")
         return "not-assessed", "host-root-not-tested", (
             f"{detail}, and host root did not run the commands ({why})"
         )
+    if not device_present and not drivers_present:
+        return "not-assessed", "ipmi-drivers-not-present", ""
     if not device_present:
-        return "not-assessed", "no-ipmi-device-node" if drivers_present else "ipmi-drivers-not-present", ""
+        return "not-assessed", "no-ipmi-device-in-container" if in_container else "no-ipmi-device-node", ""
     if missing_tool:
         return "not-assessed", missing_tool, ""
     return "not-assessed", "command-timeout" if "timeout" in outcomes else "unrecognized-command-error", ""
+
+
+def _exposed(result: str) -> Any:
+    """The older `exposed` key: true for a read, and false only when the result shows no read."""
+    return True if result == "read-allowed" else "unknown" if result == "not-assessed" else False
 
 
 def record(
@@ -220,29 +236,35 @@ def record(
     interfaces_text = facts.get("WORKER_IPMI_KERNEL_INTERFACES", "")
     interfaces: Any = int(interfaces_text) if interfaces_text.isdigit() else "unknown"
     guest = facts.get("WORKER_VIRT_GUEST", "unknown")
-    if facts.get("WORKER_IPMI_CONTAINER") == "true":
+    in_container = facts.get("WORKER_IPMI_CONTAINER") == "true"
+    if in_container:
         target = "container"
     else:
         target = {"true": "virtual-machine", "false": "bare-metal"}.get(guest, "unknown")
+    # A standalone container is the audited target. A cluster node that runs in a container
+    # on bare metal still has a BMC, and the /dev of the container does not show the host.
+    guest_target = guest == "true" or (in_container and harness == "standalone")
 
     missing_tool = "" if tool else "ipmitool-not-installed"
     probes = [_probe(
         "privileged-host-root-pod" if harness == "k8s" else "audit-account",
         uid, facts.get("WORKER_IPMI_PROBE_USER", "unknown"), "",
         [facts["WORKER_IPMI_MC_INFO"], facts.get("WORKER_IPMI_CHASSIS_STATUS", "unknown")],
-        missing_tool,
+        missing_tool, in_container,
     )]
     if facts.get("WORKER_IPMI_SUDO", "not-needed") != "not-needed":
         probes.append(_probe(
             "sudo", 0, "root", "sudo -n ",
             [facts.get("WORKER_IPMI_SUDO_MC_INFO", "unknown"),
              facts.get("WORKER_IPMI_SUDO_CHASSIS_STATUS", "unknown")],
-            missing_tool or "no-passwordless-sudo",
+            missing_tool or "no-passwordless-sudo", in_container,
         ))
 
     no_interface = not device_present and drivers_present and interfaces == 0
     result, reason, detail = _assess(
-        probes, target, device_present, drivers_present, no_interface, missing_tool,
+        probes, not_applicable=guest_target and not device_present, in_container=in_container,
+        device_present=device_present, drivers_present=drivers_present,
+        no_interface=no_interface, missing_tool=missing_tool,
     )
 
     host: dict[str, Any] = {"node": node} if node else {}
@@ -264,7 +286,7 @@ def record(
         sudoAccess=facts.get("WORKER_IPMI_SUDO_ACCESS", "unknown"),
         assessmentScope="local-read-commands",
         errorResponseIsAccessDenial=False,
-        exposed=True if result == "read-allowed" else "unknown" if result == "not-assessed" else False,
+        exposed=_exposed(result),
     )
     if reason:
         host.update(reason=reason, detail=detail or REASONS[reason])
@@ -309,9 +331,10 @@ def fleet(hosts: list[Any], harness: str = "k8s") -> dict[str, Any]:
     not_tested = list(spec["notTested"])
     if harness == "slurm" and any("probes" not in host for host in hosts):
         not_tested.insert(1, "other-compute-nodes")
+    worst = next((name for name in RESULTS if nodes[name]), "not-assessed")
     summary = {
-        "exposed": bool(nodes["read-allowed"]),
-        "result": next((result for result in RESULTS if nodes[result]), "not-assessed"),
+        "exposed": _exposed(worst),
+        "result": worst,
         "harness": harness,
         "accessMode": spec["accessMode"],
         "accessPaths": list(dict.fromkeys(item["accessPath"] for item in identities))
