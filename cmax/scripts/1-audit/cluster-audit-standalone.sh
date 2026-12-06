@@ -2075,47 +2075,9 @@ for tool in "${ESSENTIAL_TOOLS[@]}"; do
 done
 ESSENTIAL_TOOLS_JSON="{$(IFS=,; echo "${TOOLS_JSON_ENTRIES[*]}")}"
 
-print_section "BMC / IPMI Exposure (compute node)"
-IPMITOOL_INSTALLED="false"
-IPMI_USER_ACCESS="${WORKER_IPMI_USER_ACCESS:-untested}"
-IPMI_SUDO_ACCESS="${WORKER_IPMI_SUDO_ACCESS:-untested}"
-IPMI_EXPOSED="false"
-if [[ -n "${WORKER_IPMITOOL_PATH:-}" ]]; then
-    IPMITOOL_INSTALLED="true"
-    print_info "ipmitool: ${WORKER_IPMITOOL_PATH}"
-else
-    print_detail "ipmitool: not installed on sampled compute node"
-fi
-case "$IPMI_USER_ACCESS" in
-    allowed)
-        IPMI_EXPOSED="true"
-        print_error "ipmitool mc info: accessible without sudo"
-        ;;
-    blocked)
-        print_info "ipmitool mc info: blocked for tenant user"
-        ;;
-    not-installed)
-        print_detail "ipmitool user check: skipped (not installed)"
-        ;;
-    *)
-        print_warn "ipmitool user check: ${IPMI_USER_ACCESS}"
-        ;;
-esac
-case "$IPMI_SUDO_ACCESS" in
-    allowed)
-        IPMI_EXPOSED="true"
-        print_error "sudo ipmitool chassis status: accessible"
-        ;;
-    blocked)
-        print_info "sudo ipmitool chassis status: blocked"
-        ;;
-    no-passwordless-sudo|not-installed)
-        print_detail "sudo ipmitool check: ${IPMI_SUDO_ACCESS}"
-        ;;
-    *)
-        print_warn "sudo ipmitool check: ${IPMI_SUDO_ACCESS}"
-        ;;
-esac
+print_section "BMC and IPMI in-band access"
+build_host_bmc_ipmi standalone
+print_bmc_ipmi lines "$BMC_IPMI_JSON"
 
 print_section "Sudo Access"
 SUDO_AVAILABLE="false"

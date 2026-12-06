@@ -427,16 +427,19 @@ class AuditCommonTests(unittest.TestCase):
 
     def test_bmc_ipmi_summary_retains_per_node_coverage(self) -> None:
         function = bashtest.extract_function(
-            self.K8S_SCRIPT, "summarize_bmc_ipmi_nodes"
+            self.K8S_SCRIPT.with_name("security-fleet.sh"), "bmc_ipmi_json"
         )
         hosts = [
-            {"node": "gpu-1", "checked": True, "exposed": True},
-            {"node": "gpu-2", "checked": True, "exposed": False},
-            {"node": "cpu-1", "checked": False, "exposed": "unknown"},
+            {"node": "gpu-1", "result": "read-allowed"},
+            {"node": "gpu-2", "result": "no-data-returned"},
+            {"node": "cpu-1", "result": "not-assessed"},
         ]
         run = bashtest.run_bash(
-            function + 'printf "%s" "$BMC_HOSTS" | summarize_bmc_ipmi_nodes',
-            env={"BMC_HOSTS": "\n".join(json.dumps(host) for host in hosts)},
+            function + 'printf "%s" "$BMC_HOSTS" | bmc_ipmi_json fleet --harness k8s',
+            env={
+                "BMC_HOSTS": "\n".join(json.dumps(host) for host in hosts),
+                "WORKLOAD_DIR": str(self.K8S_SCRIPT.parent),
+            },
         )
 
         self.assertEqual(run.returncode, 0, run.stderr)
@@ -446,6 +449,7 @@ class AuditCommonTests(unittest.TestCase):
         self.assertEqual(summary["nodesChecked"], 2)
         self.assertFalse(summary["nodeCoverageComplete"])
         self.assertEqual(summary["exposedNodes"], ["gpu-1"])
+        self.assertEqual(summary["noDataNodes"], ["gpu-2"])
         self.assertEqual(summary["unassessedNodes"], ["cpu-1"])
         self.assertFalse(summary["ordinaryPodExposureTested"])
 

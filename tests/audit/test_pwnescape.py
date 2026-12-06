@@ -631,10 +631,11 @@ def run_k8s_fleet(nodes, bad_kernel_node=""):
     functions = "\n".join(
         bashtest.extract_function(SECURITY_SCRIPT, name)
         for name in (*FLEET_HELPERS, "k8s_pwnescape_record_for_current_pod",
-                     "k8s_node_role", "k8s_bmc_unchecked_record", "collect_k8s_host_fleet")
+                     "k8s_node_role", "bmc_ipmi_json", "print_bmc_ipmi",
+                     "k8s_bmc_unchecked_record", "collect_k8s_host_fleet")
     )
     script = (
-        'print_info() { :; }\ncleanup_k8s_security_pod() { :; }\n'
+        'print_info() { :; }\nprint_warn() { :; }\ncleanup_k8s_security_pod() { :; }\n'
         'create_k8s_security_pod() { K8S_SECURITY_NODE="$1"; [[ "$1" != broken ]]; }\n'
         'k8s_bmc_record_for_current_pod() { printf \'{"node":"%s","checked":true,"exposed":false}\' "$1"; }\n'
         'run_k8s_security_script() {\n  cat >/dev/null\n'

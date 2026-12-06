@@ -22,6 +22,7 @@ HOST_TOOLS = frozenset({
     "nvidia-container-runtime", "nvidia-container-toolkit", "dcgmi",
     "nv-hostengine", "rocm-smi", "amd-smi", "rocminfo",
     "ibstat", "ibstatus", "ibv_devinfo", "ibv_devices", "mlxlink", "mst",
+    "ipmitool",
 })
 
 HOST_ENV_PREFIXES = ("SLURM_", "SLURMD_", "KUBERNETES_")
