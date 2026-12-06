@@ -1757,13 +1757,7 @@ ${security_advisory_json}
       "guestIommuGroupCount": ${WORKER_IOMMU_GROUPS:-0},
       "hostVerificationRequired": true
     },
-    "bmcIpmi": {
-      "ipmitoolInstalled": ${IPMITOOL_INSTALLED},
-      "ipmitoolPath": "${WORKER_IPMITOOL_PATH:-none}",
-      "userAccess": "${IPMI_USER_ACCESS}",
-      "sudoAccess": "${IPMI_SUDO_ACCESS}",
-      "exposed": ${IPMI_EXPOSED}
-    }
+    "bmcIpmi": ${BMC_IPMI_JSON:-null}
   },
   "healthChecks": {
     "programConfigured": ${HEALTH_CHECK_CONFIGURED},

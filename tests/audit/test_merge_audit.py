@@ -634,6 +634,30 @@ def test_merged_values_match_the_schema(harness: str) -> None:
     assert errors(values(harness)) == []
 
 
+def test_bmc_fold_names_the_sampled_identity_and_matches_the_schema() -> None:
+    facts = {
+        "WORKER_HOSTNAME": "gpu-1", "WORKER_IPMITOOL_PATH": "/usr/bin/ipmitool",
+        "WORKER_IPMI_PROBE_UID": "0", "WORKER_IPMI_PROBE_USER": "root",
+        "WORKER_IPMI_MC_INFO": "allowed", "WORKER_IPMI_CHASSIS_STATUS": "blocked",
+        "WORKER_IPMI_USER_ACCESS": "allowed", "WORKER_IPMI_SUDO_ACCESS": "not-run",
+    }
+    alone = values("k8s", hostCheck=facts)
+    record = alone["audit_data"]["security"]["bmcIpmi"]
+    assert (record["result"], record["probes"][0]["accessPath"]) == ("read-allowed", "privileged-host-root-pod")
+    assert errors(alone) == []
+
+    fleet = merge_audit.bmc_ipmi.fleet([record])
+    merged = values("k8s", hostCheck=facts, security={"bmcIpmi": fleet})
+    beside = merged["audit_data"]["security"]["bmcIpmi"]
+    assert beside["sampledNode"] == {
+        "node": "gpu-1", "accessPath": "privileged-host-root-pod", "uid": 0, "user": "root",
+    }
+    assert (beside["userAccess"], beside["nodesTotal"], "probes" in beside) == ("allowed", 1, False)
+    assert errors(merged) == []
+    beside["hosts"][0]["probes"][0]["commands"][0]["outcome"] = "maybe"
+    assert errors(merged)
+
+
 @pytest.mark.parametrize(
     ("field", "value"),
     [("nodes", -1), ("total_cpus", 1.5), ("gpus_per_node", "8"), ("audited_at", ""), ("orchestrator", "nomad")],
