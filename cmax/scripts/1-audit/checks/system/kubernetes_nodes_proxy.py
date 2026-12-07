@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inventory non-bootstrap ClusterRoleBindings that grant GET on core `nodes/proxy` (Kubernetes only, read-only, fails closed)."""
+"""Inventory ClusterRoleBinding subjects that have GET permission on core nodes/proxy."""
 
 from __future__ import annotations
 
@@ -17,10 +17,17 @@ BOOTSTRAP_LABEL = "kubernetes.io/bootstrapping"
 BOOTSTRAP_LABEL_VALUE = "rbac-defaults"
 
 
-def is_bootstrap_binding(binding: dict[str, Any]) -> bool:
-    """Return True for a stock Kubernetes bootstrap ClusterRoleBinding."""
-    labels = binding["metadata"].get("labels")
-    return isinstance(labels, dict) and labels.get(BOOTSTRAP_LABEL) == BOOTSTRAP_LABEL_VALUE
+def is_default_admin_grant(binding: dict[str, Any], subject: dict[str, Any]) -> bool:
+    metadata = binding["metadata"]
+    labels = metadata.get("labels")
+    return (
+        isinstance(labels, dict)
+        and labels.get(BOOTSTRAP_LABEL) == BOOTSTRAP_LABEL_VALUE
+        and metadata["name"] == binding["roleRef"]["name"] == "cluster-admin"
+        and subject.get("kind") == "Group"
+        and subject.get("name") == "system:masters"
+        and not subject.get("namespace")
+    )
 
 
 def read_kubectl(resource: str) -> list[dict[str, Any]]:
@@ -116,8 +123,6 @@ def collect() -> dict[str, Any]:
         bindings = []
 
     for binding in bindings:
-        if is_bootstrap_binding(binding):
-            continue
         role_ref = binding.get("roleRef")
         if not isinstance(role_ref, dict) or role_ref.get("kind") != "ClusterRole":
             continue
@@ -136,7 +141,7 @@ def collect() -> dict[str, Any]:
             continue
         binding_name = binding["metadata"]["name"]
         for subject in subjects:
-            if not isinstance(subject, dict):
+            if not isinstance(subject, dict) or is_default_admin_grant(binding, subject):
                 continue
             kind = subject.get("kind")
             name = subject.get("name")
@@ -187,7 +192,7 @@ def collect() -> dict[str, Any]:
     elif errors:
         message = "The nodes/proxy RBAC inventory could not complete."
     else:
-        message = "No ClusterRoleBinding grants GET on the core nodes/proxy resource."
+        message = "The inventory found no nodes/proxy GET grant outside the default administrator grant."
     return {
         "kubernetes_nodes_proxy": {
             "status": status,

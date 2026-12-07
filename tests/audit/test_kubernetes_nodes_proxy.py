@@ -115,7 +115,7 @@ class KubernetesNodesProxyTests(unittest.TestCase):
                 self.assertEqual(result["errors"], [])
                 self.assertEqual(result["grants"], expected)
 
-    def test_custom_binding_to_stock_role_is_reported(self) -> None:
+    def test_only_the_default_admin_subject_is_exempt(self) -> None:
         stock_label = {"kubernetes.io/bootstrapping": "rbac-defaults"}
         result = run_collector(
             inventory(
@@ -123,13 +123,21 @@ class KubernetesNodesProxyTests(unittest.TestCase):
                 role("support", [{"apiGroups": ["*"], "resources": ["*"], "verbs": ["get"]}]),
             ),
             inventory(
-                binding("cluster-admin", "cluster-admin", [{"kind": "Group", "name": "system:masters"}], labels=stock_label),
+                binding("cluster-admin", "cluster-admin", [
+                    {"kind": "Group", "name": "system:masters"},
+                    {"kind": "User", "name": "alice"},
+                ], labels=stock_label),
                 binding("tenant-cluster-admin", "cluster-admin", [{"kind": "User", "name": "alice"}]),
                 binding("support-binding", "support", [{"kind": "Group", "name": "provider:support"}]),
             ),
         )
         self.assertEqual(result["status"], "fail")
         self.assertEqual(result["grants"], [
+            {
+                "role": "cluster-admin", "binding": "cluster-admin",
+                "subject": {"kind": "User", "namespace": "", "name": "alice"},
+                "resourceNames": [],
+            },
             {
                 "role": "support", "binding": "support-binding",
                 "subject": {"kind": "Group", "namespace": "", "name": "provider:support"},
