@@ -330,7 +330,7 @@ class RuncLadderPolicyTests(unittest.TestCase):
 
     def test_ladder_boundary_and_epoch_handling(self) -> None:
         top_major, top_minor = self.branches[-1]
-        self.assertEqual(security.runc_verdict(f"{top_major}.{top_minor + 1}.0").status, "pass")
+        self.assertEqual(security.runc_verdict(f"{top_major}.{top_minor + 1}.0").status, "unknown")
 
         bot_major, bot_minor = self.branches[0]
         below = security.runc_verdict(f"{bot_major}.{bot_minor - 1}.15")
@@ -523,8 +523,7 @@ class ContainerdLadderPolicyTests(unittest.TestCase):
     def test_a_branch_above_the_ladder(self) -> None:
         with pinned_containerd_table():
             clear = security.containerd_verdict("2.3.0")
-        self.assertEqual(clear.status, "pass")
-        self.assertIn("postdates every branch", clear.detail)
+        self.assertEqual(clear.status, "unknown")
         ranges = dict(CONTAINERD_BLOCK["advisoryRanges"])
         ranges["GHSA-dddd-dddd-dddd"] = [{"introduced": "2.3.0-beta.0", "lastAffected": "2.3.1"}]
         with pinned_containerd_table(advisoryRanges=ranges):
@@ -533,7 +532,21 @@ class ContainerdLadderPolicyTests(unittest.TestCase):
         self.assertEqual(held.status, "fail")
         self.assertEqual(held.minimum, "no fixed release")
         self.assertIn("GHSA-dddd-dddd-dddd (no fixed release)", held.detail)
-        self.assertEqual(later.status, "pass")
+        self.assertEqual(later.status, "unknown")
+
+    def test_grace_applies_only_to_minimum_failures(self) -> None:
+        ranges = {SHARED: [{"introduced": "0", "limit": "2.2.9"}, {"introduced": "2.2.10"}]}
+        with pinned_minimum_table(
+            runc=minimums.component("runc"), containerd={**CONTAINERD_BLOCK, "advisoryRanges": ranges}
+        ), mock.patch.object(
+            minimums, "active_grace_period", return_value={"active": True}
+        ):
+            for version, expected in (("2.2.8", "fail"), ("2.2.9", "pass"), ("2.2.10", "fail")):
+                result = security.evaluate(driver="unknown", nct="unknown", runc="1.2.8",
+                                           connectx_firmware=[], containerd=version)
+                self.assertEqual(result["runc"]["status"], "fail")
+                self.assertEqual(result["containerd"]["status"], expected)
+                self.assertEqual("gracePeriod" in result["containerd"], expected == "pass")
 
     def test_a_table_without_ranges_grades_the_branch_minimum_only(self) -> None:
         with pinned_containerd_table(advisoryRanges={}):

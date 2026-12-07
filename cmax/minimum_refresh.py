@@ -1845,11 +1845,15 @@ def osv_ladder(
                 if entry.get("type") not in ("SEMVER", "ECOSYSTEM"):
                     continue
                 introduced = first_release
-                for event in entry.get("events", []):
+                events = entry.get("events", [])
+                for event in events:
                     if event.get("introduced"):
                         introduced = str(event["introduced"])
                         if introduced == "0":
                             introduced = first_release
+                        continue
+                    if event.get("limit"):
+                        ranges.append({"introduced": introduced, "limit": str(event["limit"])})
                         continue
                     last_affected = event.get("last_affected")
                     if last_affected:
@@ -1869,6 +1873,8 @@ def osv_ladder(
                     previous = ladder.get(key)
                     if previous is None or version_key(fixed) > version_key(previous):
                         ladder[key] = fixed
+                if events and events[-1].get("introduced"):
+                    ranges.append({"introduced": introduced})
         if ranges:
             advisory_ranges[vuln_id] = ranges
     minimum_sources: dict[str, str] = {}
