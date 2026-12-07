@@ -1556,18 +1556,121 @@ fi
 _rocm_groups=$(id -nG 2>/dev/null | tr ' ' '\n' | grep -xE 'render|video' | paste -sd, -)
 echo "WORKER_ROCM_PROFILING_GROUPS=${_rocm_groups:-none}"
 
-RVS_P=$(find_rocm_binary rvs || echo "")
-if [[ -n "$RVS_P" ]]; then
-    echo "WORKER_RVS_PATH=$RVS_P"
-    _rvs_ver=$("$RVS_P" --version 2>/dev/null | grep -m1 -oE '[0-9]+\.[0-9]+(\.[0-9]+)?')
-    echo "WORKER_RVS_VERSION=${_rvs_ver:-unknown}"
-    _rvs_conf=$(ls -d /opt/rocm*/share/rocm-validation-suite/conf 2>/dev/null | head -1)
-    echo "WORKER_RVS_CONF_DIR=${_rvs_conf:-none}"
-else
-    echo "WORKER_RVS_PATH="
-    echo "WORKER_RVS_VERSION=not-found"
-    echo "WORKER_RVS_CONF_DIR=none"
-fi
+amd_gpu_pci_present() {
+    local pci_root="${CLUSTERMAX_AUDIT_ROOT:-}/sys/bus/pci/devices" device vendor class
+    for device in "$pci_root"/*; do
+        [[ -r "$device/vendor" && -r "$device/class" ]] || continue
+        read -r vendor < "$device/vendor"
+        read -r class < "$device/class"
+        if [[ "$vendor" == "0x1002" && ( "$class" == 0x03* || "$class" == 0x1200* ) ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+rvs_level1_result() {
+    awk '
+    function finish() {
+        if (!kind) return
+        if (installed == "" || missing == "" || installed <= 0) incomplete=1
+        if (kind == "meta") {
+            if (total == "" || mismatch == "" || total <= 0) incomplete=1
+            if (total != "" && installed != "" && total != installed) failed=1
+            meta++
+        } else list++
+    }
+    {
+        gsub(/\033\[[0-9;]*m/, "")
+        line=tolower($0)
+        if (line ~ /(^|[^[:alnum:]_-])(error|failed)([^[:alnum:]_-]|$)|not installed|no dependencies present|no packages in the list/ ||
+            line ~ /\|[[:space:]]*fail[[:space:]]*\|/) failed=1
+        if (line ~ /meta package validation complete|packages install validation complete/) {
+            finish()
+            kind=(line ~ /meta package/) ? "meta" : "list"
+            installed=missing=total=mismatch=""
+        }
+        if (line ~ /^[[:space:]]*total packages validated[[:space:]]*:[[:space:]]*[0-9]+[[:space:]]*$/) {
+            if (total != "") incomplete=1
+            split(line, fields, ":"); total=fields[2]+0
+        }
+        if (line ~ /^[[:space:]]*installed packages[[:space:]]*:[[:space:]]*[0-9]+[[:space:]]*$/) {
+            if (installed != "") incomplete=1
+            split(line, fields, ":"); installed=fields[2]+0
+        }
+        if (line ~ /^[[:space:]]*missing packages[[:space:]]*:[[:space:]]*[0-9]+[[:space:]]*$/) {
+            split(line, fields, ":"); missing=fields[2]+0
+            if (missing) failed=1
+        }
+        if (line ~ /^[[:space:]]*version mismatch packages[[:space:]]*:[[:space:]]*[0-9]+[[:space:]]*$/) {
+            split(line, fields, ":"); mismatch=fields[2]+0
+            if (mismatch) failed=1
+        }
+        if (line ~ /\|[[:space:]]*metapackage-validation[[:space:]]*\|[[:space:]]*rcqt[[:space:]]*\|[[:space:]]*pass[[:space:]]*\|/) meta_pass=1
+        if (line ~ /\|[[:space:]]*packagelist-install-validation[[:space:]]*\|[[:space:]]*rcqt[[:space:]]*\|[[:space:]]*pass[[:space:]]*\|/) list_pass=1
+    }
+    END {
+        finish()
+        if (failed) print "fail"
+        else if (!incomplete && meta && list && meta_pass && list_pass) print "pass"
+        else print "inconclusive"
+    }'
+}
+
+collect_rvs_readiness() {
+    local rvs version="unknown" conf="none" status detail output="" rc="" help
+    rvs=$(find_rocm_binary rvs || true)
+    if [[ -n "$rvs" ]]; then
+        rvs=$(readlink -f "$rvs")
+        conf="${rvs%/*/*}/share/rocm-validation-suite/conf"
+        [[ -d "$conf" ]] || conf="${rvs%/*}/conf"
+        [[ -d "$conf" ]] || conf=none
+    fi
+    if ! amd_gpu_pci_present; then
+        status="not-applicable"; detail="No AMD GPU PCI device was detected."
+    elif [[ -z "$rvs" ]]; then
+        status="missing"; detail="RVS is not installed."
+        version="not-found"
+    elif ! command -v timeout >/dev/null 2>&1; then
+        status="unsupported"; detail="The timeout command is unavailable; RVS was not started."
+    else
+        version=$(timeout --kill-after=2s 5s "$rvs" --version 2>/dev/null \
+            | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | sed -n '1p') || version=unknown
+        rc=0
+        help=$(timeout --kill-after=2s 5s "$rvs" --help 2>&1) || rc=$?
+        if [[ "$rc" == 124 || "$rc" == 137 ]]; then
+            status="timeout"; detail="The RVS help probe timed out."; output="$help"
+        elif [[ "$rc" != 0 ]] || ! grep -qiE '^[[:space:]]*-r[[:space:]]+--run[[:space:]]+.*test level' <<< "$help"; then
+            status="unsupported"; detail="RVS does not advertise the level-based diagnostic interface."
+            output="$help"
+        else
+            rc=0
+            output=$(timeout --kill-after=5s 60s "$rvs" -r 1 2>&1) || rc=$?
+            if [[ "$rc" == 124 || "$rc" == 137 ]]; then
+                status="timeout"; detail="RVS level 1 exceeded the 60-second limit."
+            elif grep -qiE 'No test levels support|rvs_level_1\.conf.*(missing|not found)' <<< "$output"; then
+                status="unsupported"; detail="RVS has no level-1 configuration for this GPU."
+            elif [[ "$rc" != 0 ]]; then
+                status="fail"; detail="RVS level 1 returned a nonzero exit code."
+            else
+                status=$(printf '%s\n' "$output" | rvs_level1_result)
+                case "$status" in
+                    pass) detail="Both RCQT actions completed with installed packages and no missing or mismatched packages." ;;
+                    fail) detail="RVS reported a package validation failure or an execution error." ;;
+                    *) detail="RVS did not provide complete level-1 package-check evidence." ;;
+                esac
+            fi
+        fi
+    fi
+    echo "WORKER_RVS_PATH=$rvs"
+    echo "WORKER_RVS_VERSION=${version:-unknown}"
+    echo "WORKER_RVS_CONF_DIR=${conf:-none}"
+    echo "WORKER_RVS_DIAG_R1_DETAIL=$detail"
+    echo "WORKER_RVS_DIAG_R1_EXIT_CODE=$rc"
+    echo "WORKER_RVS_DIAG_R1_OUTPUT_B64=$(printf '%s' "$output" | tail -c 16384 | base64 | tr -d '\n')"
+    echo "WORKER_RVS_DIAG_R1=$status"
+}
+collect_rvs_readiness </dev/null
 
 TRANSFERBENCH_P=$(find_transferbench_binary || echo "")
 echo "WORKER_TRANSFERBENCH_PATH=${TRANSFERBENCH_P}"

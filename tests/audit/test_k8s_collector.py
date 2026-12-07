@@ -352,8 +352,9 @@ def test_driver_pod_and_host_root_fact_merge() -> None:
         ("WORKER_PERF_PATH=/opt/perf", "WORKER_PERF_PATH=", {"WORKER_PERF_PATH": ""}),
         (DRIVER_POD_OUT, "", dict(line.split("=", 1) for line in DRIVER_POD_OUT.splitlines())),
         ("WORKER_PERF_PATH=a=b", "WORKER_NCU_PATH=c=d", {"WORKER_PERF_PATH": "a=b", "WORKER_NCU_PATH": "c=d"}),
+        ("WORKER_RVS_DIAG_R1=missing", "WORKER_RVS_DIAG_R1=fail", {"WORKER_RVS_DIAG_R1": "fail"}),
     ],
-    ids=("host-empty-overrides", "no-host-output", "values-with-equals"),
+    ids=("host-empty-overrides", "no-host-output", "values-with-equals", "host-rvs"),
 )
 def test_host_root_merge_edge_cases(driver_out: str, host_out: str, expected: dict[str, str]) -> None:
     assert merge(driver_out, host_out) == expected

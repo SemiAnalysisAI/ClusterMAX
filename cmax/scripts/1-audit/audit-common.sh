@@ -814,6 +814,38 @@ amd_gpu_check_present() {
     [[ -n "$gpu_model" && "$gpu_model" != "unknown" ]]
 }
 
+report_rvs_readiness() {
+    local status detail
+    read -r status detail < <(build_rvs_json summary)
+    case "$status" in
+        pass) print_info "RVS level 1: pass (software package checks only)" ;;
+        fail) print_error "RVS level 1: fail. $detail" ;;
+        not-applicable) print_detail "RVS level 1: skipped (no AMD GPU detected)" ;;
+        *) print_warn "RVS level 1: $status. $detail" ;;
+    esac
+}
+
+build_rvs_json() {
+    python3 -c '
+import base64, json, sys
+path, version, conf, status, detail, code, encoded, mode = sys.argv[1:]
+try:
+    output = base64.b64decode(encoded + "=" * (-len(encoded) % 4), validate=True).decode("utf-8", "replace")
+except ValueError:
+    output = ""
+if status == "pass" and (not output or code != "0" or not path):
+    status, detail = "inconclusive", "The worker record is incomplete."
+if mode == "summary":
+    print(status, detail)
+    sys.exit()
+print(json.dumps(dict(installed=bool(path), path=path or "none", version=version,
+                      confDir=conf, diagR1=status, detail=detail,
+                      exitCode=int(code) if code.isdecimal() else None, output=output)))
+' "${WORKER_RVS_PATH:-}" "${WORKER_RVS_VERSION:-unknown}" "${WORKER_RVS_CONF_DIR:-none}" \
+        "${WORKER_RVS_DIAG_R1:-untested}" "${WORKER_RVS_DIAG_R1_DETAIL:-No worker result is available.}" \
+        "${WORKER_RVS_DIAG_R1_EXIT_CODE:-}" "${WORKER_RVS_DIAG_R1_OUTPUT_B64:-}" "${1:-json}"
+}
+
 rocm_counter_access_state() {
     local kfd_access="${1:-unknown}"
     local render_access="${2:-unknown}"
@@ -1526,12 +1558,7 @@ build_audit_json() {
         "renderNodeAccess": "${WORKER_ROCM_RENDER_ACCESS:-unknown}",
         "profilingGroups": "${WORKER_ROCM_PROFILING_GROUPS:-none}"
       },
-      "rvs": {
-        "installed": ${RVS_INSTALLED:-false},
-        "path": "${WORKER_RVS_PATH:-none}",
-        "version": "${WORKER_RVS_VERSION:-unknown}",
-        "confDir": "${WORKER_RVS_CONF_DIR:-none}"
-      },
+      "rvs": $(build_rvs_json),
       "transferBench": {
         "installed": ${TRANSFERBENCH_INSTALLED:-false},
         "path": "${WORKER_TRANSFERBENCH_PATH:-none}"

@@ -94,6 +94,15 @@
     "audit_data": {
       "type": "object",
       "properties": {
+        "gpus": {
+          "properties": {
+            "amd": {
+              "properties": {
+                "rvs": { "$ref": "#/definitions/rvsReadiness" }
+              }
+            }
+          }
+        },
         "k8s_scheduling": {
           "$ref": "#/definitions/k8sScheduling"
         },
@@ -129,6 +138,21 @@
     }
   },
   "definitions": {
+    "rvsReadiness": {
+      "type": "object",
+      "required": ["installed", "path", "version", "confDir"],
+      "dependencies": { "diagR1": ["detail", "exitCode", "output"] },
+      "properties": {
+        "installed": { "type": "boolean" },
+        "path": { "type": "string" },
+        "version": { "type": "string" },
+        "confDir": { "type": "string" },
+        "diagR1": { "enum": ["pass", "fail", "missing", "unsupported", "timeout", "inconclusive", "not-applicable", "untested"] },
+        "detail": { "type": "string" },
+        "exitCode": { "type": ["integer", "null"] },
+        "output": { "type": "string" }
+      }
+    },
     "text": {
       "type": "string",
       "minLength": 1
