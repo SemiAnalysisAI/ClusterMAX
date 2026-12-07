@@ -21,6 +21,8 @@ The refresh fails closed if any populated component extracts empty, if a release
 
 For below-minimum versions, `minimum_versions.py` applies a 3-UTC-calendar-day grace period (`gracePeriodDays`, default `3`) starting on the later of bulletin publication and confirmed fix availability; enforcement begins on the fourth UTC calendar day. Entries with unconfirmed fix availability pass with an upgrade reminder until availability is confirmed.
 
+For `runc` and `containerd`, a matching advisory always fails, even during a grace period. An introduced range with no upper bound remains open. A `limit` excludes the boundary release without identifying a fix. A branch newer than the table returns `unknown` unless an advisory applies.
+
 ### GitHub Pages publishing
 
 `.github/workflows/minimum-versions-publish.yml` runs on pushes to `master` that modify the table or publish scripts, on `minimum-versions-refresh` completion, and on a daily 08:43 UTC safety-net schedule. It runs `.github/scripts/minimum_pages.py`, signs the output with `actions/attest-build-provenance`, and deploys a single file via GitHub Pages OIDC (`pages: write`, `id-token: write`):

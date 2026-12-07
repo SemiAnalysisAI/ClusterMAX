@@ -43,6 +43,10 @@ class Verdict:
     detail: str
 
 
+class AdvisoryFailure(Verdict):
+    """A matching advisory remains a failure during a minimum version grace period."""
+
+
 def _verdict_record(
     verdict: Verdict,
     component: str | None = None,
@@ -57,6 +61,8 @@ def _verdict_record(
     exposure and recommendation logic.
     """
     record = asdict(verdict)
+    if isinstance(verdict, AdvisoryFailure):
+        return record
     if (verdict.status != "fail" and not minimum_failure) or component is None:
         return record
     try:
@@ -151,16 +157,16 @@ def _observed_key(version: str) -> tuple | None:
 
 
 def _version_in_range(key: tuple, entry: dict[str, Any]) -> bool:
-    """True when `key` falls within an OSV range with an explicit `fixed` or `lastAffected` upper bound."""
+    """Match an introduced release through the optional upper bound."""
     if key < _semver_key(str(entry.get("introduced") or "0")):
         return False
-    fixed = entry.get("fixed")
-    if fixed:
-        return key < _semver_key(str(fixed))
+    exclusive_end = entry.get("fixed") or entry.get("limit")
+    if exclusive_end:
+        return key < _semver_key(str(exclusive_end))
     last_affected = entry.get("lastAffected")
     if last_affected:
         return key <= _semver_key(str(last_affected))
-    return False
+    return bool(entry.get("introduced"))
 
 
 def _applicable_advisories(block: dict[str, Any], version: str) -> list[str] | None:
@@ -864,15 +870,17 @@ def _ladder_verdict(
     # actionable minimum for a 1.3 host is 1.3.6 alone.
     branch = (parsed[0], parsed[1])
     branch_name = f"{branch[0]}.{branch[1]}"
+    applicable = _applicable_advisories(block, version)
     # `target` is the branch whose minimum the verdict names.
     target: tuple[int, int] | None
     if branch in branches:
         passed = _meets_ladder_minimum(version, parsed, branches[branch])
         target = branch
     elif branch > max(branches):
-        # A branch above every branch in the ladder postdates the fixed
-        # releases and cannot be below them.
-        passed = True
+        if not applicable:
+            return _unknown(version, listed, advisory,
+                            f"The advisory table does not assess {component} {branch_name}")
+        passed = False
         target = None
     else:
         # Anything below the ladder is an unmaintained branch that never
@@ -884,7 +892,6 @@ def _ladder_verdict(
     # package's whole advisory history. runc 1.3.3 already carries the fixes
     # for every advisory patched at or below 1.3.3, so listing those seventeen
     # IDs buried the single advisory (the 1.3.6 fix) the fail was about.
-    applicable = _applicable_advisories(block, version)
     if enforce_ranges and applicable:
         passed = False
     if enforce_ranges and not passed:
@@ -893,17 +900,6 @@ def _ladder_verdict(
             (candidate for candidate in clear if candidate >= branch), None
         )
 
-    if passed and target is None:
-        newest = max(branches)
-        return Verdict(
-            version,
-            "pass",
-            f"newer than the {newest[0]}.{newest[1]} branch minimum",
-            advisory,
-            f"{component} {branch_name} postdates every branch assessed by the "
-            f"advisory table (newest {newest[0]}.{newest[1]}), so no published "
-            f"minimum version applies to it",
-        )
     minimum = branches[target] if target is not None else "no fixed release"
     if passed:
         return Verdict(
@@ -922,6 +918,7 @@ def _ladder_verdict(
         minimum_label = f"nearest maintained {component} branch minimum {minimum}"
     if applicable:
         detail = f"Affected by {', '.join(applicable)}; {minimum_label}"
+        return AdvisoryFailure(version, "fail", minimum, advisory, detail)
     elif applicable is None:
         # Older tables carry no advisoryRanges. The advisory that set the
         # branch minimum is the one finding known to apply at that boundary.

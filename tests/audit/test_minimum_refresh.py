@@ -478,6 +478,11 @@ class ExtractorTest(unittest.TestCase):
             }],
         })
         self.assertNotIn("GHSA-git0-0000-0000", fr.runc_ladder(fetch=git_stub)["advisoryRanges"])
+        entry = git_stub.osv["vulns"][-1]["affected"][0]["ranges"][0]
+        entry.update(type="SEMVER", events=[{"introduced": "0"}, {"limit": "1.0.0"},
+                                            {"introduced": "2.0.0"}])
+        self.assertEqual(fr.runc_ladder(fetch=git_stub)["advisoryRanges"]["GHSA-git0-0000-0000"],
+                         [{"introduced": "0", "limit": "1.0.0"}, {"introduced": "2.0.0"}])
 
         rc_stub = StubFetcher()
         rc_stub.osv = fixture("osv-runc-rc-vs-stable.json")
