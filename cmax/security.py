@@ -1521,7 +1521,8 @@ def _kubernetes_nodes_proxy(audit: dict[str, Any]) -> tuple[str, str, str]:
         return (
             PASS,
             observed,
-            "The completed Kubernetes RBAC inventory found no nodes/proxy GET permission grant.",
+            "The inventory found no nodes/proxy GET grant outside the default administrator grant. "
+            "It does not determine group membership or effective access for the current identity.",
         )
     return (
         WARNING,
