@@ -2138,6 +2138,8 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "aistore": "security-aistore",
     "ssh-pq-kex": "security-ssh-pq-kex",
     "ssh-pq-host-key": "security-ssh-pq-host-key",
+    "tls-pq-kex": "security-tls-pq-kex",
+    "tls-legacy": "security-tls-legacy",
 }
 
 

@@ -37,6 +37,7 @@ CHECK_PROFILES = {
     "system/vm-iommu-check.py": frozenset({"hardware"}),
     "system/gpu_runtime_exposure.py": frozenset({"security", "isolation", "versions"}),
     "system/ssh_pq_kex.py": frozenset({"security", "isolation"}),
+    "system/tls_endpoints.py": frozenset({"security", "isolation"}),
 }
 CHECK_HARNESSES = {
     'system/hugepages.py': frozenset(['standalone', 'slurm', 'k8s']),
@@ -60,6 +61,7 @@ CHECK_HARNESSES = {
     "system/vm-iommu-check.py": frozenset({"standalone", "slurm", "k8s"}),
     "system/gpu_runtime_exposure.py": frozenset({"standalone", "slurm", "k8s"}),
     "system/ssh_pq_kex.py": frozenset({"standalone", "slurm", "k8s"}),
+    "system/tls_endpoints.py": frozenset({"standalone", "slurm", "k8s"}),
 }
 PLATFORM_CHECK_KEYS = {
     "fabric/nccl-ib-qps-check.py": "nccl_ib_qps",
@@ -195,6 +197,7 @@ STATUS_CHECK_KEYS = (
     "ingress_nginx_cve_2025_1974",
     "gpu_runtime_exposure",
     "ssh_pq_kex",
+    "tls_endpoints",
 )
 
 

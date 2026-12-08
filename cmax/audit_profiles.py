@@ -62,6 +62,8 @@ AUDIT_CATEGORIES = (
                 "ray-dashboard-exposure",
                 "ssh-pq-kex",
                 "ssh-pq-host-key",
+                "tls-pq-kex",
+                "tls-legacy",
                 "provider.vclusterTenancy.mode",
             }
         ),

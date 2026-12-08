@@ -633,7 +633,7 @@ class SecurityReportTests(unittest.TestCase):
             checks, security.SecurityTarget("standalone", "vm"), Path("/tmp/report")
         )
         self.assertIn("# ClusterMAX security audit report", report)
-        self.assertIn("3 failed, 24 warnings, 5 passed, 3 skipped", report)
+        self.assertIn("3 failed, 26 warnings, 5 passed, 3 skipped", report)
         self.assertIn("Action required: 3 critical findings.", report)
         self.assertNotIn("critical findings are known exposure", report)
         self.assertIn("NVIDIA driver minimum version", report)
@@ -1019,9 +1019,9 @@ class MinimumFreshnessTests(unittest.TestCase):
             clean_exit = cli.main(["audit", "security", "--vm"])
         self.assertEqual(
             security.counts(stale_checks),
-            {security.PASS: 4, security.WARNING: 24, security.CRITICAL: 4, security.NOT_APPLICABLE: 3},
+            {security.PASS: 4, security.WARNING: 26, security.CRITICAL: 4, security.NOT_APPLICABLE: 3},
         )
-        self.assertEqual(sum(security.counts(stale_checks).values()), 35)
+        self.assertEqual(sum(security.counts(stale_checks).values()), 37)
         self.assertEqual(clean_exit, 0)
         report = self._report(now=self.generated + timedelta(days=40), verbosity=3)
         self.assertNotIn("minimum-version-freshness", report)
@@ -1059,8 +1059,8 @@ class MinimumFreshnessTests(unittest.TestCase):
 
     def test_minimum_freshness_is_not_a_graded_criterion(self) -> None:
         ids = [spec.id for spec in security.CHECK_SPECS]
-        self.assertEqual(len(ids), 35)
-        self.assertEqual(len(set(ids)), 35)
+        self.assertEqual(len(ids), 37)
+        self.assertEqual(len(set(ids)), 37)
         self.assertEqual(
             ids,
             [
@@ -1098,6 +1098,8 @@ class MinimumFreshnessTests(unittest.TestCase):
                 "ray-dashboard-exposure",
                 "ssh-pq-kex",
                 "ssh-pq-host-key",
+                "tls-pq-kex",
+                "tls-legacy",
                 "aistore",
             ],
         )

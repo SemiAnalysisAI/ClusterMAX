@@ -183,4 +183,6 @@ audit_profile:
   - aistore
   - ssh-pq-kex
   - ssh-pq-host-key
+  - tls-pq-kex
+  - tls-legacy
 ```

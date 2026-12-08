@@ -192,6 +192,8 @@ _CHECK_ANCHORS = {
     "aistore": _SECURITY_ISOLATION,
     "ssh-pq-kex": _SECURITY_SSH_PQ,
     "ssh-pq-host-key": _SECURITY_SSH_PQ,
+    "tls-pq-kex": "security",
+    "tls-legacy": "security",
 }
 
 

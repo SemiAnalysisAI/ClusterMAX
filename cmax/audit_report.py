@@ -43,6 +43,8 @@ _SECURITY_EXTENSION_IDS = frozenset(
         "aistore",
         "ssh-pq-kex",
         "ssh-pq-host-key",
+        "tls-pq-kex",
+        "tls-legacy",
     }
 )
 _SECURITY_EXTENSION_HARNESSES = {
