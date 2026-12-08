@@ -13,6 +13,7 @@ import threading
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import bashtest
 
@@ -95,12 +96,16 @@ def serve(server: dict[str, Any]) -> int:
     listener.listen(8)
 
     def run() -> None:
-        while True:
+        for count in range(1 << 16):
             try:
                 conn, _ = listener.accept()
             except OSError:
                 return
             with conn:
+                if count >= server.get("hang_after", 1 << 16):
+                    conn.recv(1 << 16)
+                    conn.recv(1)  # Wait for the client to give up.
+                    continue
                 header = conn.recv(5)
                 data = header + check._read_exact(conn, struct.unpack(">H", header[3:5])[0])
                 reply = b"HTTP/1.1 400 Bad Request\r\n\r\n" if server.get("plain") else negotiate(data, server)
@@ -134,10 +139,18 @@ class TlsEndpointTests(unittest.TestCase):
             ("rejects every handshake", {"groups": {X25519}, "max": 0x0304, "suites": set()},
              {"status": "unknown", "legacyStatus": "unknown", "error": "the server rejected every handshake"}),
             ("plain HTTP", {"plain": True}, {"status": "unknown", "error": "reply is not TLS"}),
+            # Probe order: classical, post-quantum, legacy, broken suites. A server that stops
+            # answering keeps what it already showed and can never pass.
+            ("classical accepted, then no reply",
+             {"groups": {X25519}, "max": 0x0304, "suites": STRONG, "hang_after": 1},
+             {"status": "warning", "legacyStatus": "unknown", "classical": True}),
+            ("post-quantum only, then no reply",
+             {"groups": {X25519MLKEM768}, "max": 0x0304, "suites": STRONG, "hang_after": 2},
+             {"status": "unknown", "legacyStatus": "unknown", "pqGroup": "X25519MLKEM768"}),
         ]
         for name, server, expected in cases:
-            with self.subTest(name):
-                graded = check.grade_endpoint({"name": name, "address": "127.0.0.1", "port": serve(server)})
+            with self.subTest(name), mock.patch.object(check, "SOCKET_TIMEOUT_S", 0.3):
+                graded = check.grade_endpoint({"name": name, "address": "127.0.0.1", "port": serve(server), "optional": True})
                 self.assertEqual({key: graded.get(key) for key in expected}, expected)
 
         closed = socket.socket()

@@ -115,10 +115,15 @@ def _read_exact(sock: socket.socket, count: int) -> bytes:
     return data
 
 
-def send_hello(host: str, port: int, hello: bytes, timeout: float = SOCKET_TIMEOUT_S) -> dict[str, Any]:
-    with socket.create_connection((host, port), timeout=timeout) as sock:
+def send_hello(host: str, port: int, hello: bytes) -> dict[str, Any]:
+    with socket.create_connection((host, port), timeout=SOCKET_TIMEOUT_S) as sock:
         sock.sendall(hello)
-        record_type, _, length = struct.unpack(">BHH", _read_exact(sock, 5))
+        try:
+            header = _read_exact(sock, 5)
+        except TimeoutError:
+            # The endpoint is reachable; only a connect timeout means it is not.
+            raise ValueError(f"no reply within {SOCKET_TIMEOUT_S} s") from None
+        record_type, _, length = struct.unpack(">BHH", header)
         if length > 1 << 14:
             raise ValueError("reply is not TLS")
         return parse_server_reply(record_type, _read_exact(sock, length))
@@ -127,16 +132,23 @@ def send_hello(host: str, port: int, hello: bytes, timeout: float = SOCKET_TIMEO
 def probe_endpoint(host: str, port: int, server_name: str | None = None,
                    send: Callable[[str, int, bytes], dict[str, Any]] = send_hello) -> dict[str, Any]:
     """Four handshakes that stop at the server's first reply; no credentials or key material are sent."""
-    replies = []
+    replies: list[dict[str, Any]] = []
 
     def hello(*args: Any, **kwargs: Any) -> dict[str, Any]:
         try:
             reply = send(host, port, client_hello(*args, server_name=server_name, **kwargs))
         except ConnectionRefusedError:
-            raise
+            if not replies:
+                raise
+            reply = {"result": "error", "error": "connection refused"}
         except ConnectionError as exc:
             # Some servers close the connection instead of sending an alert.
             reply = {"result": "closed", "error": str(exc) or type(exc).__name__}
+        except (OSError, ValueError, struct.error) as exc:
+            # After the first hello, keep what the server already showed.
+            if not replies:
+                raise
+            reply = {"result": "error", "error": str(exc) or type(exc).__name__}
         replies.append(reply)
         return reply
 
@@ -144,11 +156,12 @@ def probe_endpoint(host: str, port: int, server_name: str | None = None,
     pq = hello(list(PQ_GROUPS), TLS13_SUITES, [0x0304])
     legacy = hello(CLASSICAL_GROUPS, TLS12_SUITES, legacy_version=0x0302)
     broken = hello(CLASSICAL_GROUPS, BROKEN_SUITES)
-    if all(reply["result"] == "closed" for reply in replies):
+    if not any(reply["result"] in {"hello", "retry", "alert"} for reply in replies):
         raise ValueError("no TLS reply: " + replies[0]["error"])
-    if not any(reply["result"] in {"hello", "retry"} for reply in replies):
+    failed = [reply["error"] for reply in replies if reply["result"] == "error"]
+    if not failed and not any(reply["result"] in {"hello", "retry"} for reply in replies):
         raise ValueError("the server rejected every handshake")
-    facts: dict[str, Any] = {}
+    facts: dict[str, Any] = {"incomplete": "; ".join(failed)} if failed else {}
     if pq["result"] in {"hello", "retry"} and pq.get("group") in PQ_GROUPS:
         facts["pqGroup"] = PQ_GROUPS[pq["group"]]
     if legacy["result"] == "hello" and legacy["version"] <= 0x0302:
@@ -172,8 +185,18 @@ def grade_endpoint(endpoint: dict[str, Any], probe: Callable[..., dict[str, Any]
         status = "unreachable" if unreachable and endpoint.get("optional") else "unknown"
         endpoint.update(status=status, legacyStatus=status, error=str(exc) or type(exc).__name__)
         return endpoint
-    endpoint["status"] = "pass" if endpoint.get("pqGroup") and not endpoint.get("classical") else "warning"
-    endpoint["legacyStatus"] = "warning" if endpoint.get("legacyVersion") or endpoint.get("brokenSuite") else "pass"
+    # A handshake that failed midway can still show a weakness, but cannot prove its absence.
+    incomplete = endpoint.get("incomplete")
+    if incomplete:
+        endpoint["error"] = incomplete
+    if endpoint.get("classical"):
+        endpoint["status"] = "warning"
+    else:
+        endpoint["status"] = "unknown" if incomplete else "pass" if endpoint.get("pqGroup") else "warning"
+    if endpoint.get("legacyVersion") or endpoint.get("brokenSuite"):
+        endpoint["legacyStatus"] = "warning"
+    else:
+        endpoint["legacyStatus"] = "unknown" if incomplete else "pass"
     return endpoint
 
 

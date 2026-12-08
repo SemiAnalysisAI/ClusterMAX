@@ -1388,8 +1388,9 @@ def _ssh_pq_evaluator(topic: str, field: str, classical_field: str, what: str) -
 
 
 def _tls_observed(endpoint: dict[str, Any], topic: str) -> str:
-    if endpoint.get("status") in {"unreachable", "unknown"}:
-        return f"{endpoint.get('status')} ({endpoint.get('error')})"
+    status = endpoint.get("legacyStatus" if topic == "legacy" else "status")
+    if status in {"unreachable", "unknown"}:
+        return f"{status} ({endpoint.get('error')})"
     if topic == "legacy":
         facts = [f"{label}{endpoint[key]} accepted" for key, label in (("legacyVersion", ""), ("brokenSuite", "suite "))
                  if endpoint.get(key)]
