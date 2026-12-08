@@ -1874,7 +1874,10 @@ def osv_ladder(
                     if previous is None or version_key(fixed) > version_key(previous):
                         ladder[key] = fixed
                 if events and events[-1].get("introduced"):
-                    ranges.append({"introduced": introduced})
+                    open_range = {"introduced": introduced}
+                    if major is not None or len(names) > 1:
+                        open_range["limit"] = f"{(major or 1) + 1}.0.0-0"
+                    ranges.append(open_range)
         if ranges:
             advisory_ranges[vuln_id] = ranges
     minimum_sources: dict[str, str] = {}
