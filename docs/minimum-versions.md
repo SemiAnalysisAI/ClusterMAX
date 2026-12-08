@@ -21,7 +21,7 @@ The refresh fails closed if any populated component extracts empty, if a release
 
 For below-minimum versions, `minimum_versions.py` applies a 3-UTC-calendar-day grace period (`gracePeriodDays`, default `3`) starting on the later of bulletin publication and confirmed fix availability; enforcement begins on the fourth UTC calendar day. Entries with unconfirmed fix availability pass with an upgrade reminder until availability is confirmed.
 
-For `runc` and `containerd`, a matching advisory always fails, even during a grace period. An introduced range with no upper bound remains open. A `limit` excludes the boundary release without identifying a fix. A branch newer than the table returns `unknown` unless an advisory applies.
+For `runc` and `containerd`, a matching advisory always fails, even during a grace period. An introduced range with no upper bound remains open within the affected module. For containerd, the table ends that range before the first prerelease of the next module. A `limit` excludes the boundary release without identifying a fix. A branch newer than the table returns `unknown` unless an advisory applies.
 
 ### GitHub Pages publishing
 

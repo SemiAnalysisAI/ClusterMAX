@@ -457,6 +457,16 @@ class ExtractorTest(unittest.TestCase):
         self.assertNotIn("version", body)
         self.assertEqual(body["package"], {"name": fr.RUNC_PACKAGE, "ecosystem": fr.RUNC_ECOSYSTEM})
 
+    def test_containerd_open_ranges_end_before_the_next_module(self) -> None:
+        for package, start, limit in zip(fr.CONTAINERD_PACKAGES, ("0", "2.0.0-0"), ("2.0.0-0", "3.0.0-0")):
+            stub = StubFetcher()
+            stub.osv_containerd["vulns"].append({
+                "id": "GHSA-test", "affected": [{"package": {"name": package},
+                    "ranges": [{"type": "SEMVER", "events": [{"introduced": "0"}]}]}],
+            })
+            ranges = fr.containerd_ladder(fetch=stub)["advisoryRanges"]["GHSA-test"]
+            self.assertEqual(ranges, [{"introduced": start, "limit": limit}])
+
     def test_runc_ladder_filtering_and_ordering(self) -> None:
         withdrawn = StubFetcher()
         for vuln in withdrawn.osv["vulns"]:
