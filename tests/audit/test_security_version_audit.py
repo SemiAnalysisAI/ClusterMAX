@@ -385,13 +385,16 @@ class RuncLadderPolicyTests(unittest.TestCase):
                 self.assertNotIn("GHSA-v95c-p5hm-xq8f", verdict.detail)
 
         ranges = read_minimum("components.runc.advisoryRanges")
-        fix = lambda ghsa, line: next(r["fixed"] for r in ranges[ghsa] if r["fixed"].startswith(f"{line}."))
+        key = security._semver_key
+        # The detail names each advisory's lowest fixed release above the observed one.
+        fix = lambda ghsa: min(
+            (r["fixed"] for r in ranges[ghsa] if r.get("fixed") and key(r["fixed"]) > key("1.2.7")), key=key)
         older = security.runc_verdict("1.2.7")
         self.assertEqual(older.status, "fail")
         self.assertEqual(older.minimum, self.ladder["1.3"])
-        self.assertIn(f"GHSA-xjvp-4fhw-gc47 (fixed in {fix('GHSA-xjvp-4fhw-gc47', '1.3')})", older.detail)
-        self.assertIn(f"GHSA-9493-h29p-rfm2 (fixed in {fix('GHSA-9493-h29p-rfm2', '1.2')})", older.detail)
-        self.assertNotIn(f"GHSA-xjvp-4fhw-gc47 (fixed in {fix('GHSA-9493-h29p-rfm2', '1.2')})", older.detail)
+        self.assertIn(f"GHSA-xjvp-4fhw-gc47 (fixed in {fix('GHSA-xjvp-4fhw-gc47')})", older.detail)
+        self.assertIn(f"GHSA-9493-h29p-rfm2 (fixed in {fix('GHSA-9493-h29p-rfm2')})", older.detail)
+        self.assertNotIn(f"GHSA-xjvp-4fhw-gc47 (fixed in {fix('GHSA-9493-h29p-rfm2')})", older.detail)
 
     def test_release_candidate_rule_is_generic_over_the_ladder(self) -> None:
         cases = {
