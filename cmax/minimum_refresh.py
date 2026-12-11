@@ -370,9 +370,13 @@ AMD_POLICY_START_DATE = datetime(2025, 8, 1).date()
 AMD_GPU_BULLETIN_ID = re.compile(r"^AMD-SB-6\d{3}$", re.IGNORECASE)
 AMD_SB_ID = re.compile(r"\bAMD-SB-\d+\b", re.IGNORECASE)
 # A mitigation cell that names one exact ROCm release: "ROCm 6.4.2", the typo
-# form "ROC 6.3", and the wrapped form "BKC 26 (ROCm 7.0.1)". Trademark glyphs
-# are stripped before the match, so "ROCm(TM) 6.4" also parses.
-AMD_ROCM_MITIGATION = re.compile(r"^(?:BKC\s+\d+\s+\()?ROCm?\s+(\d+(?:\.\d+){1,2})\)?$")
+# form "ROC 6.3", the wrapped form "BKC 26 (ROCm 7.0.1)", and the combined form
+# "MU4 & ROCm 6.4" (6017), where ROCm is one of the required fixes and the
+# other fix names no ROCm release. Trademark glyphs are stripped before the
+# match, so "ROCm(TM) 6.4" also parses.
+AMD_ROCM_MITIGATION = re.compile(
+    r"^(?:(?![^&]*\bROCm?\b)[^&]+&\s*)?(?:BKC\s+\d+\s+\()?ROCm?\s+(\d+(?:\.\d+){1,2})\)?$"
+)
 # Any mention of ROCm in a mitigation cell. A cell that mentions ROCm and does
 # not parse as one exact release stops the refresh instead of dropping a fix.
 AMD_ROCM_HINT = re.compile(r"\bROCm?\b", re.IGNORECASE)
@@ -404,6 +408,10 @@ AFFECTED_PHRASE = re.compile(
 # recorded as legacy evidence and never as a fixed release.
 LEGACY_PHRASE = re.compile(r"^[\d.]+\s+and\s+older\b", re.IGNORECASE)
 FIXED_PHRASE = re.compile(r"\bor\s+newer\b|\bor\s+later\b", re.IGNORECASE)
+# 5950 wraps a phrase in its branch tag, "R580(All driver versions prior to X)",
+# and appends a note with no version, "X(Available December 7, 2026)".
+BRANCH_TAG_PHRASE = re.compile(r"R\d+\s*\((.*)\)")
+TRAILING_NOTE = re.compile(r"\s*\((?![^)]*\d+\.\d)[^)]*\)$")
 # Prerelease marker of a version string: the "-rc.3" of "1.5.0-rc.3", the
 # "-rc95" of "1.0.0-rc95". Everything before it is the release.
 PRERELEASE = re.compile(r"-(?:rc|alpha|beta)\.?(\d*)", re.IGNORECASE)
@@ -1004,7 +1012,10 @@ def version_key(version: str) -> tuple:
 def classify_phrase(phrase: str | None) -> tuple[str | None, str | None]:
     """Classify an upstream version phrase into (role, version) where role is fixed|priorTo|legacy|affected|None."""
     # "13.4 U1" and "13.4 Update 1" name the update release 13.4.1.
-    text = CUDA_UPDATE_RELEASE.sub(r"\1.\2", (phrase or "").strip())
+    text = (phrase or "").strip()
+    tagged = BRANCH_TAG_PHRASE.fullmatch(text)
+    text = TRAILING_NOTE.sub("", tagged.group(1) if tagged else text).strip()
+    text = CUDA_UPDATE_RELEASE.sub(r"\1.\2", text)
     match = VERSION.search(text)
     if not match:
         return None, None
@@ -3339,6 +3350,7 @@ class _HtmlTables(HTMLParser):
         self._row: list[tuple[str, int]] | None = None
         self._cell: list[str] | None = None
         self._rowspan = 1
+        self._sup = 0
 
     def handle_starttag(self, tag: str, attrs: list) -> None:
         if tag == "table":
@@ -3355,11 +3367,11 @@ class _HtmlTables(HTMLParser):
             rowspan = dict(attrs).get("rowspan") or "1"
             self._rowspan = int(rowspan) if str(rowspan).isdigit() else 1
         elif self._cell is not None:
-            # Any other tag inside a cell separates tokens. Without the
-            # separator the text of an inline tag, such as a sup footnote
-            # marker, glues onto the preceding token and can turn a CVE
-            # identifier or a ROCm release into a different value that
-            # still looks valid.
+            # Any other tag inside a cell separates tokens, so inline text
+            # cannot glue onto a CVE identifier or a ROCm release. A sup
+            # footnote marker is dropped: "ROCm 6.4<sup>1</sup>" is ROCm 6.4.
+            if tag == "sup":
+                self._sup += 1
             self._cell.append(" ")
 
     def handle_endtag(self, tag: str) -> None:
@@ -3376,10 +3388,12 @@ class _HtmlTables(HTMLParser):
                 self.tables[-1].append(self._row)
             self._row = None
         elif self._cell is not None:
+            if tag == "sup" and self._sup:
+                self._sup -= 1
             self._cell.append(" ")
 
     def handle_data(self, data: str) -> None:
-        if self._depth == 1 and self._cell is not None:
+        if self._depth == 1 and self._cell is not None and not self._sup:
             self._cell.append(data)
 
 
@@ -4063,9 +4077,14 @@ def verify(doc: dict, existing: dict | None = None, dropped: set[str] = frozense
                         )
                     )
         if kind in {"branchMap", "kernelBranches"}:
-            problems.extend(
-                _minimum_downgrades(name, "branch", payload, old_block.get("branches"))
-            )
+            # A retired branch fails every release, so leaving `branches` for
+            # `retiredBranches` raises its minimum.
+            retired = block.get("retiredBranches") or {}
+            old_branches = {
+                key: fixed for key, fixed in (old_block.get("branches") or {}).items()
+                if key not in retired
+            }
+            problems.extend(_minimum_downgrades(name, "branch", payload, old_branches))
             continue
         if kind == "trainMap":
             problems.extend(
