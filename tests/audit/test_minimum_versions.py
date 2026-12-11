@@ -62,8 +62,10 @@ def minimum_samples(name: str, block: dict) -> list[tuple[str, str | None, str, 
         ]
     if kind == "ladder":
         # Retired branches keep a fixed entry that a later advisory still covers.
+        # A rung opened by a clean x.y.0 release fails only on its own candidates.
         return [
-            (f"{name}.{branch}", branch, minimum, previous_release(minimum), {})
+            (f"{name}.{branch}", branch, minimum,
+             f"{minimum}-rc.1" if minimum.endswith(".0") else previous_release(minimum), {})
             for branch, minimum in sorted(block["ladder"].items())
             if not security._applicable_advisories(block, minimum)
         ]
