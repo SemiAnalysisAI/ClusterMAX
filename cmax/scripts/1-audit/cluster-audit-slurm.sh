@@ -1773,7 +1773,7 @@ else
     print_warn "Worker container check skipped (no GPU partition or check script unavailable) - Docker / NVIDIA runtime unverified from this vantage; not evidence of absence"
 fi
 
-# Run a campaign image (not a Docker Hub library image, which can 401 on manifests)
+# Run an NGC image (not a Docker Hub library image, which can 401 on manifests)
 # on a GPU worker to verify Pyxis and Enroot end-to-end.
 if pyxis_worker_test_should_run "$PYXIS_CLI_AVAILABLE" "$GPU_PARTITION"; then
     PYXIS_RUNTIME_ATTEMPTED="true"
@@ -1781,6 +1781,7 @@ if pyxis_worker_test_should_run "$PYXIS_CLI_AVAILABLE" "$GPU_PARTITION"; then
     PYXIS_CHECK_IMAGE="$(select_pyxis_check_image)"
     PYXIS_CHECK_TIMEOUT_S="${CLUSTERMAX_PYXIS_CHECK_TIMEOUT_S:-600}"
     PYXIS_CHECK_JOB_NAME="cmax-audit-pyxis-${AUDIT_TIMESTAMP_FILE}-$$"
+    print_detail "Importing ${PYXIS_CHECK_IMAGE} and starting it on a GPU worker..."
     if [[ -n "${CLUSTERMAX_STEP_TMPDIR:-}" ]]; then
         print_detail "Check TMPDIR: ${CLUSTERMAX_STEP_TMPDIR} (CLUSTERMAX_STEP_TMPDIR)"
     fi
