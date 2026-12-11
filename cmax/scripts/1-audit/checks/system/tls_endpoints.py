@@ -34,6 +34,10 @@ CLASSICAL_GROUPS = [0x001D, 0x001E, 0x0017, 0x0018, 0x0019, 0x0100, 0x0101, 0x01
 TLS13_SUITES = [0x1301, 0x1302, 0x1303]
 TLS12_SUITES = [0xC02B, 0xC02F, 0xC02C, 0xC030, 0xCCA9, 0xCCA8, 0x009E, 0x009F,
                 0xC009, 0xC013, 0xC00A, 0xC014, 0x009C, 0x009D, 0x002F, 0x0035]
+# TLS 1.0/1.1 servers may enable only DH/DHE, Camellia or SEED CBC suites, so the legacy hello offers them too.
+LEGACY_SUITES = TLS12_SUITES + [0x0030, 0x0031, 0x0032, 0x0033, 0x0036, 0x0037, 0x0038, 0x0039,
+                                0x0041, 0x0042, 0x0043, 0x0044, 0x0045, 0x0084, 0x0085, 0x0086, 0x0087, 0x0088,
+                                0x0096, 0x0097, 0x0098, 0x0099, 0x009A]
 # IANA TLS cipher suites with NULL, anonymous, EXPORT, RC2, RC4, IDEA, DES, or 3DES protection.
 BROKEN_SUITES = [int(code, 16) for code in (
     "0001 0002 0003 0004 0005 0006 0007 0008 0009 000A 000B 000C 000D 000E 000F 0010 0011 0012 0013 0014 "
@@ -88,6 +92,8 @@ def parse_server_reply(record_type: int, payload: bytes) -> dict[str, Any]:
     body = payload[4:4 + int.from_bytes(payload[1:4], "big")]
     reply: dict[str, Any] = {"result": "retry" if body[2:34] == HRR_RANDOM else "hello",
                              "version": struct.unpack(">H", body[:2])[0]}
+    if len(body) < 38 or len(body) < 38 + body[34]:
+        raise ValueError("reply is not TLS")
     offset = 35 + body[34]
     reply["suite"] = struct.unpack(">H", body[offset:offset + 2])[0]
     offset += 3
@@ -154,7 +160,7 @@ def probe_endpoint(host: str, port: int, server_name: str | None = None,
 
     classical = hello(CLASSICAL_GROUPS, TLS13_SUITES + TLS12_SUITES, [0x0304, 0x0303])
     pq = hello(list(PQ_GROUPS), TLS13_SUITES, [0x0304])
-    legacy = hello(CLASSICAL_GROUPS, TLS12_SUITES, legacy_version=0x0302)
+    legacy = hello(CLASSICAL_GROUPS, LEGACY_SUITES + BROKEN_SUITES, legacy_version=0x0302)
     broken = hello(CLASSICAL_GROUPS, BROKEN_SUITES)
     if not any(reply["result"] in {"hello", "retry", "alert"} for reply in replies):
         raise ValueError("no TLS reply: " + replies[0]["error"])
@@ -228,9 +234,9 @@ def _proc_listeners(proc_net: str = "/proc/net") -> list[tuple[str, int]]:
 def host_endpoints(host: str, proc_net: str = "/proc/net") -> list[dict[str, Any]]:
     seen, endpoints = set(), []
     for address, port in _proc_listeners(proc_net):
-        if port in HOST_TLS_PORTS and port not in seen:
-            seen.add(port)
-            endpoints.append({"name": f"{host} {HOST_TLS_PORTS[port]}", "address": address, "port": port})
+        if port in HOST_TLS_PORTS and (address, port) not in seen:
+            seen.add((address, port))
+            endpoints.append({"name": f"{host} {HOST_TLS_PORTS[port]} {address}", "address": address, "port": port})
     return endpoints
 
 

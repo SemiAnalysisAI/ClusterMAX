@@ -133,6 +133,8 @@ class TlsEndpointTests(unittest.TestCase):
             ("TLS 1.0 with 3DES", {"groups": {X25519}, "max": 0x0301, "min": 0x0301, "suites": {0x000A, 0x002F}},
              {"status": "warning", "legacyStatus": "warning", "legacyVersion": "TLS 1.0", "brokenSuite": "0x000A",
               "version": "TLS 1.0"}),
+            ("TLS 1.0 with DHE CBC only", {"groups": {X25519}, "max": 0x0301, "min": 0x0301, "suites": {0x0033}},
+             {"legacyStatus": "warning", "legacyVersion": "TLS 1.0"}),
             ("TLS 1.2 hello and certificate in one record",
              {"groups": {X25519}, "max": 0x0303, "suites": STRONG, "bare": True},
              {"status": "warning", "legacyStatus": "pass", "version": "TLS 1.2"}),
@@ -160,6 +162,9 @@ class TlsEndpointTests(unittest.TestCase):
         for optional, status in [(True, "unreachable"), (False, "unknown")]:
             graded = check.grade_endpoint({"name": "closed", "address": "127.0.0.1", "port": port, "optional": optional})
             self.assertEqual(graded["status"], status)
+        # A ServerHello whose declared length ends before its session ID.
+        with self.assertRaises(ValueError):
+            check.parse_server_reply(22, b"\x02\x00\x00\x0a" + b"\x00" * 36)
 
     def test_host_endpoints_read_non_loopback_listeners_on_tls_ports(self) -> None:
         header = "  sl  local_address rem_address   st\n"
@@ -167,6 +172,7 @@ class TlsEndpointTests(unittest.TestCase):
             ("00000000:20FB", "0A"),   # 0.0.0.0:8443
             ("0100007F:192B", "0A"),   # 127.0.0.1:6443, loopback only
             ("0500000A:01BB", "0A"),   # 10.0.0.5:443
+            ("0600000A:01BB", "0A"),   # 10.0.0.6:443, a second listener on the same port
             ("0500000A:280A", "01"),   # 10.0.0.5:10250, established
             ("0500000A:0016", "0A"),   # 10.0.0.5:22, not a TLS port
         ])
@@ -176,7 +182,8 @@ class TlsEndpointTests(unittest.TestCase):
             Path(proc_net, "tcp6").write_text(tcp6)
             endpoints = check.host_endpoints("node", proc_net)
         self.assertEqual([(e["name"], e["address"], e["port"]) for e in endpoints], [
-            ("node https-alt", "127.0.0.1", 8443), ("node https", "10.0.0.5", 443), ("node kubelet", "::1", 10250),
+            ("node https-alt 127.0.0.1", "127.0.0.1", 8443), ("node https 10.0.0.5", "10.0.0.5", 443),
+            ("node https 10.0.0.6", "10.0.0.6", 443), ("node kubelet ::1", "::1", 10250),
         ])
 
     def test_k8s_probes_api_server_and_gpu_node_kubelets(self) -> None:
