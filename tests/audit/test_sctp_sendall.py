@@ -47,13 +47,35 @@ def test_each_upstream_branch_boundary(minimum):
     assert sctp_sendall.grade(facts(f"{major}.{minor}.{patch + 1}"))["status"] == "pass"
 
 
+def ubuntu_facts(upload, abi, flavor, hwe=""):
+    return facts(
+        f"{upload}-{abi}-{flavor}",
+        WORKER_KERNEL_VERSION_SIGNATURE=f"Ubuntu {upload}-{abi}.{abi}{hwe}-{flavor} {upload}",
+    )
+
+
+@pytest.mark.parametrize("hwe", ["", "~22.04.1"])
 @pytest.mark.parametrize("flavor", ["generic", "generic-64k"])
 @pytest.mark.parametrize("upload,abi", sctp_sendall.UBUNTU_FIXED.items())
-def test_each_ubuntu_train_boundary(upload, abi, flavor):
-    assert sctp_sendall.grade(facts(f"{upload}-{abi}-{flavor}"))["status"] == "pass"
-    below = sctp_sendall.grade(facts(f"{upload}-{abi - 1}-{flavor}"))
+def test_each_ubuntu_train_boundary(upload, abi, flavor, hwe):
+    assert sctp_sendall.grade(ubuntu_facts(upload, abi, flavor, hwe))["status"] == "pass"
+    below = sctp_sendall.grade(ubuntu_facts(upload, abi - 1, flavor, hwe))
     assert (below["status"], below["minimum"]) == ("fail", f"{upload}-{abi}")
-    assert sctp_sendall.grade(facts(f"{upload}-{abi + 1}-{flavor}"))["status"] == "pass"
+    assert sctp_sendall.grade(ubuntu_facts(upload, abi + 1, flavor, hwe))["status"] == "pass"
+
+
+@pytest.mark.parametrize("running,signature", [
+    # kernel.ubuntu.com mainline builds of v6.8 and v7.0 have no signature file.
+    ("6.8.0-060800-generic", "unknown"),
+    ("7.0.0-070000-generic", "unknown"),
+    ("6.8.0-136-generic", ""),
+    ("6.8.0-200-generic", "Ubuntu 6.8.0-136.136-generic 6.8.12"),
+    ("6.8.0-136-generic-64k", "Ubuntu 6.8.0-136.136-generic 6.8.12"),
+])
+def test_generic_name_without_matching_ubuntu_build_needs_evidence(running, signature):
+    value = sctp_sendall.grade(facts(running, WORKER_KERNEL_VERSION_SIGNATURE=signature))
+    assert (value["status"], value["minimum"]) == ("unknown", "unknown")
+    assert "/proc/version_signature" in value["reason"]
 
 
 def test_vendor_kernel_needs_evidence_and_reaches_report():
@@ -129,7 +151,11 @@ def test_fact_parser_preserves_conflicts():
     assert json.loads(output)["status"] == "unknown"
 
 
-@pytest.mark.parametrize("version,expected", [("6.12.89", security.CRITICAL), ("6.12.90", security.PASS)])
+@pytest.mark.parametrize("version,expected", [
+    ("6.12.89", security.CRITICAL),
+    ("6.12.90", security.PASS),
+    ("7.0.0-070000-generic", security.WARNING),
+])
 def test_common_json_to_cli_report(version, expected):
     raw = "\n".join(f"{k}={v}" for k, v in facts(version).items())
     fragment = subprocess.check_output(
@@ -209,5 +235,5 @@ def test_ubuntu_2604_resolute_generic_matches_minimum_table():
     table = json.loads((WORKLOAD / "minimum-versions.json").read_text())
     expected_abi = table["components"]["ubuntuResolute"]["kernelCves"]["linuxSctpSendall"]["kernels"]["linux"]["abi"]
     assert sctp_sendall.UBUNTU_FIXED["7.0.0"] == expected_abi
-    assert sctp_sendall.grade(facts("7.0.0-44-generic"))["status"] == "pass"
-    assert sctp_sendall.grade(facts(f"7.0.0-{expected_abi - 1}-generic"))["status"] == "fail"
+    assert sctp_sendall.grade(ubuntu_facts("7.0.0", 44, "generic"))["status"] == "pass"
+    assert sctp_sendall.grade(ubuntu_facts("7.0.0", expected_abi - 1, "generic"))["status"] == "fail"
