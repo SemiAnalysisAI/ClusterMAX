@@ -1415,7 +1415,7 @@ def _tls_evaluator(topic: str, attest: str) -> Callable[[dict[str, Any]], tuple[
         observed = "; ".join(rows[:8] + ([f"{len(rows) - 8} more"] if len(rows) > 8 else [])) or status
         message = str(verdict.get("message") or "")
         grade = {"pass": PASS, "not_applicable": NOT_APPLICABLE}.get(status, WARNING)
-        return grade, observed, message + (" " + attest if status == "provider_attestation_required" else "")
+        return grade, observed, message + (". " + attest if status == "provider_attestation_required" else "")
 
     return evaluate
 
