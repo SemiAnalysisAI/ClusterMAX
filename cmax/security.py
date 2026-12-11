@@ -1554,7 +1554,7 @@ def _kubernetes_nodes_proxy(audit: dict[str, Any]) -> tuple[str, str, str]:
         return (
             PASS,
             observed,
-            "The inventory found no nodes/proxy GET grant outside the default administrator grant. "
+            "The inventory found no nodes/proxy GET grant outside the default Kubernetes and kubeadm grants. "
             "It does not determine group membership or effective access for the current identity.",
         )
     return (

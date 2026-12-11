@@ -115,18 +115,29 @@ class KubernetesNodesProxyTests(unittest.TestCase):
                 self.assertEqual(result["errors"], [])
                 self.assertEqual(result["grants"], expected)
 
-    def test_only_the_default_admin_subject_is_exempt(self) -> None:
+    def test_only_default_subjects_are_exempt(self) -> None:
         stock_label = {"kubernetes.io/bootstrapping": "rbac-defaults"}
+        gc = "system:controller:generic-garbage-collector"
+        gc_sa = {"kind": "ServiceAccount", "namespace": "kube-system", "name": "generic-garbage-collector"}
+        wildcard_get = [{"apiGroups": ["*"], "resources": ["*"], "verbs": ["get"]}]
         result = run_collector(
             inventory(
                 role("cluster-admin", [{"apiGroups": ["*"], "resources": ["*"], "verbs": ["*"]}], labels=stock_label),
-                role("support", [{"apiGroups": ["*"], "resources": ["*"], "verbs": ["get"]}]),
+                role("support", wildcard_get),
+                role(gc, wildcard_get, labels=stock_label),
+                role("system:kubelet-api-admin", [{"apiGroups": [""], "resources": ["nodes/proxy"], "verbs": ["*"]}], labels=stock_label),
             ),
             inventory(
                 binding("cluster-admin", "cluster-admin", [
                     {"kind": "Group", "name": "system:masters"},
                     {"kind": "User", "name": "alice"},
                 ], labels=stock_label),
+                binding(gc, gc, [gc_sa], labels=stock_label),
+                binding("copied-gc", gc, [gc_sa]),
+                binding("kubeadm:apiserver-kubelet-client", "system:kubelet-api-admin", [
+                    {"kind": "User", "name": "kube-apiserver-kubelet-client"},
+                ]),
+                binding("kubeadm:cluster-admins", "cluster-admin", [{"kind": "Group", "name": "kubeadm:cluster-admins"}]),
                 binding("tenant-cluster-admin", "cluster-admin", [{"kind": "User", "name": "alice"}]),
                 binding("support-binding", "support", [{"kind": "Group", "name": "provider:support"}]),
             ),
@@ -136,6 +147,11 @@ class KubernetesNodesProxyTests(unittest.TestCase):
             {
                 "role": "cluster-admin", "binding": "cluster-admin",
                 "subject": {"kind": "User", "namespace": "", "name": "alice"},
+                "resourceNames": [],
+            },
+            {
+                "role": gc, "binding": "copied-gc",
+                "subject": gc_sa,
                 "resourceNames": [],
             },
             {
