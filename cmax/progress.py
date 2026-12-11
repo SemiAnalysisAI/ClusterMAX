@@ -45,6 +45,7 @@ FAILED = "failed"
 # and start, and a display with nothing running looks as stalled as no display
 # at all.
 STARTUP_GROUP = "STARTUP"
+CHECKS_GROUP = "AUDIT CHECKS"
 FINALIZE_GROUP = "FINALIZE"
 
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -348,9 +349,9 @@ def audit_plan(script_dir: Path, harness: str, scope: str = "full") -> list[Step
         plan.extend(collector_steps(collector))
     plan.append(
         Step(
-            group=FINALIZE_GROUP,
-            label="Audit checks",
-            pattern=_label_pattern("Audit checks"),
+            group=CHECKS_GROUP,
+            label="Running checks",
+            pattern=_label_pattern("Running checks"),
         )
     )
     plan.append(

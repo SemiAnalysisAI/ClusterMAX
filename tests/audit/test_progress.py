@@ -104,7 +104,7 @@ class PlanExtractionTests(unittest.TestCase):
         for profile in ("security", "versions", "hardware", "networking"):
             with self.subTest(profile=profile):
                 labels = [step.label for step in progress.audit_plan(WORKLOAD, "slurm", scope=profile)]
-                self.assertIn("Audit checks", labels)
+                self.assertIn("Running checks", labels)
                 self.assertNotIn("Summarizing findings", labels)
         self.assertIn("Summarizing findings", [step.label for step in progress.audit_plan(WORKLOAD, "slurm")])
 
@@ -383,10 +383,10 @@ class LiveDisplayTests(unittest.TestCase):
     def test_log_header_names_the_running_audit_check(self) -> None:
         display = self.display()
         display.progress.start()
-        display.feed(section("Audit checks"))
+        display.feed(section("Running checks"))
         display.feed("Running audit check: NIC topology")
         header = progress.strip_ansi(display._tui_header_text().value)
-        self.assertIn("RUNNING · Audit checks → NIC topology", header)
+        self.assertIn("RUNNING · Running checks → NIC topology", header)
 
     def test_close_erases_the_region_and_restores_the_cursor(self) -> None:
         display = self.display()
@@ -420,7 +420,7 @@ class EndToEndTests(unittest.TestCase):
             "",
             'echo "─── Node Summary ───"',
             'echo "  some detail"',
-            'echo "─── Audit checks ───"',
+            'echo "─── Running checks ───"',
             'echo "Running audit check: NIC topology"',
             'echo "─── Writing results ───"',
             'echo "AUDIT FINDINGS (2)"',
@@ -453,7 +453,7 @@ class EndToEndTests(unittest.TestCase):
         self.assertIn("some detail", output)
         self.assertIn("─── Node Summary ───", output)
         self.assertIn("2. NODE INVENTORY / Node Summary", shown)
-        self.assertIn("FINALIZE / Audit checks", shown)
+        self.assertIn("AUDIT CHECKS / Running checks", shown)
         self.assertIn("checks in", shown)
         self.assertNotIn("\x1b[", shown)
         self.assertEqual(tracker.completed, tracker.total)
@@ -517,7 +517,7 @@ class EndToEndTests(unittest.TestCase):
                 "#!/bin/bash\n"
                 'echo "─── Node Summary ───"\n'
                 r"printf 'dmesg: \xff\xfe bad bytes\n'" + "\n"
-                'echo "─── Audit checks ───"\n'
+                'echo "─── Running checks ───"\n'
             )
             plan = progress.audit_plan(WORKLOAD, "slurm")
             tracker = progress.AuditProgress(plan, title="audit", clock=StepClock())
