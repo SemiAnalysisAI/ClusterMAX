@@ -19,7 +19,10 @@ def _cx(status, *devices):
     return {
         "status": status,
         "minimum": "43.8002",
-        "devices": [{"device": d, "version": v, "status": s} for d, v, s in devices],
+        "devices": [
+            {"device": d, "version": v, "status": s, "minimum": f"{v.split('.')[0]}.43.8002"}
+            for d, v, s in devices
+        ],
     }
 
 
@@ -79,16 +82,18 @@ def test_one_failing_host_fails_the_fleet(
 def test_connectx_devices_keep_their_host():
     payload = {
         "sampled": {"securityVersions": {"connectxFirmware": _cx("pass")}, "security": {}},
-        "hostsTotal": 2,
+        "hostsTotal": 3,
         "hosts": [
             _host("gpu-a", {"connectxFirmware": _cx("pass", ("rail0", "28.47.1000", "pass"))}),
             _host("gpu-b", {"connectxFirmware": _cx("fail", ("rail0", "28.43.1000", "fail"))}),
+            _host("gpu-c", {"connectxFirmware": _cx("fail", ("dpu0", "32.43.1000", "fail"))}),
         ],
     }
     cx = fleet.merge(payload)["securityVersions"]["connectxFirmware"]
     assert cx["status"] == "fail"
-    assert [d["device"] for d in cx["devices"]] == ["gpu-a/rail0", "gpu-b/rail0"]
-    assert [d["host"] for d in cx["devices"]] == ["gpu-a", "gpu-b"]
+    assert [d["device"] for d in cx["devices"]] == ["gpu-a/rail0", "gpu-b/rail0", "gpu-c/dpu0"]
+    assert [d["host"] for d in cx["devices"]] == ["gpu-a", "gpu-b", "gpu-c"]
+    assert cx["minimum"] == "28.43.8002; 32.43.8002"
 
 
 def test_driver_cves_merge_independently_and_keep_coverage_gaps():
