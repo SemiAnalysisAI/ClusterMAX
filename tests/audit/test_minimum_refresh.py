@@ -268,6 +268,15 @@ class ExtractorTest(unittest.TestCase):
         self.assertEqual(pair["retiredBranches"], {"570": 5821, "590": 5821})
         self.assertEqual(pair["unfixedBranches"], {})
 
+        # A retired branch leaves `branches` without tripping the downgrade guard.
+        data = baseline()
+        driver = data["components"]["nvidiaDriver"]
+        del driver["branches"]["610"]
+        with self.assertRaisesRegex(fr.MinimumRefreshError, "nvidiaDriver.610: branch minimum"):
+            fr.verify(data, baseline())
+        driver["retiredBranches"]["610"] = 5950
+        fr.verify(data, baseline())
+
     def test_driver_merge_order_and_numeric_comparison(self) -> None:
         newest_first = fr.nvidia_driver_minimums(
             refs=[{"year": 2026, "aId": 5821}, {"year": 2026, "aId": 5747}], fetch=self.stub
@@ -1218,6 +1227,9 @@ class VersionPhraseTest(unittest.TestCase):
             "28.4702": ("fixed", "28.4702"),
             "1.7.21 and older versions": ("legacy", "1.7.21"),
             "All supported versions": (None, None),
+            "R580(All driver versions prior to 580.196.11 )": ("priorTo", "580.196.11"),
+            "580.196.11(Available December 7, 2026)": ("fixed", "580.196.11"),
+            "580.196.07(All versions prior to and including vGPU Software 19.7)": (None, "580.196.07"),
         }
         for phrase, expected in cases.items():
             with self.subTest(phrase=phrase):
@@ -1442,7 +1454,7 @@ class AmdRocmMinimumTest(unittest.TestCase):
 
     def test_wording_variants_inline_tags_and_non_rocm_rows(self) -> None:
         self.set_page("amd-sb-6027", amd_page([
-            ["AMD Instinct\u2122 MI210 AMD Instinct\u2122 MI250", "CVE-2025-11111", "ROCm\u2122 6.4", "2025-01-02"],
+            ["AMD Instinct\u2122 MI210 AMD Instinct\u2122 MI250", "CVE-2025-11111", "MU4 & ROCm\u2122 6.4<sup>1</sup>", "2025-01-02"],
             ["AMD Instinct MI300A", "CVE-2025-22222 (non-AMD)", "BKC 26 (ROCm 7.0.1)", "2025-03-04"],
             ["AMD Instinct MI300X<sup>1</sup>", '<a href="#footnotes">CVE-2025-33333</a><sup>2</sup>', "ROC 6.3", "2025-05-06"],
             ["AMD Instinct MI300X", "CVE-2025-44444", "GIM 8.4.0.K", "2025-01-02"],
@@ -1466,7 +1478,7 @@ class AmdRocmMinimumTest(unittest.TestCase):
 
     def test_malformed_or_unreadable_bulletins_fail_closed(self) -> None:
         cases = (
-            ("footnote-on-release", amd_page([["AMD Instinct MI300X", "CVE-2025-11111", "ROCm 6.4<sup>1</sup>", "2025-01-02"]]), "does not parse as one exact release"),
+            ("two-rocm-releases", amd_page([["AMD Instinct MI300X", "CVE-2025-11111", "ROCm 6.3 & ROCm 6.4", "2025-01-02"]]), "does not parse as one exact release"),
             ("range-wording", amd_page([["AMD Instinct MI300X", "CVE-2025-11111", "Upgrade to ROCm 6.4 or later", "2025-01-02"]]), "does not parse as one exact release"),
             ("no-dated-header", amd_page([["AMD Instinct MI300X", "CVE-2025-11111", "ROCm 6.4", "2025-01-02"]], header=("Product", "CVE", "Mitigation")), "outside the dated mitigation tables"),
             ("no-revision", amd_page([["AMD Instinct MI300X", "CVE-2025-11111", "ROCm 6.4", "2025-01-02"]], revision=None), "found no Initial publication revision"),
