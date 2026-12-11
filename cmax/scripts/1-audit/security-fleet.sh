@@ -702,7 +702,7 @@ merge_security_fleet() {
 
     SECURITY_VERSION_AUDIT_JSON=$(jq -c '.securityVersions // {}' <<< "$JSON_OUTPUT")
     SECURITY_ADVISORY_JSON=$(jq -c '.security // {}' <<< "$JSON_OUTPUT")
-    print_section "Security fleet evidence"
+    print_section "Fleet Security Evidence"
     if [[ "$harness" == "slurm" ]]; then
         WORKER_CHECK_OUTPUT="$sampled_out"
         collect_slurm_pwnescape_fleet

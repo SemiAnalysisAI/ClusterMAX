@@ -45,6 +45,7 @@ FAILED = "failed"
 # and start, and a display with nothing running looks as stalled as no display
 # at all.
 STARTUP_GROUP = "STARTUP"
+CHECKS_GROUP = "AUDIT CHECKS"
 FINALIZE_GROUP = "FINALIZE"
 
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -342,30 +343,30 @@ def collector_steps(script: Path | str) -> list[Step]:
 
 def audit_plan(script_dir: Path, harness: str, scope: str = "full") -> list[Step]:
     """Return the full expected step list for one `run.sh` invocation."""
-    plan = [Step(group=STARTUP_GROUP, label="Resolve audit plan and collector")]
+    plan = [Step(group=STARTUP_GROUP, label="Preparing audit")]
     collector = Path(script_dir) / f"cluster-audit-{harness}.sh"
     if collector.is_file():
         plan.extend(collector_steps(collector))
     plan.append(
         Step(
-            group=FINALIZE_GROUP,
-            label="Audit checks",
-            pattern=_label_pattern("Audit checks"),
+            group=CHECKS_GROUP,
+            label="Running checks",
+            pattern=_label_pattern("Running checks"),
         )
     )
     plan.append(
         Step(
             group=FINALIZE_GROUP,
-            label="Writing audit values",
-            pattern=_label_pattern("Writing audit values"),
+            label="Writing results",
+            pattern=_label_pattern("Writing results"),
         )
     )
     if scope == "full":
         plan.append(
             Step(
                 group=FINALIZE_GROUP,
-                label="Audit findings",
-                pattern=_label_pattern("Audit findings"),
+                label="Summarizing findings",
+                pattern=_label_pattern("Summarizing findings"),
             )
         )
     return plan
@@ -1751,6 +1752,11 @@ class LiveDisplay:
             return self._tui_header_cache
         try:
             owner = self._active_owner or self._current_owner()
+            step = next(
+                (s for s in self.progress.running_steps() if s.title == owner), None
+            )
+            if step is not None and step.detail:
+                owner = f"{owner} {self.renderer.theme.arrow} {step.detail}"
             self._tui_header_cache = ANSI(
                 self.theme_line(f" RUNNING · {owner} ", "36")
             )

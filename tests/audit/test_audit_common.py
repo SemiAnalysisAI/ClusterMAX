@@ -573,7 +573,7 @@ class CollectorSafetyTests(unittest.TestCase):
         blocks = {
             "host": bashtest.extract_block(
                 self.SLURM_SCRIPT,
-                'if [[ -n "$GPU_PARTITION" ]]; then\n    print_section "Checking compute node',
+                'if [[ -n "$GPU_PARTITION" ]]; then\n    print_section "Compute Node Check',
                 "# Build worker drive config JSON",
             ),
             "container": bashtest.extract_block(
@@ -2147,6 +2147,7 @@ def test_pyxis_failure_lines_keep_only_definitive_errors():
         ({"AMD_GPUS_PRESENT": "true"}, "rocm#image"),
         ({"AMD_GPUS_PRESENT": "false"}, "ngc#image"),
         ({"AMD_GPUS_PRESENT": "true", "CLUSTERMAX_PYXIS_CHECK_IMAGE": "custom#check"}, "custom#check"),
+        ({"CLUSTERMAX_CONTAINER_NGC_PYTORCH": ""}, "nvcr.io/nvidia/cuda:13.0.2-base-ubuntu24.04"),
     ],
 )
 def test_pyxis_check_image_follows_the_gpu_vendor(env, image):

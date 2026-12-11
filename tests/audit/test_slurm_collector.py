@@ -160,7 +160,7 @@ def test_slow_prolog_finding_shows_the_runtime() -> None:
     assert "41s" in graded(PROLOG, prolog("false", "41"))[0][0].detected
 
 
-PMIX_BLOCK = bashtest.extract_block(SLURM_SCRIPT, 'print_section "srun MPI plugins', "# SECTION 5")
+PMIX_BLOCK = bashtest.extract_block(SLURM_SCRIPT, 'print_section "srun MPI Plugins', "# SECTION 5")
 
 
 @pytest.mark.parametrize("body, expected", [

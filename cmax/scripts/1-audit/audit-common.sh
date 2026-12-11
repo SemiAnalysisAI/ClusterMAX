@@ -800,7 +800,8 @@ select_pyxis_check_image() {
     elif [[ -n "${CLUSTERMAX_CONTAINER_NGC_PYTORCH:-}" ]]; then
         printf '%s\n' "$CLUSTERMAX_CONTAINER_NGC_PYTORCH"
     else
-        printf '%s\n' "nvcr.io/nvidia/pytorch:26.04-py3"
+        # A small NGC image: the PyTorch image takes about 90s to import.
+        printf '%s\n' "nvcr.io/nvidia/cuda:13.0.2-base-ubuntu24.04"
     fi
 }
 

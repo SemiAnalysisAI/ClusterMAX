@@ -810,7 +810,7 @@ else
 
     echo "$JSON_OUTPUT" | jq . > "$OUTPUT_FILE"
 
-    print_section "Output"
+    print_section "Saving Results"
     print_info "JSON saved: ${OUTPUT_FILE}"
     echo ""
 fi

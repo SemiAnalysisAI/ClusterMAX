@@ -23,7 +23,7 @@ COLLECTOR = bashtest.extract_block(
 )
 GRADER = bashtest.extract_block(
     SLURM_AUDIT,
-    'print_section "NVIDIA HPC SDK (on compute node)"',
+    'print_section "NVIDIA HPC SDK (compute node)"',
     "# Head-vs-worker consistency",
 )
 VERSION_GE = bashtest.extract_function(AUDIT_COMMON, "version_ge")

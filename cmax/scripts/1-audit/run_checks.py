@@ -176,6 +176,30 @@ def discover_gpu_operator_namespace() -> str | None:
     return select_gpu_operator_namespace(names)
 
 
+# Progress labels by check path; an unlisted check shows its path.
+CHECK_LABELS = {
+    "fabric/nccl-ib-qps-check.py": "NCCL InfiniBand queue pairs",
+    "fabric/nccl-topology-file-check.py": "NCCL topology file",
+    "fabric/nic-topology-check.py": "NIC topology",
+    "fabric/vf-interface-exposure.py": "VF interface exposure",
+    "fabric/virtio-net-check.py": "BlueField VIRTIO-Net isolation",
+    "gpu/vboost.py": "GPU vboost control",
+    "platform_config.py": "Platform configuration",
+    "system/arm-smmu-virtualization-check.py": "Arm SMMU virtualization",
+    "system/gpu_runtime_exposure.py": "GPU runtime exposure",
+    "system/hbm_memory_exposure.py": "GPU HBM exposure",
+    "system/hugepages.py": "Huge pages",
+    "system/ingress_nginx_cve_2025_1974.py": "ingress-nginx CVE-2025-1974",
+    "system/k8s_scheduling.py": "Kubernetes scheduling policy",
+    "system/kubernetes_nodes_proxy.py": "Kubernetes nodes/proxy access",
+    "system/ssh_pq_kex.py": "SSH post-quantum key exchange",
+    "system/storage_config.py": "Storage mounts",
+    "system/tenant_pod_defaults.py": "Tenant pod defaults",
+    "system/tls_endpoints.py": "TLS endpoints",
+    "system/vm-iommu-check.py": "VM IOMMU passthrough",
+}
+
+
 # Check keys whose payload is a {status, message} verdict. Each one prints a
 # summary line, and a fail / warning also reaches stderr so it is visible in a
 # scrolling run log before audit_findings.py collects it at the end.
@@ -246,7 +270,7 @@ def main(argv: list[str]) -> int:
         print("")
     for check in checks:
         rel = str(check.relative_to(check_root))
-        print(f"Running audit check: {rel}")
+        print(f"Running audit check: {CHECK_LABELS.get(rel, rel)}")
         env = {
             **os.environ,
             "CLUSTERMAX_AUDIT_HARNESS": harness,

@@ -315,7 +315,7 @@ if [[ -z "${SLURM_JOB_ID:-}" && -n "$GPU_PARTITION" ]]; then
 fi
 
 # SECTION 2.5: Worker Node Check (via srun)
-print_header "2.5. WORKER NODE CHECK (via srun)"
+print_header "2.5. WORKER NODE CHECK"
 
 WORKER_CHECK_OK="false"
 WORKER_HOSTNAME="none"
@@ -415,7 +415,7 @@ WORKER_NVME_TOTAL_GB="0"
 WORKER_MOUNTS_JSON="null"
 
 if [[ -n "$GPU_PARTITION" ]]; then
-    print_section "Checking compute node via srun (partition: ${GPU_PARTITION})"
+    print_section "Compute Node Check (partition ${GPU_PARTITION})"
     print_detail "Running single srun job to gather GPU, IB, and software facts..."
 
     # Deliver host-check.sh over srun stdin (no shared $HOME required) and request
@@ -683,11 +683,11 @@ if [[ "$WORKER_CHECK_OK" == "true" ]]; then
         TOTAL_GPUS=$(( DEFAULT_GPUS_PER_NODE * ESTIMATED_GPU_NODES ))
         print_detail "(GPU count defaulted: ${DEFAULT_GPUS_PER_NODE}/node × ${ESTIMATED_GPU_NODES} nodes; single-GPU check has constrained visibility)"
     fi
-    GPU_INVENTORY_SOURCE="from compute node: ${WORKER_HOSTNAME}"
+    GPU_INVENTORY_SOURCE="${WORKER_HOSTNAME}"
     print_section "GPU Inventory (${GPU_INVENTORY_SOURCE})"
 else
     # Head-node fallback - warn that this may not reflect compute nodes
-    GPU_INVENTORY_SOURCE="HEAD NODE FALLBACK - check unavailable"
+    GPU_INVENTORY_SOURCE="head node fallback"
     print_section "GPU Inventory (${GPU_INVENTORY_SOURCE})"
     if command -v nvidia-smi &> /dev/null; then
         GPU_MODEL=$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1 | tr ' ' '-' || echo "unknown")
@@ -758,7 +758,7 @@ else
 fi
 
 # PCIe ACS (path-scoped to GPU<->backend-NIC shared switches).
-print_section "PCIe ACS (Access Control Services)"
+print_section "PCIe ACS"
 ACS_ENABLED="unknown"
 ACS_SUPPORTED="${WORKER_ACS_SUPPORTED:-false}"
 ACS_BRIDGES="${WORKER_ACS_BRIDGES:-0}"
@@ -860,7 +860,7 @@ fi
 # AMD GPU stack: only meaningful when MI300/MI325/MI355 are present.
 # Many fields are empty on NVIDIA-only clusters; we still record so JSON
 # consumers can see "AMD checked, none present".
-print_section "AMD GPU Stack (rocm-smi, amd-smi, amd_peermem)"
+print_section "AMD GPU Stack"
 AMD_GPUS_PRESENT="false"
 ROCM_SMI_AVAILABLE="false"
 AMD_SMI_AVAILABLE="false"
@@ -992,7 +992,7 @@ gpu_idle_power_ceiling() {
 
 # GPU idle thermals/power: a 1-sample read with no workload.
 # Hot/idle = wrong fan curve, stuck clocks, or a noisy neighbor.
-print_section "GPU Idle Thermal/Power (single sample)"
+print_section "GPU Idle Thermal and Power"
 GPU_IDLE_TEMP_MAX="${WORKER_GPU_IDLE_TEMP_MAX:-unknown}"
 GPU_IDLE_POWER_MAX="${WORKER_GPU_IDLE_POWER_MAX:-unknown}"
 if [[ "$WORKER_CHECK_OK" == "true" && "$GPU_IDLE_TEMP_MAX" != "unknown" ]]; then
@@ -1065,7 +1065,7 @@ else
 fi
 
 # NCU (NVIDIA Nsight Compute) - checked on compute node
-print_section "NCU (NVIDIA Nsight Compute)"
+print_section "Nsight Compute"
 NCU_INSTALLED="false"
 NCU_VERSION="unknown"
 NCU_PATH=""
@@ -1108,7 +1108,7 @@ fi
 # NCU Profiling Permissions
 # Without this, every user gets: ==ERROR== ERR_NVGPUCTRPERM: Permission denied
 # Ref: https://gist.github.com/msaroufim/9e56ce5d42a5e9ccd5e938c83181ea47
-print_section "NCU Profiling Permissions (NVreg_RestrictProfilingToAdminUsers)"
+print_section "GPU Profiling Permissions"
 NCU_PROFILING_ENABLED="unknown"
 NCU_PROFILING_CONF_FOUND="false"
 
@@ -1135,7 +1135,7 @@ else
 fi
 
 # Live NCU hardware counter test on compute node.
-print_section "NCU Hardware Counter Access (Live Test)"
+print_section "GPU Hardware Counter Access"
 NCU_COUNTER_ACCESS="unknown"
 
 if [[ "$WORKER_CHECK_OK" == "true" ]]; then
@@ -1180,7 +1180,7 @@ else
 fi
 
 # perf access (Linux performance counters)
-print_section "perf Access (Linux Performance Counters)"
+print_section "Linux perf Access"
 PERF_INSTALLED="false"
 PERF_EVENT_PARANOID="unknown"
 PERF_KPTR_RESTRICT="unknown"
@@ -1244,7 +1244,7 @@ fi
 print_header "4. NVIDIA HPC SDK & SOFTWARE STACK"
 
 # NVCC / CUDA - use worker check (compute node is authoritative)
-print_section "CUDA Toolkit (on compute node)"
+print_section "CUDA Toolkit (compute node)"
 NVCC_PATH=""
 NVCC_IN_PATH="false"
 NVCC_VERSION="unknown"
@@ -1312,7 +1312,7 @@ fi
 
 # NVIDIA HPC SDK - from worker check (/opt is typically node-local, so the head
 # node's /opt does not reflect the compute image).
-print_section "NVIDIA HPC SDK (on compute node)"
+print_section "NVIDIA HPC SDK (compute node)"
 NVHPC_INSTALLED="false"
 NVHPC_STATUS="unknown"
 NVHPC_VERSION="unknown"
@@ -1368,7 +1368,7 @@ if [[ "$WORKER_CHECK_OK" == "true" && "$NVHPC_ON_HEAD" != "$NVHPC_ON_WORKERS" ]]
 fi
 
 # NCCL - use worker check (libnccl.so must be visible on compute nodes)
-print_section "NCCL (on compute node)"
+print_section "NCCL (compute node)"
 NCCL_VERSION="unknown"
 NCCL_INSTALLED="false"
 NCCL_PATH="none"
@@ -1412,7 +1412,7 @@ fi
 
 # Check NCCL config - check both head node and worker (via check)
 NCCL_CONF="/etc/nccl.conf"
-print_section "NCCL Auto-Config Check (/etc/nccl.conf)"
+print_section "NCCL Config File"
 NCCL_CONF_OVERRIDES="false"
 if [[ "$WORKER_CHECK_OK" == "true" ]]; then
     if [[ "$WORKER_NCCL_CONF_OVERRIDES" == "true" ]]; then
@@ -1440,7 +1440,7 @@ else
 fi
 
 # MPI / HPC-X - use worker check (mpirun must work on compute nodes)
-print_section "MPI & HPC-X (on compute node)"
+print_section "MPI & HPC-X (compute node)"
 MPIRUN_PATH=""
 MPI_INSTALLED="false"
 HPCX_IN_PATH="false"
@@ -1507,7 +1507,7 @@ elif [[ "$HPCX_IN_PATH" == "false" || "$HPCX_IN_PATH" == "" ]]; then
 fi
 
 # srun --mpi=list / PMIx integration
-print_section "srun MPI plugins (--mpi=list)"
+print_section "srun MPI Plugins"
 SRUN_MPI_LIST=""
 # null = unknown: srun missing or --mpi=list failed, so no pmix verdict.
 SRUN_MPI_PMIX="null"
@@ -1628,7 +1628,7 @@ detect_pyxis_version() {
 
 # Pyxis is a Slurm SPANK plugin, so its command-line interface appears directly
 # in srun. This check avoids a container image pull and a queued GPU allocation.
-print_section "Pyxis (SLURM Container Plugin)"
+print_section "Pyxis"
 PYXIS_INSTALLED="false"
 PYXIS_RUNTIME_WORKS="false"
 PYXIS_CLI_AVAILABLE="false"
@@ -1773,14 +1773,15 @@ else
     print_warn "Worker container check skipped (no GPU partition or check script unavailable) - Docker / NVIDIA runtime unverified from this vantage; not evidence of absence"
 fi
 
-# Run a campaign image (not a Docker Hub library image, which can 401 on manifests)
+# Run an NGC image (not a Docker Hub library image, which can 401 on manifests)
 # on a GPU worker to verify Pyxis and Enroot end-to-end.
 if pyxis_worker_test_should_run "$PYXIS_CLI_AVAILABLE" "$GPU_PARTITION"; then
     PYXIS_RUNTIME_ATTEMPTED="true"
-    print_section "Pyxis Worker Runtime Test"
+    print_section "Pyxis Container Runtime"
     PYXIS_CHECK_IMAGE="$(select_pyxis_check_image)"
     PYXIS_CHECK_TIMEOUT_S="${CLUSTERMAX_PYXIS_CHECK_TIMEOUT_S:-600}"
     PYXIS_CHECK_JOB_NAME="cmax-audit-pyxis-${AUDIT_TIMESTAMP_FILE}-$$"
+    print_detail "Importing ${PYXIS_CHECK_IMAGE} and starting it on a GPU worker..."
     if [[ -n "${CLUSTERMAX_STEP_TMPDIR:-}" ]]; then
         print_detail "Check TMPDIR: ${CLUSTERMAX_STEP_TMPDIR} (CLUSTERMAX_STEP_TMPDIR)"
     fi
@@ -1886,7 +1887,7 @@ MLNX_DEVICES="none"
 
 # MOFED version - from worker check. The login node often has only a management
 # NIC and no MOFED, so a head-node check misreports clusters whose workers have it.
-print_section "MOFED (Mellanox OFED) (on compute node)"
+print_section "MOFED (compute node)"
 MOFED_VERSION="none"
 if [[ "$WORKER_CHECK_OK" == "true" ]]; then
     MOFED_VERSION="${WORKER_MOFED_VERSION:-none}"
@@ -1908,7 +1909,7 @@ else
 fi
 
 # InfiniBand devices - use worker check (compute nodes have HPC fabric HCAs)
-print_section "InfiniBand Devices (on compute node)"
+print_section "InfiniBand Devices (compute node)"
 if [[ "$WORKER_CHECK_OK" == "true" ]]; then
     if [[ -n "$WORKER_IB_DEVICES" ]]; then
         IB_INSTALLED="true"
@@ -1950,7 +1951,7 @@ else
 fi
 
 # HCA Naming Validation - mlx5_N standard required for NCCL auto-detection
-print_section "HCA Naming Validation (NCCL auto-detection)"
+print_section "HCA Naming"
 HCA_NAMING_VALID="false"
 HCA_NON_STANDARD=()
 
@@ -1985,7 +1986,7 @@ else
 fi
 
 # IB PKey Check - use worker check data
-print_section "IB Partition Key (PKey) Configuration"
+print_section "IB Partition Keys"
 IB_PKEYS_CONFIGURED="false"
 IB_PKEY_COUNT=0
 ROCE_MODE="false"
@@ -2298,7 +2299,7 @@ fi
 
 # SHARP check - from worker check. sharp_hello, the SHARP tree, and the AM-key
 # config are compute/fabric-node properties; the login node may lack them.
-print_section "SHARP (Scalable Hierarchical Aggregation and Reduction Protocol)"
+print_section "SHARP"
 SHARP_AVAILABLE="false"
 SHARP_AM_KEY_CONFIGURED="false"
 
@@ -2640,7 +2641,7 @@ fi
 # DCGM Integration with SLURM
 # DCGM runs on compute nodes (alongside GPUs), not the head node.
 # Primary source: worker check. Head node is fallback for dcgmi binary check only.
-print_section "DCGM (Data Center GPU Manager) - on compute node"
+print_section "DCGM (compute node)"
 DCGM_INSTALLED="false"
 DCGM_SLURM="false"
 DCGM_HEALTH_WATCHES_ENABLED="false"
@@ -2775,7 +2776,7 @@ TASK_PROLOG=$(echo "$SLURM_CONFIG_FULL" | grep "TaskProlog" | awk '{print $3}')
 PROLOG_RUNTIME_SEC="unmeasured"
 PROLOG_FAST="unknown"
 if [[ -n "$GPU_PARTITION" && "$WORKER_CHECK_OK" == "true" ]]; then
-    print_section "Prolog Runtime (timed srun)"
+    print_section "Prolog Runtime"
     PROLOG_GRES_COUNT="$DEFAULT_GPUS_PER_NODE"
     if [[ "$GPUS_PER_NODE" -gt 0 ]]; then
         PROLOG_GRES_COUNT="$GPUS_PER_NODE"
@@ -3450,7 +3451,7 @@ else
 
     echo "$JSON_OUTPUT" | jq . > "$OUTPUT_FILE"
 
-    print_section "Output"
+    print_section "Saving Results"
     print_info "JSON saved: ${OUTPUT_FILE}"
     echo ""
 fi

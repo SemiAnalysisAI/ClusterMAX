@@ -54,7 +54,7 @@ class PlanExtractionTests(unittest.TestCase):
         steps = progress.collector_steps(WORKLOAD / "cluster-audit-slurm.sh")
         groups = [step.group for step in steps]
         self.assertIn("1. SLURM VERSION & CLUSTER IDENTITY", groups)
-        self.assertIn("2.5. WORKER NODE CHECK (via srun)", groups)
+        self.assertIn("2.5. WORKER NODE CHECK", groups)
         self.assertIn("7. NETWORKING & INFINIBAND", groups)
         first_seen = []
         for group in groups:
@@ -72,7 +72,7 @@ class PlanExtractionTests(unittest.TestCase):
                 steps = progress.collector_steps(WORKLOAD / f"cluster-audit-{harness}.sh")
                 labels = [step.label for step in steps]
                 self.assertEqual(labels.count('UFM "Secured Bare Metal Cloud" Profile'), 1, harness)
-                self.assertEqual(labels.count("Security fleet evidence"), 1, harness)
+                self.assertEqual(labels.count("Fleet Security Evidence"), 1, harness)
                 self.assertEqual(labels.count("GPU Inventory …"), harness != "k8s")
                 pairs = [(step.group, step.label) for step in steps]
                 self.assertEqual(len(pairs), len(set(pairs)), harness)
@@ -84,7 +84,7 @@ class PlanExtractionTests(unittest.TestCase):
                 security = progress.audit_plan(WORKLOAD, harness, scope="security")
                 self.assertEqual(
                     [step.label for step in security],
-                    [step.label for step in full if step.label != "Audit findings"],
+                    [step.label for step in full if step.label != "Summarizing findings"],
                 )
 
     def test_standalone_plan_excludes_scheduler_checks(self) -> None:
@@ -104,9 +104,9 @@ class PlanExtractionTests(unittest.TestCase):
         for profile in ("security", "versions", "hardware", "networking"):
             with self.subTest(profile=profile):
                 labels = [step.label for step in progress.audit_plan(WORKLOAD, "slurm", scope=profile)]
-                self.assertIn("Audit checks", labels)
-                self.assertNotIn("Audit findings", labels)
-        self.assertIn("Audit findings", [step.label for step in progress.audit_plan(WORKLOAD, "slurm")])
+                self.assertIn("Running checks", labels)
+                self.assertNotIn("Summarizing findings", labels)
+        self.assertIn("Summarizing findings", [step.label for step in progress.audit_plan(WORKLOAD, "slurm")])
 
     def test_run_sh_phase_markers_match_the_plan(self) -> None:
         for scope in ("full", "security", "hardware"):
@@ -161,11 +161,11 @@ class PlanExtractionTests(unittest.TestCase):
     def test_interpolated_labels_match_the_resolved_output(self) -> None:
         steps = progress.collector_steps(WORKLOAD / "cluster-audit-slurm.sh")
         check = next(
-            step for step in steps if step.label.startswith("Checking compute node")
+            step for step in steps if step.label.startswith("Compute Node Check")
         )
         self.assertIsNotNone(check.pattern)
         self.assertTrue(
-            check.pattern.match("Checking compute node via srun (partition: gpu)")
+            check.pattern.match("Compute Node Check (partition gpu)")
         )
         self.assertFalse(check.pattern.match("Compute Node OS / Image"))
         steps = progress.collector_steps(WORKLOAD / "audit-common.sh")
@@ -380,6 +380,14 @@ class LiveDisplayTests(unittest.TestCase):
         display.feed("  some ordinary detail line")
         self.assertEqual(display.stream.getvalue(), "")
 
+    def test_log_header_names_the_running_audit_check(self) -> None:
+        display = self.display()
+        display.progress.start()
+        display.feed(section("Running checks"))
+        display.feed("Running audit check: NIC topology")
+        header = progress.strip_ansi(display._tui_header_text().value)
+        self.assertIn("RUNNING · Running checks → NIC topology", header)
+
     def test_close_erases_the_region_and_restores_the_cursor(self) -> None:
         display = self.display()
         display.progress.start()
@@ -412,9 +420,9 @@ class EndToEndTests(unittest.TestCase):
             "",
             'echo "─── Node Summary ───"',
             'echo "  some detail"',
-            'echo "─── Audit checks ───"',
-            'echo "Running audit check: fabric/nic-topology-check.py"',
-            'echo "─── Writing audit values ───"',
+            'echo "─── Running checks ───"',
+            'echo "Running audit check: NIC topology"',
+            'echo "─── Writing results ───"',
             'echo "AUDIT FINDINGS (2)"',
             'echo "  driver not installed"',
             "exit ${FAKE_EXIT:-0}",
@@ -445,7 +453,7 @@ class EndToEndTests(unittest.TestCase):
         self.assertIn("some detail", output)
         self.assertIn("─── Node Summary ───", output)
         self.assertIn("2. NODE INVENTORY / Node Summary", shown)
-        self.assertIn("FINALIZE / Audit checks", shown)
+        self.assertIn("AUDIT CHECKS / Running checks", shown)
         self.assertIn("checks in", shown)
         self.assertNotIn("\x1b[", shown)
         self.assertEqual(tracker.completed, tracker.total)
@@ -509,7 +517,7 @@ class EndToEndTests(unittest.TestCase):
                 "#!/bin/bash\n"
                 'echo "─── Node Summary ───"\n'
                 r"printf 'dmesg: \xff\xfe bad bytes\n'" + "\n"
-                'echo "─── Audit checks ───"\n'
+                'echo "─── Running checks ───"\n'
             )
             plan = progress.audit_plan(WORKLOAD, "slurm")
             tracker = progress.AuditProgress(plan, title="audit", clock=StepClock())
