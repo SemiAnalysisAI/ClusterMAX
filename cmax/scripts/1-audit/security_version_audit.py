@@ -1795,7 +1795,12 @@ def connectx_firmware_verdict(version: str) -> Verdict:
         return _minimums_unavailable(version, MinimumDataError(str(exc)))
 
     advisory = _advisory(block)
-    minimum = ", ".join(f"{train}.{trains[train]}" for train in sorted(trains))
+    # The table stores train.patch; prefix the family so minimums read in the
+    # same family.train.patch form as the observed firmware.
+    def listed(family: object) -> str:
+        return ", ".join(f"{family}.{train}.{trains[train]}" for train in sorted(trains))
+
+    minimum = listed("xx")
     observed = re.search(r"\d+(?:\.\d+){0,3}", version)
     if observed is None or len(observed.group(0).split(".")) < 3:
         return _unknown(version, minimum, advisory, "NIC firmware version is unavailable")
@@ -1803,6 +1808,7 @@ def connectx_firmware_verdict(version: str) -> Verdict:
     if parsed is None:
         return _unknown(version, minimum, advisory, "NIC firmware version is unavailable")
     family, train, patch = parsed
+    minimum = listed(family)
     if train not in trains:
         # The first firmware field identifies the hardware family. ConnectX-6
         # DX and DE share 22, so a GA row must name both to cover 22.
@@ -1819,10 +1825,11 @@ def connectx_firmware_verdict(version: str) -> Verdict:
                 product = " / ".join(products_for_family)
                 minimum_pair = tuple(int(part) for part in floor.groups())
                 if (train, patch) >= minimum_pair:
+                    ga_minimum = f"{family}.{ga['minimum']} or newer"
                     return Verdict(
-                        version, "pass", f"{ga['minimum']} or newer", advisory,
+                        version, "pass", ga_minimum, advisory,
                         f"Meets NVIDIA's explicit {product} GA fixed range "
-                        f"({ga['minimum']} or newer) for this advisory",
+                        f"({ga_minimum}) for this advisory",
                     )
         newest_train = max(trains)
         return _unknown(
@@ -1835,7 +1842,7 @@ def connectx_firmware_verdict(version: str) -> Verdict:
     # The bulletin covers the observed train, so the minimum names that
     # train's fixed patch alone. Listing every train's minimum asked a reader
     # to work out which one applied to their card.
-    train_minimum = f"{train}.{trains[train]}"
+    train_minimum = f"{family}.{train}.{trains[train]}"
     passed = patch >= trains[train]
     return Verdict(
         version,

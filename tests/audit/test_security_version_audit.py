@@ -625,10 +625,10 @@ class ConnectxFirmwarePolicyTests(unittest.TestCase):
         train, patch = sorted(self.trains.items())[0]
         failing = security.connectx_firmware_verdict(f"40.{train}.{patch - 1}")
         self.assertEqual(failing.status, "fail")
-        self.assertEqual(failing.minimum, f"{train}.{patch}")
+        self.assertEqual(failing.minimum, f"40.{train}.{patch}")
         self.assertIn("Below", failing.detail)
         passing = security.connectx_firmware_verdict(f"40.{train}.{patch}")
-        self.assertEqual(passing.minimum, f"{train}.{patch}")
+        self.assertEqual(passing.minimum, f"40.{train}.{patch}")
         self.assertIn("Meets", passing.detail)
 
     def test_ga_range_covers_every_listed_nic_and_dpu_family(self) -> None:
@@ -672,6 +672,7 @@ class ConnectxFirmwarePolicyTests(unittest.TestCase):
         verdict = security.connectx_firmware_verdict(f"40.{unassessed}.9999")
         self.assertEqual(verdict.status, "unknown")
         self.assertIn(str(unassessed), verdict.detail)
+        self.assertTrue(all(m.startswith("40.") for m in verdict.minimum.split(", ")))
         for short in ("46.3007", "35.8001"):
             self.assertEqual(security.connectx_firmware_verdict(short).status, "unknown")
 
