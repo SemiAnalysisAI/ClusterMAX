@@ -176,14 +176,21 @@ class TlsEndpointTests(unittest.TestCase):
             ("0500000A:280A", "01"),   # 10.0.0.5:10250, established
             ("0500000A:0016", "0A"),   # 10.0.0.5:22, not a TLS port
         ])
-        tcp6 = header + "   0: 00000000000000000000000000000000:280A 00000000000000000000000000000000:0000 0A\n"
+        tcp6 = header + "".join(f"   0: {local} 00000000000000000000000000000000:0000 0A\n" for local in [
+            "00000000000000000000000000000000:280A",  # [::]:10250
+            "0000000000000000FFFF00000100007F:01BB",  # [::ffff:127.0.0.1]:443, loopback only
+            "0000000000000000FFFF00000700000A:01BB",  # [::ffff:10.0.0.7]:443
+            "000080FE000000000000000001000000:01BB",  # [fe80::1]:443 on eth0
+        ])
         with tempfile.TemporaryDirectory() as proc_net:
             Path(proc_net, "tcp").write_text(tcp)
             Path(proc_net, "tcp6").write_text(tcp6)
+            Path(proc_net, "if_inet6").write_text("fe800000000000000000000000000001 02 40 20 80     eth0\n")
             endpoints = check.host_endpoints("node", proc_net)
         self.assertEqual([(e["name"], e["address"], e["port"]) for e in endpoints], [
             ("node https-alt 127.0.0.1", "127.0.0.1", 8443), ("node https 10.0.0.5", "10.0.0.5", 443),
             ("node https 10.0.0.6", "10.0.0.6", 443), ("node kubelet ::1", "::1", 10250),
+            ("node https 10.0.0.7", "10.0.0.7", 443), ("node https fe80::1%eth0", "fe80::1%eth0", 443),
         ])
 
     def test_k8s_probes_api_server_and_gpu_node_kubelets(self) -> None:

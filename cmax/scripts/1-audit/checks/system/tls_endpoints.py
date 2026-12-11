@@ -209,6 +209,15 @@ def grade_endpoint(endpoint: dict[str, Any], probe: Callable[..., dict[str, Any]
 def _proc_listeners(proc_net: str = "/proc/net") -> list[tuple[str, int]]:
     """Non-loopback TCP listeners as (probe address, port)."""
     listeners = []
+    # A link-local listener can only be probed through its interface, which /proc/net/if_inet6 names.
+    scopes = {}
+    try:
+        for line in Path(proc_net, "if_inet6").read_text().splitlines():
+            fields = line.split()
+            if len(fields) == 6:
+                scopes[ipaddress.ip_address(bytes.fromhex(fields[0]))] = fields[5]
+    except (OSError, ValueError):
+        pass
     for name, family in (("tcp", 4), ("tcp6", 6)):
         try:
             lines = Path(proc_net, name).read_text().splitlines()[1:]
@@ -223,11 +232,15 @@ def _proc_listeners(proc_net: str = "/proc/net") -> list[tuple[str, int]]:
             # /proc/net stores each 32-bit word of the address in host byte order.
             packed = b"".join(packed[i:i + 4][::-1] for i in range(0, len(packed), 4)) if sys.byteorder == "little" else packed
             address = ipaddress.ip_address(packed)
+            # Python before 3.13 does not count ::ffff:127.0.0.1 as loopback.
+            if address.version == 6 and address.ipv4_mapped:
+                address = address.ipv4_mapped
             if address.is_loopback:
                 continue
             if address.is_unspecified:
                 address = ipaddress.ip_address("127.0.0.1" if family == 4 else "::1")
-            listeners.append((str(address), int(port_hex, 16)))
+            scope = scopes.get(address) if address.version == 6 and address.is_link_local else None
+            listeners.append((f"{address}%{scope}" if scope else str(address), int(port_hex, 16)))
     return listeners
 
 
