@@ -231,7 +231,7 @@ def test_product_scoped_ga_range(tmp_path, monkeypatch, connectx_block):
     for version, expected in (
         ("40.47.2526", "pass"), ("32.47.2526", "pass"),
         ("99.47.2526", "unknown"), ("12.47.2526", "unknown"),
-        ("40.45.9999", "unknown"), ("32.43.8001", "fail"),
+        ("40.45.9999", "fail"), ("32.43.8001", "fail"),
         ("40.46.3007", "fail"), ("40.46.3008", "pass"),
     ):
         assert policy.connectx_firmware_verdict(version).status == expected
