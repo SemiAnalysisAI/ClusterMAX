@@ -311,11 +311,12 @@ def nvidia_driver_verdict(version: str) -> Verdict:
 def nvidia_driver_cve_findings(
     version: str, *, gpu_vendor: str = "nvidia", nvidia_gpu_absent: bool = False
 ) -> dict[str, dict[str, Any]]:
-    """Assess the two CVEs only where bulletin 5861 supplies exact evidence.
+    """Assess the two CVEs from the fixes bulletin 5861 itself lists.
 
-    Branch identifiers and the disputed release line select evidence. They are
-    not minimums. A later component bulletin cannot silently become either
-    CVE's threshold, because the table has no per-CVE affected ranges.
+    The thresholds come from `bulletinBranches["5861"]`, so a later driver
+    bulletin that raises or retires a branch cannot move or erase them. A branch
+    newer than every 5861 branch clears NvRoot at the floor of the later
+    bulletin that lists it, because 5861 tells users to move to the latest branch.
     """
     bulletin = "https://github.com/NVIDIA/product-security/blob/main/2026/5861/5861.md"
     scope = (
@@ -333,13 +334,17 @@ def nvidia_driver_cve_findings(
     # numeric prefix as an upstream release.
     parsed = numeric_version(version) if re.fullmatch(r"\d{3}\.\d+\.\d+", version) else None
     branch = str(parsed[0]) if parsed else ""
-    minimum = (block.get("branches") or {}).get(branch)
-    covered = (
-        branch in {"580", "595", "610", "615"}
-        and str((block.get("branchSources") or {}).get(branch)) == "5861"
-        and isinstance(minimum, str)
-        and re.fullmatch(r"\d{3}\.\d+\.\d+", minimum) is not None
-        and minimum.split(".")[0] == branch
+    evidence_fixes = {
+        key: fixed for key, fixed in ((block.get("bulletinBranches") or {}).get("5861") or {}).items()
+        if str(key).isdigit() and isinstance(fixed, str)
+        and re.fullmatch(rf"{key}\.\d+\.\d+", fixed) is not None
+    }
+    minimum = evidence_fixes.get(branch)
+    covered = minimum is not None
+    floor = (block.get("branches") or {}).get(branch)
+    newer_branch = bool(
+        parsed and evidence_fixes and parsed[0] > max(int(key) for key in evidence_fixes)
+        and isinstance(floor, str) and re.fullmatch(rf"{branch}\.\d+\.\d+", floor)
     )
     # Bulletin 5861 lists fixes only for R580, R595, R610 and R615, and its
     # notes say that an earlier branch with no listed update must move to the
@@ -347,10 +352,7 @@ def nvidia_driver_cve_findings(
     # therefore has no NvRoot fix. Stealthium also reports R590, R575, R570 and
     # R565 and earlier as unpatched. A branch above the newest listed branch has
     # no bulletin evidence yet, so it stays unknown.
-    bulletin_branches = sorted(
-        int(key) for key, source in (block.get("branchSources") or {}).items()
-        if str(source) == "5861" and str(key).isdigit()
-    )
+    bulletin_branches = sorted(int(key) for key in evidence_fixes)
     branch_without_fix = bool(
         parsed and bulletin_branches
         and parsed[0] < bulletin_branches[-1]
@@ -361,12 +363,8 @@ def nvidia_driver_cve_findings(
     # and 610.57.04, which NVIDIA lists as fixed. Only the R615 bulletin fix is
     # corroborated, so that table entry is the single ForgePtr threshold for
     # every branch. NVIDIA's R580, R595 and R610 backports do not clear it.
-    forgeptr_minimum = (block.get("branches") or {}).get("615")
-    forgeptr_covered = (
-        str((block.get("branchSources") or {}).get("615")) == "5861"
-        and isinstance(forgeptr_minimum, str)
-        and re.fullmatch(r"615\.\d+\.\d+", forgeptr_minimum) is not None
-    )
+    forgeptr_minimum = evidence_fixes.get("615")
+    forgeptr_covered = forgeptr_minimum is not None
     findings: dict[str, dict[str, Any]] = {}
     for cve, name, slug in (
         ("CVE-2026-47591", "NvRoot", "nvroot"),
@@ -434,11 +432,21 @@ def nvidia_driver_cve_findings(
             else:
                 status, evidence = "pass", "vendor-fixed"
                 detail = "For a Linux display driver, the observed release meets NVIDIA's published fix for this CVE."
+        elif newer_branch and not forgeptr and parsed >= numeric_version(floor):
+            vendor_status, status, evidence = "reported_fixed", "pass", "later-branch-floor"
+            cve_minimum, cve_covered = floor, True
+            detail = (
+                f"Bulletin 5861 tells users to move to the latest branch. R{branch} is newer than "
+                f"every 5861 branch, and the observed release meets its published floor {floor}."
+            )
         verdict = Verdict(
             version or "unknown", status, cve_minimum if cve_covered else MINIMUMS_UNAVAILABLE,
             bulletin, detail,
         )
-        enforced = _verdict_record(verdict, "nvidiaDriver", cve_branch or None)
+        # Grace follows the table floor only while that floor is this fix. A
+        # later bulletin's floor carries its own dates, not the 5861 fix's.
+        same_fix = cve_covered and (block.get("branches") or {}).get(cve_branch) == cve_minimum
+        enforced = _verdict_record(verdict, "nvidiaDriver" if same_fix else None, cve_branch or None)
         findings[cve] = {
             **asdict(verdict),
             "name": name,

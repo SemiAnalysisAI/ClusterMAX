@@ -1127,6 +1127,7 @@ def nvidia_driver_minimums(
             ]
     branches: dict[str, str] = {}
     branch_sources: dict[str, int] = {}
+    bulletin_branches: dict[str, dict[str, str]] = {}
     sources: list[dict] = []
     listed: list[tuple[str, int, set[int]]] = []
     for ref, doc in documents:
@@ -1136,6 +1137,7 @@ def nvidia_driver_minimums(
             continue
         source = nvidia_source(a_id, year, doc)
         sources.append(source)
+        bulletin_branches[str(a_id)] = dict(sorted(extracted.items(), key=lambda kv: int(kv[0])))
         listed.append((str(source["released"])[:10], a_id, {int(b) for b in extracted}))
         for branch, fixed in extracted.items():
             current = branches.get(branch)
@@ -1153,13 +1155,18 @@ def nvidia_driver_minimums(
         if skipped_by:
             retired[branch] = min(skipped_by)[1]
             del branches[branch], branch_sources[branch]
-    unfixed = {
-        branch: {"cve": cve, "upgradeTo": target, "source": url}
-        for cve, (a_id, target, url) in NVIDIA_UNCONFIRMED_FIXES.items()
-        if branch_sources.get(target) == a_id
-        for branch in branches
-        if int(branch) < int(target) and branch_sources[branch] == a_id
-    }
+    # The researcher-confirmed fix stays the threshold after a later bulletin
+    # retires its branch. Every listed branch below it upgrades to the lowest
+    # listed branch at or above it.
+    unfixed: dict[str, dict[str, str]] = {}
+    for cve, (a_id, target, url) in NVIDIA_UNCONFIRMED_FIXES.items():
+        upgrade = [b for b in branches if int(b) >= int(target)]
+        if target not in bulletin_branches.get(str(a_id), {}) or not upgrade:
+            continue
+        upgrade_to = min(upgrade, key=int)
+        for branch in branches:
+            if int(branch) < int(target):
+                unfixed[branch] = {"cve": cve, "upgradeTo": upgrade_to, "source": url}
     # `source` stays the newest bulletin so the block keeps the single-source
     # shape every other component uses; `sources` and `branchSources` carry the
     # merge detail.
@@ -1180,6 +1187,7 @@ def nvidia_driver_minimums(
         "kind": "branchMap",
         "branches": dict(by_branch),
         "branchSources": {branch: branch_sources[branch] for branch, _ in by_branch},
+        "bulletinBranches": bulletin_branches,
         "retiredBranches": dict(sorted(retired.items(), key=lambda kv: int(kv[0]))),
         "unfixedBranches": dict(sorted(unfixed.items(), key=lambda kv: int(kv[0]))),
         "floorAvailability": minimum_availability,
