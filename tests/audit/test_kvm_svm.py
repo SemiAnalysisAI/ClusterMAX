@@ -193,11 +193,12 @@ def test_floor_comes_from_the_published_table(tmp_path, monkeypatch):
     table = tmp_path / "published.json"
     published = json.loads(minimum_versions.DEFAULT_PATH.read_text())
     _use_table(monkeypatch, table)
+    floor = published["components"]["linuxKvmSvm"]["branches"]["6.12"]
     for edit, passes in ((None, True), ("raise", False), ("drop", False)):
         if edit == "raise":
-            published["components"]["linuxKvmSvm"]["branches"]["6.12"] = "6.12.119"
+            published["components"]["linuxKvmSvm"]["branches"]["6.12"] = f"6.12.{int(floor.split('.')[2]) + 1}"
         elif edit == "drop":
             del published["components"]["linuxKvmSvm"]
         table.write_text(json.dumps(published))
         minimum_versions.load(refresh=True)
-        assert (kvm_svm.grade(facts())["status"] == "pass") is passes
+        assert (kvm_svm.grade(facts(floor))["status"] == "pass") is passes

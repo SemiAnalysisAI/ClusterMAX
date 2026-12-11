@@ -789,11 +789,12 @@ class AdvisoryBlockTests(TempDirMixin):
         ))
 
     def test_ubuntu_resolute_kernels_use_the_shipped_resolute_minimums(self) -> None:
+        packages = shipped_table()["components"]["ubuntuResolute"]["packages"]
         fixed = self.resolute_block(38)
-        self.assertEqual((fixed["badEpoll"]["status"], fixed["badEpoll"]["minimum"]), ("pass", "7.0.0-28.28"))
+        self.assertEqual((fixed["badEpoll"]["status"], fixed["badEpoll"]["minimum"]), ("pass", packages["linuxBadEpoll"]["fixed"]))
         self.assertEqual(fixed["fragnesia"]["status"], "pass")
-        self.assertEqual(fixed["fragnesia"]["ubuntuNoblePackageMinimum"], "7.0.0-22.22")
-        self.assertEqual(fixed["fragnesia"]["comparedAbiFloor"], "22")
+        self.assertEqual(fixed["fragnesia"]["ubuntuNoblePackageMinimum"], packages["linuxFragnesia"]["fixed"])
+        self.assertEqual(fixed["fragnesia"]["comparedAbiFloor"], str(packages["linuxFragnesia"]["abi"]))
 
         old = self.resolute_block(21)
         self.assertEqual((old["badEpoll"]["status"], old["fragnesia"]["status"]), ("fail", "fail"))
@@ -1054,9 +1055,10 @@ class DcgmVersionTests(TempDirMixin):
         undiscoverable = self.evaluate()
         self.assertEqual(undiscoverable["dcgmExporter"]["status"], "unknown")
 
-        gpu_op = self.evaluate("WORKER_DCGM_VERSION=not-found", image="4.5.0-4.8.2-ubuntu22.04")
+        exporter = shipped_table()["components"]["dcgmExporter"]["minimum"]
+        gpu_op = self.evaluate("WORKER_DCGM_VERSION=not-found", image=f"4.5.0-{exporter}-ubuntu22.04")
         self.assertEqual((gpu_op["dcgm"]["version"], gpu_op["dcgm"]["status"]), ("4.5.0", "fail"))
-        self.assertEqual((gpu_op["dcgmExporter"]["version"], gpu_op["dcgmExporter"]["status"]), ("4.8.2", "pass"))
+        self.assertEqual((gpu_op["dcgmExporter"]["version"], gpu_op["dcgmExporter"]["status"]), (exporter, "pass"))
 
         absent = self.evaluate("WORKER_DCGM_VERSION=not-found", present="false")
         self.assertEqual((absent["dcgm"]["status"], absent["dcgm"]["version"]), ("not_applicable", "not-installed"))
@@ -1191,6 +1193,7 @@ class VirtioNetWorstObservedWiringTests(TempDirMixin):
             "mode": "dpu",
             "note": 'reading "confirmed" twice',
         }]
+        lts24 = shipped_table()["components"]["virtioNetBluefield"]["lines"]["LTS24"]["fixed"]
         cases = (
             (
                 "proven-host-fails-unknown-rollup",
@@ -1209,14 +1212,14 @@ class VirtioNetWorstObservedWiringTests(TempDirMixin):
             (
                 "complete-rollup-passes",
                 dict(
-                    virtioNet="24.10.50",
+                    virtioNet=lts24,
                     virtioNetLine="LTS24",
                     state="version",
-                    virtioNetWorstObserved="24.10.50",
+                    virtioNetWorstObserved=lts24,
                     virtioNetWorstObservedLine="LTS24",
                     virtioNetWorstObservedMode="dpu",
                     virtioNetWorstObservedHost="worker-1",
-                    virtioNetObservedJson=json.dumps([{"host": "worker-1", "version": "24.10.50", "line": "LTS24", "mode": "dpu"}]),
+                    virtioNetObservedJson=json.dumps([{"host": "worker-1", "version": lts24, "line": "LTS24", "mode": "dpu"}]),
                 ),
                 {"status": "pass"},
             ),

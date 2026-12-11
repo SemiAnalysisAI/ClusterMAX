@@ -212,7 +212,7 @@ class NvidiaDriverPolicyTests(unittest.TestCase):
 
         self.assertEqual(set(unfixed), {b for b in branches if int(b) < 615})
         self.assertEqual({item["upgradeTo"] for item in unfixed.values()}, {upgrade})
-        for version in ("580.178.04", "595.91.07", "610.57.04", "610.99.01"):
+        for version in [branches[b] for b in unfixed] + [f"{max(unfixed, key=int)}.99.01"]:
             with self.subTest(unfixed=version):
                 verdict = security.nvidia_driver_verdict(version)
                 self.assertEqual(verdict.status, "fail")
@@ -221,7 +221,7 @@ class NvidiaDriverPolicyTests(unittest.TestCase):
                     self.assertIn("CVE-2026-47501", verdict.detail)
         self.assertEqual(security.nvidia_driver_verdict(minimum).status, "pass")
 
-        for version in ("535.309.01", "570.211.01", "590.48.01", "590.99.01"):
+        for version in [f"{branch}.99.01" for branch in retired]:
             with self.subTest(retired=version):
                 branch = version.split(".")[0]
                 self.assertIn(branch, retired)
@@ -384,12 +384,14 @@ class RuncLadderPolicyTests(unittest.TestCase):
                 self.assertNotIn("GHSA-9493-h29p-rfm2", verdict.detail)
                 self.assertNotIn("GHSA-v95c-p5hm-xq8f", verdict.detail)
 
+        ranges = read_minimum("components.runc.advisoryRanges")
+        fix = lambda ghsa, line: next(r["fixed"] for r in ranges[ghsa] if r["fixed"].startswith(f"{line}."))
         older = security.runc_verdict("1.2.7")
         self.assertEqual(older.status, "fail")
         self.assertEqual(older.minimum, self.ladder["1.3"])
-        self.assertIn("GHSA-xjvp-4fhw-gc47 (fixed in 1.3.6)", older.detail)
-        self.assertIn("GHSA-9493-h29p-rfm2 (fixed in 1.2.8)", older.detail)
-        self.assertNotIn("GHSA-xjvp-4fhw-gc47 (fixed in 1.2.8)", older.detail)
+        self.assertIn(f"GHSA-xjvp-4fhw-gc47 (fixed in {fix('GHSA-xjvp-4fhw-gc47', '1.3')})", older.detail)
+        self.assertIn(f"GHSA-9493-h29p-rfm2 (fixed in {fix('GHSA-9493-h29p-rfm2', '1.2')})", older.detail)
+        self.assertNotIn(f"GHSA-xjvp-4fhw-gc47 (fixed in {fix('GHSA-9493-h29p-rfm2', '1.2')})", older.detail)
 
     def test_release_candidate_rule_is_generic_over_the_ladder(self) -> None:
         cases = {
