@@ -968,7 +968,8 @@ class ContainerWorkerCheckTests(unittest.TestCase):
         # Read the driver from the minimum table so a refreshed NVIDIA
         # bulletin does not leave this fixture below the new floor.
         if driver is None:
-            driver = minimum_versions.get("components.nvidiaDriver.branches")["580"]
+            branches = minimum_versions.get("components.nvidiaDriver.branches")
+            driver = branches[max(branches, key=int)]
         run = bashtest.run_bash(
             f'source "{COMMON_PATH}"; WORKLOAD_DIR="{AUDIT_SCRIPTS}"; '
             'build_security_version_audit "$CHECK" "$DRIVER" 1.19.1 "$RUNC" "$DOCKER"',

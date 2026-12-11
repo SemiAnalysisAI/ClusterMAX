@@ -3,8 +3,8 @@
 CVE-2026-46227 is a stale list-cursor use-after-free in the Linux SCTP
 ``SCTP_SENDALL`` path (``sctp_sendmsg``). It is reachable from an unprivileged
 container and was used to escape to the host kernel. This grader reads only the
-running kernel release and passive sysfs facts; it never opens an SCTP socket
-or sends SCTP traffic.
+running kernel release, /proc/version_signature, and passive sysfs facts; it
+never opens an SCTP socket or sends SCTP traffic.
 """
 
 from __future__ import annotations
@@ -49,6 +49,21 @@ DISTRIBUTION_RELEASE = re.compile(
     r"^(?P<upstream>\d+\.\d+\.\d+)-(?P<abi>\d+)-(?P<flavor>[a-z0-9][a-z0-9-]*)$"
 )
 GENERIC_FLAVORS = {"generic", "generic-64k"}
+
+
+def _ubuntu_build(facts: dict[str, str], upload: str, abi: str, flavor: str) -> bool:
+    """Return True when /proc/version_signature names this Ubuntu package build.
+
+    kernel.ubuntu.com mainline builds also use the generic name (for example
+    7.0.0-070000-generic), but they have no signature and none of the fixes.
+    """
+    signature = facts.get("WORKER_KERNEL_VERSION_SIGNATURE", "").split()
+    build = rf"{re.escape(upload)}-{abi}\.\d+(?:~[0-9.]+)?-{re.escape(flavor)}"
+    return (
+        len(signature) == 3
+        and signature[0] == "Ubuntu"
+        and re.fullmatch(build, signature[1]) is not None
+    )
 
 
 def _vendor_kernel(facts: dict[str, str]) -> dict[str, str] | None:
@@ -116,12 +131,20 @@ def grade(facts: dict[str, str]) -> dict:
         "The distribution or custom kernel needs vendor evidence for this CVE. "
         "Upstream versions do not establish distribution backport status."
     )
-    ubuntu = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)-(\d+)-generic(?:-64k)?", running)
+    ubuntu = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)-(\d+)-(generic(?:-64k)?)", running)
     upstream = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", running)
     if ubuntu:
         upload = ".".join(ubuntu.group(1, 2, 3))
         fixed_abi = UBUNTU_FIXED.get(upload)
-        if fixed_abi is not None:
+        if fixed_abi is not None and not _ubuntu_build(facts, upload, ubuntu.group(4), ubuntu.group(5)):
+            reason = (
+                f"The running kernel {running} has an Ubuntu generic name, but "
+                "/proc/version_signature does not show the Ubuntu build, so the "
+                "Ubuntu fixed ABI does not apply. A kernel.ubuntu.com mainline "
+                "build has this name and no signature. Request the kernel source "
+                "and CVE-specific patch evidence."
+            )
+        elif fixed_abi is not None:
             abi = int(ubuntu.group(4))
             minimum = f"{upload}-{fixed_abi}"
             local_status = "pass" if abi >= fixed_abi else "fail"

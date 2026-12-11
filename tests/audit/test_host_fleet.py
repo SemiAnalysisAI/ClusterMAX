@@ -14,8 +14,10 @@ host_fleet = bashtest.load_python_script(WORKLOAD / "host_fleet.py", "host_fleet
 
 
 def facts(version="6.8.0-140-generic", **extra):
+    upload, abi, flavor = version.split("-", 2)
     return {
         "WORKER_GUEST_KERNEL_RUNNING": version,
+        "WORKER_KERNEL_VERSION_SIGNATURE": f"Ubuntu {upload}-{abi}.{abi}-{flavor} {upload}",
         "WORKER_VIRT_GUEST": "false",
         "WORKER_VIRT_TYPE": "none",
         "WORKER_OS_ID": "ubuntu",
@@ -132,6 +134,7 @@ def test_host_fact_script_reports_the_shared_facts(tmp_path):
     (tmp_path / "etc/os-release").write_text('ID=ubuntu\nVERSION_ID="24.04"\n')
     (tmp_path / "proc").mkdir()
     (tmp_path / "proc/cpuinfo").write_text("flags : fpu svm\n")
+    (tmp_path / "proc/version_signature").write_text("Ubuntu 6.8.0-140.140-generic 6.8.12\n")
     (tmp_path / "proc/sys/user").mkdir(parents=True)
     (tmp_path / "proc/sys/user/max_user_namespaces").write_text("1000\n")
     (tmp_path / "dev").mkdir()
