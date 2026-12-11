@@ -181,7 +181,7 @@ def grade_endpoint(endpoint: dict[str, Any], probe: Callable[..., dict[str, Any]
         endpoint.update(probe(endpoint["address"], endpoint["port"], endpoint.get("serverName")))
     except (OSError, ValueError, struct.error) as exc:
         unreachable = isinstance(exc, TimeoutError) or getattr(exc, "errno", None) in UNREACHABLE_ERRNOS
-        # Only a kubelet may be out of the audit host's reach; every other endpoint must be read.
+        # Name a kubelet outside the audit host's network as not reachable; both still need attestation.
         status = "unreachable" if unreachable and endpoint.get("optional") else "unknown"
         endpoint.update(status=status, legacyStatus=status, error=str(exc) or type(exc).__name__)
         return endpoint
@@ -286,15 +286,16 @@ def _verdict(endpoints: list[dict[str, Any]], errors: list[str], field: str, bad
     for endpoint in endpoints:
         by_status.setdefault(endpoint.get(field, "unknown"), []).append(str(endpoint.get("name")))
     unreachable = by_status.get("unreachable")
-    note = f"; not reachable from the audit host: {', '.join(unreachable)}" if unreachable else ""
+    note = f"not reachable from the audit host: {', '.join(unreachable)}" if unreachable else ""
     if by_status.get("warning"):
-        return {"status": "warning", "message": f"{bad} on {', '.join(by_status['warning'])}{note}"}
-    unread = [f"{e['name']}: {e.get('error')}" for e in endpoints if e.get(field) == "unknown"] + errors
+        return {"status": "warning", "message": f"{bad} on {', '.join(by_status['warning'])}" + (f"; {note}" if note else "")}
+    # An endpoint the audit host cannot reach is unread, so the provider must attest it.
+    unread = [f"{e['name']}: {e.get('error')}" for e in endpoints if e.get(field) == "unknown"] + errors + ([note] if note else [])
     if unread:
         return {"status": "provider_attestation_required", "message": "Could not read every TLS endpoint: " + "; ".join(unread)}
     if by_status.get("pass"):
-        return {"status": "pass", "message": f"{good} on {len(by_status['pass'])} endpoint(s){note}"}
-    return {"status": "not_applicable", "message": ("No TLS endpoint was reachable" if endpoints else "No TLS endpoint was found") + note}
+        return {"status": "pass", "message": f"{good} on {len(by_status['pass'])} endpoint(s)"}
+    return {"status": "not_applicable", "message": "No TLS endpoint was found"}
 
 
 def aggregate(endpoints: list[dict[str, Any]], errors: list[str], mode: str) -> dict[str, Any]:

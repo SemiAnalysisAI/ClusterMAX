@@ -207,17 +207,18 @@ class TlsEndpointTests(unittest.TestCase):
         passed, warned, unread, unreachable = ({"name": n, "status": s, "legacyStatus": s} for n, s in
                                                [("a", "pass"), ("b", "warning"), ("c", "unknown"), ("d", "unreachable")])
         for endpoints, errors, status in [
-            ([passed, unreachable], [], "pass"),
+            ([passed, unreachable], [], "provider_attestation_required"),
             ([passed, warned, unread], [], "warning"),
             ([passed, unread], [], "provider_attestation_required"),
             ([passed], ["no https API server in the kubeconfig"], "provider_attestation_required"),
-            ([unreachable], [], "not_applicable"),
+            ([unreachable], [], "provider_attestation_required"),
             ([], [], "not_applicable"),
         ]:
             with self.subTest(status=status, endpoints=endpoints, errors=errors):
                 payload = check.aggregate(endpoints, errors, "k8s")
                 self.assertEqual((payload["status"], payload["legacy"]["status"]), (status, status))
-        self.assertIn("not reachable from the audit host: d", check.aggregate([passed, unreachable], [], "k8s")["message"])
+        for endpoints in ([passed, unreachable], [warned, unreachable]):
+            self.assertIn("not reachable from the audit host: d", check.aggregate(endpoints, [], "k8s")["message"])
 
     def test_security_grades_never_critical(self) -> None:
         ids = ("tls-pq-kex", "tls-legacy")
