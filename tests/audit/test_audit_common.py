@@ -1301,8 +1301,9 @@ class ContainerWorkerCheckTests(unittest.TestCase):
         )
         runc_minimum = minimum_versions.get("components.runc.ladder")["1.3"]
         docker_minimum = minimum_versions.get("components.docker.minimum")
-        # ForgePtr clears only at the R615 fix, so a fully passing driver uses it.
-        driver = minimum_versions.get("components.nvidiaDriver.branches")["615"]
+        # ForgePtr clears only from R615 up, so a fully passing driver uses the newest branch.
+        branches = minimum_versions.get("components.nvidiaDriver.branches")
+        driver = branches[max(branches, key=int)]
         security = self.security_policy(
             check, runc=runc_minimum, docker=docker_minimum, driver=driver
         )

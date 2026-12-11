@@ -140,7 +140,10 @@ class NvidiaDriverPolicyTests(unittest.TestCase):
 
     def test_cve_grace_keeps_raw_exposure(self) -> None:
         grace = {"active": True, "message": "test grace"}
-        with mock.patch.object(minimums, "active_grace_period", return_value=grace):
+        evidence = {"580": "580.178.04", "595": "595.91.07", "610": "610.57.04", "615": "615.71.09"}
+        block = {"branches": evidence, "bulletinBranches": {"5861": evidence}}
+        with mock.patch.object(minimums, "active_grace_period", return_value=grace), \
+                mock.patch.object(minimums, "component", return_value=block):
             affected = security.evaluate(
                 driver="610.43.02", nct="unknown", runc="unknown", connectx_firmware=[]
             )["nvidiaDriver"]
@@ -153,10 +156,31 @@ class NvidiaDriverPolicyTests(unittest.TestCase):
         self.assertEqual(backport["cveFindings"]["CVE-2026-47501"]["status"], "fail")
         self.assertEqual(backport["cveFindings"]["CVE-2026-47501"]["auditStatus"], "pass")
 
-    def test_cve_evidence_refuses_a_minimum_from_another_bulletin(self) -> None:
-        block = dict(minimums.component("nvidiaDriver"))
-        block["branchSources"] = {**block["branchSources"], "615": 9999}
-        with mock.patch.object(minimums, "component", return_value=block):
+    def test_cve_evidence_comes_only_from_bulletin_5861(self) -> None:
+        evidence = {"580": "580.178.04", "595": "595.91.07", "610": "610.57.04", "615": "615.71.09"}
+        # A later bulletin raises R580, retires R615, and adds R620. The 5861
+        # thresholds stay, and R620 clears NvRoot at its own floor.
+        block = {
+            "branches": {"580": "580.196.11", "620": "620.70.10"},
+            "bulletinBranches": {"5861": evidence, "5950": {"580": "580.196.11", "620": "620.70.10"}},
+        }
+        grace = {"active": True, "message": "later bulletin grace"}
+        with mock.patch.object(minimums, "component", return_value=block), \
+                mock.patch.object(minimums, "active_grace_period", return_value=grace):
+            # The R580 floor now comes from the later bulletin, so its grace
+            # does not cover a release below the 5861 fix.
+            old = security.nvidia_driver_cve_findings("580.170.00")["CVE-2026-47591"]
+            r580 = security.nvidia_driver_cve_findings("580.178.04")
+            r615 = security.nvidia_driver_cve_findings("615.71.09")
+            r620 = security.nvidia_driver_cve_findings("620.70.10")
+            below = security.nvidia_driver_cve_findings("620.70.09")
+        self.assertEqual((r580["CVE-2026-47591"]["status"], r580["CVE-2026-47501"]["status"]), ("pass", "fail"))
+        self.assertEqual((r615["CVE-2026-47591"]["status"], r615["CVE-2026-47501"]["status"]), ("pass", "pass"))
+        self.assertEqual(r620["CVE-2026-47591"]["evidenceStatus"], "later-branch-floor")
+        self.assertEqual((r620["CVE-2026-47591"]["status"], r620["CVE-2026-47501"]["status"]), ("pass", "pass"))
+        self.assertEqual(below["CVE-2026-47591"]["status"], "unknown")
+        self.assertEqual((old["status"], old["auditStatus"]), ("fail", "fail"))
+        with mock.patch.object(minimums, "component", return_value={"branches": evidence}):
             findings = security.nvidia_driver_cve_findings("615.71.09")
         self.assertEqual({item["status"] for item in findings.values()}, {"unknown"})
         with unreadable_minimum_table():
@@ -168,7 +192,10 @@ class NvidiaDriverPolicyTests(unittest.TestCase):
         unfixed = read_minimum("components.nvidiaDriver.unfixedBranches")
         retired = read_minimum("components.nvidiaDriver.retiredBranches")
 
-        minimum = branches["615"]
+        # ForgePtr clears only at R615 615.71.09, so every listed branch below
+        # R615 upgrades to the lowest listed branch at or above it.
+        upgrade = min((b for b in branches if int(b) >= 615), key=int)
+        minimum = branches[upgrade]
         parts = [int(p) for p in minimum.split(".")]
         parts[-1] -= 1
         below = security.nvidia_driver_verdict(".".join(map(str, parts)))
@@ -183,14 +210,16 @@ class NvidiaDriverPolicyTests(unittest.TestCase):
                 self.assertEqual(verdict.status, "fail" if target else "pass")
                 self.assertEqual(verdict.minimum, branches[target] if target else floor)
 
-        self.assertEqual(sorted(unfixed), ["580", "595", "610"])
+        self.assertEqual(set(unfixed), {b for b in branches if int(b) < 615})
+        self.assertEqual({item["upgradeTo"] for item in unfixed.values()}, {upgrade})
         for version in ("580.178.04", "595.91.07", "610.57.04", "610.99.01"):
             with self.subTest(unfixed=version):
                 verdict = security.nvidia_driver_verdict(version)
                 self.assertEqual(verdict.status, "fail")
-                self.assertEqual(verdict.minimum, "615.71.09")
-                self.assertIn("CVE-2026-47501", verdict.detail)
-        self.assertEqual(security.nvidia_driver_verdict("615.71.09").status, "pass")
+                self.assertEqual(verdict.minimum, minimum)
+                if version.split(".")[0] in unfixed:
+                    self.assertIn("CVE-2026-47501", verdict.detail)
+        self.assertEqual(security.nvidia_driver_verdict(minimum).status, "pass")
 
         for version in ("535.309.01", "570.211.01", "590.48.01", "590.99.01"):
             with self.subTest(retired=version):
