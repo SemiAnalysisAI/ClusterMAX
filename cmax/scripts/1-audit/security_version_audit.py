@@ -1782,8 +1782,8 @@ def connectx_firmware_verdict(version: str) -> Verdict:
     NVIDIA firmware starts with a hardware-family component, for example
     40.47.2526 on ConnectX-8. The bulletin publishes one fixed patch per
     firmware train. A later train passes only through an explicit vendor
-    "or newer" GA range for the matching hardware family. Unknown families
-    and unlisted older trains remain unknown.
+    "or newer" GA range for the matching hardware family, and an unlisted
+    older train fails against that range. Unknown families remain unknown.
     """
     try:
         block = minimum_versions.component("connectxFirmware")
@@ -1831,6 +1831,13 @@ def connectx_firmware_verdict(version: str) -> Verdict:
                         f"Meets NVIDIA's explicit {product} GA fixed range "
                         f"({ga_minimum}) for this advisory",
                     )
+                # NVIDIA lists every GA version before the floor as affected,
+                # and an unlisted train has no fixed LTS release.
+                return Verdict(
+                    version, "fail", f"{family}.{ga['minimum']}", advisory,
+                    f"Train {train} has no fixed release; NVIDIA lists {product} GA "
+                    f"versions prior to {ga['minimum']} as affected",
+                )
         newest_train = max(trains)
         return _unknown(
             version,
@@ -1953,8 +1960,10 @@ def aggregate_connectx(
             device, version = "unknown", entry
         verdict = connectx_firmware_verdict(version)
         verdicts.append(verdict)
-        parsed = numeric_version(version, parts=3)
-        selector = str(parsed[1]) if parsed and len(parsed) >= 3 else None
+        # Grace follows the train whose floor graded the device; an unlisted
+        # train that fails the GA range takes the GA train's dates.
+        parsed = numeric_version(verdict.minimum, parts=3) if verdict.status == "fail" else None
+        selector = str(parsed[1]) if parsed else None
         record = _verdict_record(verdict, "connectxFirmware", selector)
         records.append(record)
         devices.append({"device": device, **record})
