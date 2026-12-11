@@ -64,6 +64,8 @@ class CriteriaParityTests(unittest.TestCase):
             "aistore",
             "ssh-pq-kex",
             "ssh-pq-host-key",
+            "tls-pq-kex",
+            "tls-legacy",
         }
 
         self.assertEqual(set(mapping), rule_keys | extension_ids)

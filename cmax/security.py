@@ -1387,6 +1387,39 @@ def _ssh_pq_evaluator(topic: str, field: str, classical_field: str, what: str) -
     return evaluate
 
 
+def _tls_observed(endpoint: dict[str, Any], topic: str) -> str:
+    status = endpoint.get("legacyStatus" if topic == "legacy" else "status")
+    if status in {"unreachable", "unknown"}:
+        return f"{status} ({endpoint.get('error')})"
+    if topic == "legacy":
+        facts = [f"{label}{endpoint[key]} accepted" for key, label in (("legacyVersion", ""), ("brokenSuite", "suite "))
+                 if endpoint.get(key)]
+        return ", ".join(facts) or "TLS 1.2 or newer with strong suites only"
+    facts = [endpoint.get("pqGroup") or "no ML-KEM group"]
+    if endpoint.get("classical"):
+        facts.append(f"pre-quantum {endpoint.get('version')} also accepted")
+    return ", ".join(facts)
+
+
+def _tls_evaluator(topic: str, attest: str) -> Callable[[dict[str, Any]], tuple[str, str, str]]:
+    """Grade one verdict of checks/system/tls_endpoints.py; never critical."""
+
+    def evaluate(audit: dict[str, Any]) -> tuple[str, str, str]:
+        payload = _get(audit, "tls_endpoints")
+        verdict = (payload.get(topic) if topic else payload) if isinstance(payload, dict) else None
+        if not isinstance(verdict, dict):
+            return WARNING, "not collected", "The TLS check did not run. " + attest
+        status = str(verdict.get("status") or "unknown")
+        rows = [f"{e.get('name')} {e.get('address')}:{e.get('port')}: {_tls_observed(e, topic)}"
+                for e in payload.get("endpoints") or [] if isinstance(e, dict)]
+        observed = "; ".join(rows[:8] + ([f"{len(rows) - 8} more"] if len(rows) > 8 else [])) or status
+        message = str(verdict.get("message") or "")
+        grade = {"pass": PASS, "not_applicable": NOT_APPLICABLE}.get(status, WARNING)
+        return grade, observed, message + (". " + attest if status == "provider_attestation_required" else "")
+
+    return evaluate
+
+
 def _aistore(audit: dict[str, Any]) -> tuple[str, str, str]:
     """Grade each AIStore deployment against the minimum table."""
     topic = _get(audit, f"{_RUNTIME_EXPOSURE_KEY}.aistore")
@@ -2696,6 +2729,38 @@ CHECK_SPECS: tuple[CheckSpec, ...] = (
             ("OpenSSH 10.6 release notes", "https://www.openssh.org/txt/release-10.6"),
         ),
         _ssh_pq_evaluator("hostKey", "hostKeyStatus", "classicalHostKeys", "host key"),
+    ),
+    CheckSpec(
+        "tls-pq-kex",
+        "TLS post-quantum key exchange only",
+        "A recorded TLS session that used a classical key exchange can be decrypted later by a "
+        "quantum computer. Each endpoint should accept only hybrid ML-KEM groups such as "
+        "X25519MLKEM768. This check only warns.",
+        "Require TLS 1.3 and allow only ML-KEM groups. For kube-apiserver set --tls-min-version=VersionTLS13 "
+        "and --tls-curve-preferences=4588 (X25519MLKEM768, Go 1.24 or newer). For the kubelet set "
+        "tlsMinVersion: VersionTLS13 and tlsCurvePreferences: [4588] in its config file. For OpenSSL 3.5 "
+        "or newer set MinProtocol TLSv1.3 and Groups X25519MLKEM768. Clients without ML-KEM support cannot connect.",
+        _references(
+            ("IANA TLS Supported Groups", "https://www.iana.org/assignments/tls-parameters/tls-parameters.xhtml#tls-parameters-8"),
+            ("Go 1.24 crypto/tls", "https://go.dev/doc/go1.24#cryptotlspkgcryptotls"),
+            ("kubelet configuration (tlsCurvePreferences)",
+             "https://kubernetes.io/docs/reference/config-api/kubelet-config.v1beta1/"),
+        ),
+        _tls_evaluator("", "Ask the provider to attest that each TLS endpoint accepts only post-quantum key exchange."),
+    ),
+    CheckSpec(
+        "tls-legacy",
+        "TLS 1.2 or newer with strong cipher suites",
+        "TLS 1.0 and 1.1 are deprecated, and NULL, anonymous, EXPORT, RC4, DES, and 3DES cipher "
+        "suites give no real protection. An endpoint that accepts them lets an attacker on the path "
+        "downgrade the connection.",
+        "Set the minimum TLS version to 1.2 (for Kubernetes components, --tls-min-version=VersionTLS12) "
+        "and remove legacy cipher suites from the server configuration.",
+        _references(
+            ("RFC 8996: Deprecating TLS 1.0 and TLS 1.1", "https://www.rfc-editor.org/rfc/rfc8996"),
+            ("NIST SP 800-52 Rev. 2", "https://csrc.nist.gov/pubs/sp/800/52/r2/final"),
+        ),
+        _tls_evaluator("legacy", "Ask the provider to attest the TLS version floor and cipher suites of each endpoint."),
     ),
     CheckSpec(
         "aistore",

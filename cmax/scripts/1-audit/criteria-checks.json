@@ -445,6 +445,28 @@
       ]
     },
     {
+      "id": "security-tls-pq-kex",
+      "label": "TLS post-quantum key exchange only",
+      "category": "Security",
+      "coverage": "audit",
+      "harnesses": [
+        "slurm",
+        "k8s",
+        "standalone"
+      ]
+    },
+    {
+      "id": "security-tls-legacy",
+      "label": "TLS 1.2 or newer with strong cipher suites",
+      "category": "Security",
+      "coverage": "audit",
+      "harnesses": [
+        "slurm",
+        "k8s",
+        "standalone"
+      ]
+    },
+    {
       "id": "gpu-drivers",
       "label": "GPU drivers present",
       "category": "GPU Stack",
