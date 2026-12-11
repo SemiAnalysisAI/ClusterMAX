@@ -255,7 +255,7 @@ class ExtractorTest(unittest.TestCase):
             {"580": "580.178.04", "595": "595.91.07", "610": "610.57.04", "615": "615.71.09"},
         )
         self.assertEqual(block["retiredBranches"], {"535": 5861, "570": 5821, "590": 5821})
-        forgeptr = {"cve": "CVE-2026-47501", "upgradeTo": "615", "source": "https://stealthium.io/blog/forgeptr"}
+        forgeptr = {"cve": "CVE-2026-47501", "fixedIn": "615.71.09", "upgradeTo": "615", "source": "https://stealthium.io/blog/forgeptr"}
         self.assertEqual(block["unfixedBranches"], {b: forgeptr for b in ("580", "595", "610")})
         self.assertEqual(block["branchSources"], {"580": 5861, "595": 5861, "610": 5861, "615": 5861})
         self.assertEqual([item["aId"] for item in block["sources"]], [5747, 5821, 5861])
@@ -276,7 +276,7 @@ class ExtractorTest(unittest.TestCase):
         documents = [(ref, self.stub.get_json(fr.bulletin_url(2026, ref["aId"]))) for ref in refs]
         retired = fr.nvidia_driver_minimums(documents=[*documents, ({"year": 2026, "aId": 5950}, later)], fetch=self.stub)
         self.assertEqual(retired["retiredBranches"]["615"], 5950)
-        self.assertEqual(retired["unfixedBranches"], {"580": {**forgeptr, "upgradeTo": "620"}})
+        self.assertEqual(retired["unfixedBranches"], {"580": {**forgeptr, "upgradeTo": "620", "retiredBy": 5950}})
         self.assertEqual(retired["bulletinBranches"]["5861"], block["bulletinBranches"]["5861"])
 
         pair = fr.nvidia_driver_minimums(

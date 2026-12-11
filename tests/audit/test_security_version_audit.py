@@ -217,8 +217,11 @@ class NvidiaDriverPolicyTests(unittest.TestCase):
                 verdict = security.nvidia_driver_verdict(version)
                 self.assertEqual(verdict.status, "fail")
                 self.assertEqual(verdict.minimum, minimum)
-                if version.split(".")[0] in unfixed:
+                entry = unfixed.get(version.split(".")[0])
+                if entry:
                     self.assertIn("CVE-2026-47501", verdict.detail)
+                    if entry.get("retiredBy"):
+                        self.assertIn(f"R615 {entry['fixedIn']} fixes it, but NVIDIA bulletin {entry['retiredBy']}", verdict.detail)
         self.assertEqual(security.nvidia_driver_verdict(minimum).status, "pass")
 
         for version in [f"{branch}.99.01" for branch in retired]:

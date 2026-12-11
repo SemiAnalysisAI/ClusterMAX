@@ -1420,11 +1420,15 @@
       "unfixedBranches": {
         "580": {
           "cve": "CVE-2026-47501",
+          "fixedIn": "615.71.09",
+          "retiredBy": 5950,
           "source": "https://stealthium.io/blog/forgeptr",
           "upgradeTo": "620"
         },
         "595": {
           "cve": "CVE-2026-47501",
+          "fixedIn": "615.71.09",
+          "retiredBy": 5950,
           "source": "https://stealthium.io/blog/forgeptr",
           "upgradeTo": "620"
         }

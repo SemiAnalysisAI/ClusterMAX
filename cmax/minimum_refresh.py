@@ -1157,16 +1157,20 @@ def nvidia_driver_minimums(
             del branches[branch], branch_sources[branch]
     # The researcher-confirmed fix stays the threshold after a later bulletin
     # retires its branch. Every listed branch below it upgrades to the lowest
-    # listed branch at or above it.
-    unfixed: dict[str, dict[str, str]] = {}
+    # listed branch at or above it. `fixedIn` keeps the CVE's own fix and
+    # `retiredBy` the bulletin that moved the upgrade past it.
+    unfixed: dict[str, dict[str, Any]] = {}
     for cve, (a_id, target, url) in NVIDIA_UNCONFIRMED_FIXES.items():
         upgrade = [b for b in branches if int(b) >= int(target)]
-        if target not in bulletin_branches.get(str(a_id), {}) or not upgrade:
+        fixed_in = bulletin_branches.get(str(a_id), {}).get(target)
+        if not fixed_in or not upgrade:
             continue
-        upgrade_to = min(upgrade, key=int)
+        entry: dict[str, Any] = {"cve": cve, "fixedIn": fixed_in, "upgradeTo": min(upgrade, key=int), "source": url}
+        if target in retired:
+            entry["retiredBy"] = retired[target]
         for branch in branches:
             if int(branch) < int(target):
-                unfixed[branch] = {"cve": cve, "upgradeTo": upgrade_to, "source": url}
+                unfixed[branch] = entry
     # `source` stays the newest bulletin so the block keeps the single-source
     # shape every other component uses; `sources` and `branchSources` carry the
     # merge detail.
