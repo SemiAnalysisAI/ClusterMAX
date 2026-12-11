@@ -404,6 +404,10 @@ AFFECTED_PHRASE = re.compile(
 # recorded as legacy evidence and never as a fixed release.
 LEGACY_PHRASE = re.compile(r"^[\d.]+\s+and\s+older\b", re.IGNORECASE)
 FIXED_PHRASE = re.compile(r"\bor\s+newer\b|\bor\s+later\b", re.IGNORECASE)
+# 5950 wraps a phrase in its branch tag, "R580(All driver versions prior to X)",
+# and appends a note with no version, "X(Available December 7, 2026)".
+BRANCH_TAG_PHRASE = re.compile(r"R\d+\s*\((.*)\)")
+TRAILING_NOTE = re.compile(r"\s*\((?![^)]*\d+\.\d)[^)]*\)$")
 # Prerelease marker of a version string: the "-rc.3" of "1.5.0-rc.3", the
 # "-rc95" of "1.0.0-rc95". Everything before it is the release.
 PRERELEASE = re.compile(r"-(?:rc|alpha|beta)\.?(\d*)", re.IGNORECASE)
@@ -1004,7 +1008,10 @@ def version_key(version: str) -> tuple:
 def classify_phrase(phrase: str | None) -> tuple[str | None, str | None]:
     """Classify an upstream version phrase into (role, version) where role is fixed|priorTo|legacy|affected|None."""
     # "13.4 U1" and "13.4 Update 1" name the update release 13.4.1.
-    text = CUDA_UPDATE_RELEASE.sub(r"\1.\2", (phrase or "").strip())
+    text = (phrase or "").strip()
+    tagged = BRANCH_TAG_PHRASE.fullmatch(text)
+    text = TRAILING_NOTE.sub("", tagged.group(1) if tagged else text).strip()
+    text = CUDA_UPDATE_RELEASE.sub(r"\1.\2", text)
     match = VERSION.search(text)
     if not match:
         return None, None

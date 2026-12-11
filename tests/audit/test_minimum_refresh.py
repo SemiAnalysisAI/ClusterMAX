@@ -1218,6 +1218,9 @@ class VersionPhraseTest(unittest.TestCase):
             "28.4702": ("fixed", "28.4702"),
             "1.7.21 and older versions": ("legacy", "1.7.21"),
             "All supported versions": (None, None),
+            "R580(All driver versions prior to 580.196.11 )": ("priorTo", "580.196.11"),
+            "580.196.11(Available December 7, 2026)": ("fixed", "580.196.11"),
+            "580.196.07(All versions prior to and including vGPU Software 19.7)": (None, "580.196.07"),
         }
         for phrase, expected in cases.items():
             with self.subTest(phrase=phrase):
