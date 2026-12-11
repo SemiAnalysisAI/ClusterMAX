@@ -625,10 +625,10 @@ class ConnectxFirmwarePolicyTests(unittest.TestCase):
         train, patch = sorted(self.trains.items())[0]
         failing = security.connectx_firmware_verdict(f"40.{train}.{patch - 1}")
         self.assertEqual(failing.status, "fail")
-        self.assertEqual(failing.minimum, f"{train}.{patch}")
+        self.assertEqual(failing.minimum, f"40.{train}.{patch}")
         self.assertIn("Below", failing.detail)
         passing = security.connectx_firmware_verdict(f"40.{train}.{patch}")
-        self.assertEqual(passing.minimum, f"{train}.{patch}")
+        self.assertEqual(passing.minimum, f"40.{train}.{patch}")
         self.assertIn("Meets", passing.detail)
 
     def test_ga_range_covers_every_listed_nic_and_dpu_family(self) -> None:
@@ -667,11 +667,21 @@ class ConnectxFirmwarePolicyTests(unittest.TestCase):
         ):
             self.assertEqual(security.connectx_firmware_verdict(f"40.{next_train}.2526").status, "unknown")
 
-        # Older unassessed train and short firmware strings
+        # Older unassessed train in a GA family fails; without gaRanges it stays unknown
         unassessed = next(c for c in range(max(self.trains) - 1, min(self.trains), -1) if c not in self.trains)
-        verdict = security.connectx_firmware_verdict(f"40.{unassessed}.9999")
-        self.assertEqual(verdict.status, "unknown")
+        verdict = security.connectx_firmware_verdict(f"32.{unassessed}.9999")
+        self.assertEqual(verdict.status, "fail")
         self.assertIn(str(unassessed), verdict.detail)
+        self.assertEqual(verdict.minimum, f"32.{max(self.trains)}.{self.trains[max(self.trains)]}")
+        with mock.patch.object(
+            minimums, "component",
+            side_effect=lambda name: no_ga_block if name == "connectxFirmware" else component(name),
+        ):
+            verdict = security.connectx_firmware_verdict(f"40.{unassessed}.9999")
+        self.assertEqual(verdict.status, "unknown")
+        self.assertTrue(all(m.startswith("40.") for m in verdict.minimum.split(", ")))
+
+        # Short firmware strings
         for short in ("46.3007", "35.8001"):
             self.assertEqual(security.connectx_firmware_verdict(short).status, "unknown")
 
@@ -686,6 +696,16 @@ class ConnectxFirmwarePolicyTests(unittest.TestCase):
         self.assertEqual(failed["devices"][1]["device"], "mlx5_bond_0")
         self.assertEqual(failed["devices"][1]["status"], "fail")
         self.assertEqual(failed["advisory"], read_minimum("components.connectxFirmware.advisory"))
+        mixed = security.aggregate_connectx(
+            [f"ibp0=28.{failing_train}.{failing_patch - 1}", f"mlx5_0=32.{failing_train}.{failing_patch - 1}"],
+            inventory_complete=True,
+        )
+        floor = f"{failing_train}.{failing_patch}"
+        self.assertEqual(mixed["minimum"], f"28.{floor}; 32.{floor}")
+        unassessed = next(c for c in range(max(self.trains) - 1, min(self.trains), -1) if c not in self.trains)
+        unlisted = security.aggregate_connectx([f"mlx5_0=32.{unassessed}.1000"], inventory_complete=True)
+        self.assertEqual(unlisted["status"], "fail")
+        self.assertNotIn("gracePeriod", unlisted["devices"][0])
 
         entries = [f"mlx5_0=40.{healthy_train}.{healthy_patch}"]
         self.assertEqual(security.aggregate_connectx(entries)["status"], "unknown")

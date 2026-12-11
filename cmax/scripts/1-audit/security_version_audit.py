@@ -1782,8 +1782,8 @@ def connectx_firmware_verdict(version: str) -> Verdict:
     NVIDIA firmware starts with a hardware-family component, for example
     40.47.2526 on ConnectX-8. The bulletin publishes one fixed patch per
     firmware train. A later train passes only through an explicit vendor
-    "or newer" GA range for the matching hardware family. Unknown families
-    and unlisted older trains remain unknown.
+    "or newer" GA range for the matching hardware family, and an unlisted
+    older train fails against that range. Unknown families remain unknown.
     """
     try:
         block = minimum_versions.component("connectxFirmware")
@@ -1795,7 +1795,12 @@ def connectx_firmware_verdict(version: str) -> Verdict:
         return _minimums_unavailable(version, MinimumDataError(str(exc)))
 
     advisory = _advisory(block)
-    minimum = ", ".join(f"{train}.{trains[train]}" for train in sorted(trains))
+    # The table stores train.patch; prefix the family so minimums read in the
+    # same family.train.patch form as the observed firmware.
+    def listed(family: object) -> str:
+        return ", ".join(f"{family}.{train}.{trains[train]}" for train in sorted(trains))
+
+    minimum = listed("xx")
     observed = re.search(r"\d+(?:\.\d+){0,3}", version)
     if observed is None or len(observed.group(0).split(".")) < 3:
         return _unknown(version, minimum, advisory, "NIC firmware version is unavailable")
@@ -1803,6 +1808,7 @@ def connectx_firmware_verdict(version: str) -> Verdict:
     if parsed is None:
         return _unknown(version, minimum, advisory, "NIC firmware version is unavailable")
     family, train, patch = parsed
+    minimum = listed(family)
     if train not in trains:
         # The first firmware field identifies the hardware family. ConnectX-6
         # DX and DE share 22, so a GA row must name both to cover 22.
@@ -1819,11 +1825,19 @@ def connectx_firmware_verdict(version: str) -> Verdict:
                 product = " / ".join(products_for_family)
                 minimum_pair = tuple(int(part) for part in floor.groups())
                 if (train, patch) >= minimum_pair:
+                    ga_minimum = f"{family}.{ga['minimum']} or newer"
                     return Verdict(
-                        version, "pass", f"{ga['minimum']} or newer", advisory,
+                        version, "pass", ga_minimum, advisory,
                         f"Meets NVIDIA's explicit {product} GA fixed range "
-                        f"({ga['minimum']} or newer) for this advisory",
+                        f"({ga_minimum}) for this advisory",
                     )
+                # NVIDIA lists every GA version before the floor as affected,
+                # and an unlisted train has no fixed LTS release.
+                return Verdict(
+                    version, "fail", f"{family}.{ga['minimum']}", advisory,
+                    f"Train {train} has no fixed release; NVIDIA lists {product} GA "
+                    f"versions prior to {ga['minimum']} as affected",
+                )
         newest_train = max(trains)
         return _unknown(
             version,
@@ -1835,7 +1849,7 @@ def connectx_firmware_verdict(version: str) -> Verdict:
     # The bulletin covers the observed train, so the minimum names that
     # train's fixed patch alone. Listing every train's minimum asked a reader
     # to work out which one applied to their card.
-    train_minimum = f"{train}.{trains[train]}"
+    train_minimum = f"{family}.{train}.{trains[train]}"
     passed = patch >= trains[train]
     return Verdict(
         version,
@@ -1946,8 +1960,10 @@ def aggregate_connectx(
             device, version = "unknown", entry
         verdict = connectx_firmware_verdict(version)
         verdicts.append(verdict)
-        parsed = numeric_version(version, parts=3)
-        selector = str(parsed[1]) if parsed and len(parsed) >= 3 else None
+        # Grace follows the train whose floor graded the device; an unlisted
+        # train that fails the GA range takes the GA train's dates.
+        parsed = numeric_version(verdict.minimum, parts=3) if verdict.status == "fail" else None
+        selector = str(parsed[1]) if parsed else None
         record = _verdict_record(verdict, "connectxFirmware", selector)
         records.append(record)
         devices.append({"device": device, **record})
@@ -1968,17 +1984,13 @@ def aggregate_connectx(
     status = "fail" if "fail" in statuses else "unknown" if "unknown" in statuses else "pass"
     if status == "pass" and not inventory_complete:
         status = "unknown"
-    minimum_record = next(
-        (record for record in records if str(record["status"]) == status),
-        None,
-    )
-    if minimum_record is None:
-        minimum_record = _verdict_record(
-            connectx_firmware_verdict("unknown"), "connectxFirmware"
-        )
+    # Devices of different families have different floors, so list each once.
+    minimum = "; ".join(dict.fromkeys(
+        str(record["minimum"]) for record in records if str(record["status"]) == status
+    )) or str(connectx_firmware_verdict("unknown").minimum)
     result: dict[str, object] = {
         "status": status,
-        "minimum": minimum_record["minimum"],
+        "minimum": minimum,
         "advisory": advisory,
         "devices": devices,
     }

@@ -15,19 +15,32 @@ MATCHING_VERBS = {"get", "*"}
 SUBJECT_KINDS = {"User", "Group", "ServiceAccount"}
 BOOTSTRAP_LABEL = "kubernetes.io/bootstrapping"
 BOOTSTRAP_LABEL_VALUE = "rbac-defaults"
+# (binding, role, subject kind, namespace, name) for grants Kubernetes and kubeadm create.
+BOOTSTRAP_GRANTS = {
+    ("cluster-admin", "cluster-admin", "Group", "", "system:masters"),
+    *(
+        (f"system:controller:{name}", f"system:controller:{name}", "ServiceAccount", "kube-system", name)
+        for name in ("generic-garbage-collector", "namespace-controller")
+    ),
+}
+KUBEADM_GRANTS = {
+    ("kubeadm:apiserver-kubelet-client", "system:kubelet-api-admin", "User", "", "kube-apiserver-kubelet-client"),
+    ("kubeadm:cluster-admins", "cluster-admin", "Group", "", "kubeadm:cluster-admins"),
+}
 
 
-def is_default_admin_grant(binding: dict[str, Any], subject: dict[str, Any]) -> bool:
+def is_default_grant(binding: dict[str, Any], subject: dict[str, Any]) -> bool:
     metadata = binding["metadata"]
     labels = metadata.get("labels")
-    return (
-        isinstance(labels, dict)
-        and labels.get(BOOTSTRAP_LABEL) == BOOTSTRAP_LABEL_VALUE
-        and metadata["name"] == binding["roleRef"]["name"] == "cluster-admin"
-        and subject.get("kind") == "Group"
-        and subject.get("name") == "system:masters"
-        and not subject.get("namespace")
+    grant = (
+        metadata["name"],
+        binding["roleRef"]["name"],
+        subject.get("kind"),
+        subject.get("namespace") or "",
+        subject.get("name"),
     )
+    bootstrap = isinstance(labels, dict) and labels.get(BOOTSTRAP_LABEL) == BOOTSTRAP_LABEL_VALUE
+    return grant in KUBEADM_GRANTS or (bootstrap and grant in BOOTSTRAP_GRANTS)
 
 
 def read_kubectl(resource: str) -> list[dict[str, Any]]:
@@ -141,7 +154,7 @@ def collect() -> dict[str, Any]:
             continue
         binding_name = binding["metadata"]["name"]
         for subject in subjects:
-            if not isinstance(subject, dict) or is_default_admin_grant(binding, subject):
+            if not isinstance(subject, dict) or is_default_grant(binding, subject):
                 continue
             kind = subject.get("kind")
             name = subject.get("name")
@@ -192,7 +205,7 @@ def collect() -> dict[str, Any]:
     elif errors:
         message = "The nodes/proxy RBAC inventory could not complete."
     else:
-        message = "The inventory found no nodes/proxy GET grant outside the default administrator grant."
+        message = "The inventory found no nodes/proxy GET grant outside the default Kubernetes and kubeadm grants."
     return {
         "kubernetes_nodes_proxy": {
             "status": status,

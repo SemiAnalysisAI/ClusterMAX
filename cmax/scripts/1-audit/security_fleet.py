@@ -79,6 +79,10 @@ def _merge_connectx(per_host: list[tuple[str, dict[str, Any]]], multi: bool) -> 
                 entry["host"] = node
             devices.append(entry)
     merged["devices"] = devices
+    status = _status(worst)
+    minimums = [str(d.get("minimum")) for d in devices if _status(d) == status and d.get("minimum")]
+    if minimums:
+        merged["minimum"] = "; ".join(dict.fromkeys(minimums))
     return merged
 
 
