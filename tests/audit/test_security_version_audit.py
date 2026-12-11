@@ -687,6 +687,12 @@ class ConnectxFirmwarePolicyTests(unittest.TestCase):
         self.assertEqual(failed["devices"][1]["device"], "mlx5_bond_0")
         self.assertEqual(failed["devices"][1]["status"], "fail")
         self.assertEqual(failed["advisory"], read_minimum("components.connectxFirmware.advisory"))
+        mixed = security.aggregate_connectx(
+            [f"ibp0=28.{failing_train}.{failing_patch - 1}", f"mlx5_0=32.{failing_train}.{failing_patch - 1}"],
+            inventory_complete=True,
+        )
+        floor = f"{failing_train}.{failing_patch}"
+        self.assertEqual(mixed["minimum"], f"28.{floor}; 32.{floor}")
 
         entries = [f"mlx5_0=40.{healthy_train}.{healthy_patch}"]
         self.assertEqual(security.aggregate_connectx(entries)["status"], "unknown")

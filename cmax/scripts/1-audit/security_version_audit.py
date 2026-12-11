@@ -1975,17 +1975,13 @@ def aggregate_connectx(
     status = "fail" if "fail" in statuses else "unknown" if "unknown" in statuses else "pass"
     if status == "pass" and not inventory_complete:
         status = "unknown"
-    minimum_record = next(
-        (record for record in records if str(record["status"]) == status),
-        None,
-    )
-    if minimum_record is None:
-        minimum_record = _verdict_record(
-            connectx_firmware_verdict("unknown"), "connectxFirmware"
-        )
+    # Devices of different families have different floors, so list each once.
+    minimum = "; ".join(dict.fromkeys(
+        str(record["minimum"]) for record in records if str(record["status"]) == status
+    )) or str(connectx_firmware_verdict("unknown").minimum)
     result: dict[str, object] = {
         "status": status,
-        "minimum": minimum_record["minimum"],
+        "minimum": minimum,
         "advisory": advisory,
         "devices": devices,
     }
