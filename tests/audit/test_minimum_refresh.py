@@ -1478,6 +1478,7 @@ class AmdRocmMinimumTest(unittest.TestCase):
 
     def test_malformed_or_unreadable_bulletins_fail_closed(self) -> None:
         cases = (
+            ("two-rocm-releases", amd_page([["AMD Instinct MI300X", "CVE-2025-11111", "ROCm 6.3 & ROCm 6.4", "2025-01-02"]]), "does not parse as one exact release"),
             ("range-wording", amd_page([["AMD Instinct MI300X", "CVE-2025-11111", "Upgrade to ROCm 6.4 or later", "2025-01-02"]]), "does not parse as one exact release"),
             ("no-dated-header", amd_page([["AMD Instinct MI300X", "CVE-2025-11111", "ROCm 6.4", "2025-01-02"]], header=("Product", "CVE", "Mitigation")), "outside the dated mitigation tables"),
             ("no-revision", amd_page([["AMD Instinct MI300X", "CVE-2025-11111", "ROCm 6.4", "2025-01-02"]], revision=None), "found no Initial publication revision"),

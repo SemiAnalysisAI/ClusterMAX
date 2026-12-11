@@ -371,10 +371,11 @@ AMD_GPU_BULLETIN_ID = re.compile(r"^AMD-SB-6\d{3}$", re.IGNORECASE)
 AMD_SB_ID = re.compile(r"\bAMD-SB-\d+\b", re.IGNORECASE)
 # A mitigation cell that names one exact ROCm release: "ROCm 6.4.2", the typo
 # form "ROC 6.3", the wrapped form "BKC 26 (ROCm 7.0.1)", and the combined form
-# "MU4 & ROCm 6.4" (6017), where ROCm is one of the required fixes. Trademark
-# glyphs are stripped before the match, so "ROCm(TM) 6.4" also parses.
+# "MU4 & ROCm 6.4" (6017), where ROCm is one of the required fixes and the
+# other fix names no ROCm release. Trademark glyphs are stripped before the
+# match, so "ROCm(TM) 6.4" also parses.
 AMD_ROCM_MITIGATION = re.compile(
-    r"^(?:[^&]+&\s*)?(?:BKC\s+\d+\s+\()?ROCm?\s+(\d+(?:\.\d+){1,2})\)?$"
+    r"^(?:(?![^&]*\bROCm?\b)[^&]+&\s*)?(?:BKC\s+\d+\s+\()?ROCm?\s+(\d+(?:\.\d+){1,2})\)?$"
 )
 # Any mention of ROCm in a mitigation cell. A cell that mentions ROCm and does
 # not parse as one exact release stops the refresh instead of dropping a fix.
