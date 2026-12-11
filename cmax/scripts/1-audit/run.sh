@@ -17,6 +17,9 @@ cleanup() {
 trap cleanup EXIT
 trap 'trap - INT TERM HUP; cleanup; exit 143' INT TERM HUP
 
+# Python buffers piped stdout, which hides the running check from cmax/progress.py.
+export PYTHONUNBUFFERED=1
+
 PLAN_ENV="$TMPDIR_AUDIT/audit-plan.env"
 python3 "$SCRIPT_DIR/plan_audit.py" \
     "$REPO_ROOT" \
@@ -62,7 +65,7 @@ python3 "$SCRIPT_DIR/run_checks.py" \
     "${CLUSTERMAX_AUDIT_SCOPE:-full}"
 
 echo ""
-printf '\033[0;36m─── Writing audit values ───\033[0m\n'
+printf '\033[0;36m─── Writing results ───\033[0m\n'
 python3 "$SCRIPT_DIR/merge_audit.py" \
     "$AUDIT_JSON" \
     "$OUT_DIR/audit.values.json" \
@@ -73,7 +76,7 @@ python3 "$SCRIPT_DIR/merge_audit.py" \
 # Report-only findings summary; never fails the run.
 if [[ "${CLUSTERMAX_AUDIT_SCOPE:-full}" == "full" ]]; then
     echo ""
-    printf '\033[0;36m─── Audit findings ───\033[0m\n'
+    printf '\033[0;36m─── Summarizing findings ───\033[0m\n'
     python3 "$SCRIPT_DIR/audit_findings.py" "$OUT_DIR/audit.values.json" || true
 fi
 

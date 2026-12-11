@@ -976,7 +976,7 @@ echo "$NODES_JSON" | jq -r '.items[] | "\(.metadata.name)|\(.status.conditions[]
     print_detail "OS: ${os}"
 done
 
-print_section "Node Resources (Sample)"
+print_section "Node Resources"
 SAMPLE_NODE_JSON=$(echo "$NODES_JSON" | jq -e 'first(.items[] | select(.metadata.labels["node-role.kubernetes.io/control-plane"] == null and .metadata.labels["node-role.kubernetes.io/master"] == null))' 2>/dev/null || echo "$NODES_JSON" | jq '.items[0]')
 if [[ -n "$SAMPLE_NODE_JSON" ]] && [[ "$SAMPLE_NODE_JSON" != "null" ]]; then
     {
@@ -1566,7 +1566,7 @@ else
 fi
 
 # NCU (NVIDIA Nsight Compute) - profiling permissions & hardware counter access
-print_section "NCU Profiling & Hardware Counter Access"
+print_section "GPU Profiling and Counter Access"
 NCU_INSTALLED="false"
 NCU_VERSION="unknown"
 NCU_PROFILING_ENABLED="unknown"
@@ -1692,7 +1692,7 @@ else
 fi
 
 # perf access (Linux performance counters)
-print_section "perf Access (Linux Performance Counters)"
+print_section "Linux perf Access"
 PERF_INSTALLED="false"
 PERF_EVENT_PARANOID="unknown"
 PERF_KPTR_RESTRICT="unknown"
@@ -2543,7 +2543,7 @@ if [[ ${#STORAGE_ISSUES[@]} -eq 0 ]]; then
 fi
 
 # --- Per-Node Storage (drive config from worker nodes) ---
-print_section "Per-Node Storage (drive config)"
+print_section "Per-Node Storage"
 NODE_STORAGE_JSON="["
 NODE_STORAGE_FIRST="true"
 
@@ -2786,8 +2786,8 @@ else
     AUDIT_CLUSTER_NAME=$(echo "$CLUSTER_NAME" | sed 's/[^a-zA-Z0-9._-]/_/g' | cut -c1-64)
 fi
 
-# HOST-LEVEL CHECK (shared host-check.sh)
-print_section "Host-Level Check (shared host-check.sh)"
+# GPU NODE HOST CHECK (host-check.sh)
+print_section "GPU Node Host Check"
 HOST_CHECK_JSON="{}"
 HOST_CHECK_OUT=""
 HOST_CHECK_OK=false
@@ -3486,7 +3486,7 @@ HP_UBUNTU_KERNEL_ABI=$(host_check_kv "WORKER_UBUNTU_KERNEL_ABI")
 HP_UBUNTU_KERNEL_ABI_MINIMUM=$(host_check_kv "WORKER_UBUNTU_KERNEL_ABI_FLOOR")
 
 # Re-print GPU facts resolved by host-check (section 8 used node labels only).
-print_header "8b. RESOLVED SUMMARY (post host-check)"
+print_header "8b. RESOLVED SUMMARY"
 print_section "Resolved GPU Facts"
 echo ""
 echo "  GPUs:               ${PRIMARY_GPU_TOTAL} × ${GPU_MODEL}${GPU_PROFILE_SUMMARY_SUFFIX}"
@@ -3498,8 +3498,8 @@ fi
 echo "  GPUDirect RDMA:     ${GPU_DIRECT_RDMA}"
 echo ""
 
-# MONITORING STACK (shared monitoring-k8s.sh)
-print_section "Monitoring Stack (shared monitoring-k8s.sh)"
+# MONITORING STACK (monitoring-k8s.sh)
+print_section "Monitoring Stack"
 MONITORING_JSON="{}"
 if [[ -f "$WORKLOAD_DIR/monitoring-k8s.sh" ]]; then
     _mon_tmp=$(mktemp -d)
@@ -3877,7 +3877,7 @@ else
         exit 5
     fi
 
-    print_section "Output"
+    print_section "Saving Results"
     print_info "JSON saved: ${OUTPUT_FILE}"
     echo ""
 fi

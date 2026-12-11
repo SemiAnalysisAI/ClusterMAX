@@ -111,7 +111,7 @@ else
 fi
 
 # SECTION 2: Node Inventory (single-host)
-print_header "2. NODE INVENTORY (single host)"
+print_header "2. NODE INVENTORY"
 
 TOTAL_NODES=1
 IDLE_NODES=1
@@ -135,7 +135,7 @@ print_info "Total CPUs: ${TOTAL_CPUS}"
 print_info "Total Memory: ${TOTAL_MEMORY_GB} GB"
 
 # SECTION 2.5: Worker Node Check (local)
-print_header "2.5. WORKER NODE CHECK (local)"
+print_header "2.5. WORKER NODE CHECK"
 
 WORKER_CHECK_OK="false"
 WORKER_HOSTNAME="none"
@@ -204,7 +204,7 @@ WORKER_NVME_DEVICES=""
 WORKER_NVME_COUNT="0"
 WORKER_NVME_TOTAL_GB="0"
 
-print_section "Checking local host (standalone)"
+print_section "Local Host Check"
 print_detail "Running check inline to gather GPU and software facts..."
 
 WORKER_CHECK_OUTPUT=$(CLUSTERMAX_AUDIT_HARNESS=standalone \
@@ -382,10 +382,10 @@ if [[ "$WORKER_CHECK_OK" == "true" ]]; then
         TOTAL_GPUS=$(( WORKER_GPU_COUNT * TOTAL_NODES ))
         print_detail "(GPU count estimated from check: ${WORKER_GPU_COUNT}/node × ${TOTAL_NODES} nodes)"
     fi
-    GPU_INVENTORY_SOURCE="from compute node: ${WORKER_HOSTNAME}"
+    GPU_INVENTORY_SOURCE="${WORKER_HOSTNAME}"
     print_section "GPU Inventory (${GPU_INVENTORY_SOURCE})"
 else
-    GPU_INVENTORY_SOURCE="HEAD NODE FALLBACK - check unavailable"
+    GPU_INVENTORY_SOURCE="head node fallback"
     print_section "GPU Inventory (${GPU_INVENTORY_SOURCE})"
     if command -v nvidia-smi &> /dev/null; then
         GPU_MODEL=$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1 | tr ' ' '-' || echo "unknown")
@@ -455,7 +455,7 @@ else
 fi
 
 # PCIe ACS (path-scoped to GPU<->backend-NIC shared switches).
-print_section "PCIe ACS (Access Control Services)"
+print_section "PCIe ACS"
 ACS_ENABLED="unknown"
 ACS_SUPPORTED="${WORKER_ACS_SUPPORTED:-false}"
 ACS_BRIDGES="${WORKER_ACS_BRIDGES:-0}"
@@ -558,7 +558,7 @@ fi
 # AMD GPU stack: only meaningful when MI300/MI325/MI355 are present.
 # Many fields are empty on NVIDIA-only clusters; we still record so JSON
 # consumers can see "AMD checked, none present".
-print_section "AMD GPU Stack (rocm-smi, amd-smi, amd_peermem)"
+print_section "AMD GPU Stack"
 AMD_GPUS_PRESENT="false"
 ROCM_SMI_AVAILABLE="false"
 AMD_SMI_AVAILABLE="false"
@@ -679,7 +679,7 @@ fi
 
 # GPU idle thermals/power: a 1-sample read with no workload.
 # Hot/idle = wrong fan curve, stuck clocks, or a noisy neighbor.
-print_section "GPU Idle Thermal/Power (single sample)"
+print_section "GPU Idle Thermal and Power"
 GPU_IDLE_TEMP_MAX="${WORKER_GPU_IDLE_TEMP_MAX:-unknown}"
 GPU_IDLE_POWER_MAX="${WORKER_GPU_IDLE_POWER_MAX:-unknown}"
 if [[ "$WORKER_CHECK_OK" == "true" && "$GPU_IDLE_TEMP_MAX" != "unknown" ]]; then
@@ -735,7 +735,7 @@ else
 fi
 
 # NCU (NVIDIA Nsight Compute) - checked on compute node
-print_section "NCU (NVIDIA Nsight Compute)"
+print_section "Nsight Compute"
 NCU_INSTALLED="false"
 NCU_VERSION="unknown"
 NCU_PATH=""
@@ -778,7 +778,7 @@ fi
 # NCU Profiling Permissions
 # Without this, every user gets: ==ERROR== ERR_NVGPUCTRPERM: Permission denied
 # Ref: https://gist.github.com/msaroufim/9e56ce5d42a5e9ccd5e938c83181ea47
-print_section "NCU Profiling Permissions (NVreg_RestrictProfilingToAdminUsers)"
+print_section "GPU Profiling Permissions"
 NCU_PROFILING_ENABLED="unknown"
 NCU_PROFILING_CONF_FOUND="false"
 
@@ -820,7 +820,7 @@ fi
 # Config checks above verify NVreg_RestrictProfilingToAdminUsers is set.
 # This section runs ncu with hardware counter metrics on the compute node
 # to confirm end-to-end access (config can be correct while access still fails).
-print_section "NCU Hardware Counter Access (Live Test)"
+print_section "GPU Hardware Counter Access"
 NCU_COUNTER_ACCESS="unknown"
 
 if [[ "$WORKER_CHECK_OK" == "true" ]]; then
@@ -856,7 +856,7 @@ else
 fi
 
 # perf access (Linux performance counters)
-print_section "perf Access (Linux Performance Counters)"
+print_section "Linux perf Access"
 PERF_INSTALLED="false"
 PERF_EVENT_PARANOID="unknown"
 PERF_KPTR_RESTRICT="unknown"
@@ -923,7 +923,7 @@ fi
 print_header "4. NVIDIA HPC SDK & SOFTWARE STACK"
 
 # NVCC / CUDA - use worker check (compute node is authoritative)
-print_section "CUDA Toolkit (on compute node)"
+print_section "CUDA Toolkit"
 NVCC_PATH=""
 NVCC_IN_PATH="false"
 NVCC_VERSION="unknown"
@@ -1020,7 +1020,7 @@ else
 fi
 
 # NCCL - use worker check (libnccl.so must be visible on compute nodes)
-print_section "NCCL (on compute node)"
+print_section "NCCL"
 NCCL_VERSION="unknown"
 NCCL_INSTALLED="false"
 NCCL_PATH="none"
@@ -1106,7 +1106,7 @@ if [[ -n "$ENROOT_PATH" ]]; then
         fi
     fi
 
-    print_section "Enroot Import Test (docker://hello-world)"
+    print_section "Enroot Image Import"
     ENROOT_SQSH="/tmp/enroot-audit-hello-world-$$.sqsh"
     print_detail "Running: timeout 30 enroot import -o ${ENROOT_SQSH} docker://hello-world"
     ENROOT_IMPORT_OUT=$(timeout 30 enroot import -o "$ENROOT_SQSH" docker://hello-world 2>&1)
@@ -1308,7 +1308,7 @@ HCA_DEVICES_JSON="[]"
 MLNX_DEVICES="none"
 
 # MOFED version - package is same across nodes; head-node check is valid
-print_section "MOFED (Mellanox OFED)"
+print_section "MOFED"
 MOFED_VERSION="none"
 if command -v ofed_info &> /dev/null; then
     MOFED_VERSION=$(ofed_info -s 2>/dev/null | grep -oP 'MLNX_OFED_LINUX-\K[0-9.-]+' || echo "unknown")
@@ -1321,7 +1321,7 @@ else
 fi
 
 # InfiniBand devices - use worker check (compute nodes have HPC fabric HCAs)
-print_section "InfiniBand Devices (on compute node)"
+print_section "InfiniBand Devices"
 if [[ "$WORKER_CHECK_OK" == "true" ]]; then
     if [[ -n "$WORKER_IB_DEVICES" ]]; then
         IB_INSTALLED="true"
@@ -1363,7 +1363,7 @@ else
 fi
 
 # HCA Naming Validation - mlx5_N standard required for NCCL auto-detection
-print_section "HCA Naming Validation (NCCL auto-detection)"
+print_section "HCA Naming"
 HCA_NAMING_VALID="false"
 HCA_NON_STANDARD=()
 
@@ -1398,7 +1398,7 @@ else
 fi
 
 # IB PKey Check - use worker check data
-print_section "IB Partition Key (PKey) Configuration"
+print_section "IB Partition Keys"
 IB_PKEYS_CONFIGURED="false"
 IB_PKEY_COUNT=0
 ROCE_MODE="false"
@@ -1706,7 +1706,7 @@ else
 fi
 
 # SHARP check
-print_section "SHARP (Scalable Hierarchical Aggregation and Reduction Protocol)"
+print_section "SHARP"
 SHARP_AVAILABLE="false"
 SHARP_AM_KEY_CONFIGURED="false"
 
@@ -1774,7 +1774,7 @@ TOPOLOGY_CONF=""
 # SECTION 8: Storage & Filesystem (Head Node Drive Config)
 print_header "8. STORAGE & FILESYSTEM"
 
-print_section "Boot Drive (head node)"
+print_section "Boot Drive"
 HEAD_BOOT_DEV=""
 HEAD_BOOT_FSTYPE=""
 HEAD_BOOT_SIZE=""
@@ -1794,7 +1794,7 @@ print_info "Device: ${HEAD_BOOT_DEV}"
 print_info "Filesystem: ${HEAD_BOOT_FSTYPE}"
 print_info "Size: ${HEAD_BOOT_SIZE}"
 
-print_section "Block Devices (head node)"
+print_section "Block Devices"
 HEAD_BLKDEV_JSON="["
 HEAD_BLKDEV_FIRST="true"
 HEAD_NVME_COUNT=0
@@ -1839,14 +1839,14 @@ fi
 HEAD_BLKDEV_JSON+="]"
 HEAD_NVME_DEVS_JSON+="]"
 
-print_section "NVMe Drives (head node)"
+print_section "NVMe Drives"
 if [[ $HEAD_NVME_COUNT -gt 0 ]]; then
     print_info "${HEAD_NVME_COUNT} NVMe device(s), ${HEAD_NVME_TOTAL_GB} GB total"
 else
     print_info "No NVMe devices on head node"
 fi
 
-print_section "Shared Filesystems (head node)"
+print_section "Shared Filesystems"
 SHARED_FS=()
 HEAD_SHARED_MOUNTS_JSON="["
 HEAD_SMNT_FIRST="true"
@@ -1923,7 +1923,7 @@ AUTO_REMEDIATION_CONFIGURED="false"
 
 # DCGM runs on this standalone compute host. The local worker check is the
 # primary source, and the local command path is the fallback.
-print_section "DCGM (Data Center GPU Manager) - on compute node"
+print_section "DCGM"
 DCGM_INSTALLED="false"
 DCGM_HEALTH_WATCHES_ENABLED="false"
 DCGM_DIAG_R1="${WORKER_DCGM_DIAG_R1:-untested}"
@@ -2047,7 +2047,7 @@ FIRST_COMPUTE_NODE="$(hostname)"
 ACCOUNTING_STORAGE="none"
 SACCT_AVAILABLE="false"
 
-print_section "Essential Tools (head node)"
+print_section "Essential Tools"
 # Universal tools any GPU cluster head node should have.
 ESSENTIAL_TOOLS=("python3" "git" "curl" "wget" "vim" "nano" "jq" "ssh" "rsync" "lspci" "ip" "numactl" "tmux" "screen")
 # Package manager is distro-conditional. apt warns falsely on RHEL family
@@ -2217,7 +2217,7 @@ else
 
     echo "$JSON_OUTPUT" | jq . > "$OUTPUT_FILE"
 
-    print_section "Output"
+    print_section "Saving Results"
     print_info "JSON saved: ${OUTPUT_FILE}"
     echo ""
 fi

@@ -573,7 +573,7 @@ class CollectorSafetyTests(unittest.TestCase):
         blocks = {
             "host": bashtest.extract_block(
                 self.SLURM_SCRIPT,
-                'if [[ -n "$GPU_PARTITION" ]]; then\n    print_section "Checking compute node',
+                'if [[ -n "$GPU_PARTITION" ]]; then\n    print_section "Compute Node Check',
                 "# Build worker drive config JSON",
             ),
             "container": bashtest.extract_block(
