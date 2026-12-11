@@ -140,7 +140,10 @@ class NvidiaDriverPolicyTests(unittest.TestCase):
 
     def test_cve_grace_keeps_raw_exposure(self) -> None:
         grace = {"active": True, "message": "test grace"}
-        with mock.patch.object(minimums, "active_grace_period", return_value=grace):
+        evidence = {"580": "580.178.04", "595": "595.91.07", "610": "610.57.04", "615": "615.71.09"}
+        block = {"branches": evidence, "bulletinBranches": {"5861": evidence}}
+        with mock.patch.object(minimums, "active_grace_period", return_value=grace), \
+                mock.patch.object(minimums, "component", return_value=block):
             affected = security.evaluate(
                 driver="610.43.02", nct="unknown", runc="unknown", connectx_firmware=[]
             )["nvidiaDriver"]
@@ -161,7 +164,12 @@ class NvidiaDriverPolicyTests(unittest.TestCase):
             "branches": {"580": "580.196.11", "620": "620.70.10"},
             "bulletinBranches": {"5861": evidence, "5950": {"580": "580.196.11", "620": "620.70.10"}},
         }
-        with mock.patch.object(minimums, "component", return_value=block):
+        grace = {"active": True, "message": "later bulletin grace"}
+        with mock.patch.object(minimums, "component", return_value=block), \
+                mock.patch.object(minimums, "active_grace_period", return_value=grace):
+            # The R580 floor now comes from the later bulletin, so its grace
+            # does not cover a release below the 5861 fix.
+            old = security.nvidia_driver_cve_findings("580.170.00")["CVE-2026-47591"]
             r580 = security.nvidia_driver_cve_findings("580.178.04")
             r615 = security.nvidia_driver_cve_findings("615.71.09")
             r620 = security.nvidia_driver_cve_findings("620.70.10")
@@ -171,6 +179,7 @@ class NvidiaDriverPolicyTests(unittest.TestCase):
         self.assertEqual(r620["CVE-2026-47591"]["evidenceStatus"], "later-branch-floor")
         self.assertEqual((r620["CVE-2026-47591"]["status"], r620["CVE-2026-47501"]["status"]), ("pass", "pass"))
         self.assertEqual(below["CVE-2026-47591"]["status"], "unknown")
+        self.assertEqual((old["status"], old["auditStatus"]), ("fail", "fail"))
         with mock.patch.object(minimums, "component", return_value={"branches": evidence}):
             findings = security.nvidia_driver_cve_findings("615.71.09")
         self.assertEqual({item["status"] for item in findings.values()}, {"unknown"})

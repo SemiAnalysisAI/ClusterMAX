@@ -443,7 +443,10 @@ def nvidia_driver_cve_findings(
             version or "unknown", status, cve_minimum if cve_covered else MINIMUMS_UNAVAILABLE,
             bulletin, detail,
         )
-        enforced = _verdict_record(verdict, "nvidiaDriver", cve_branch or None)
+        # Grace follows the table floor only while that floor is this fix. A
+        # later bulletin's floor carries its own dates, not the 5861 fix's.
+        same_fix = cve_covered and (block.get("branches") or {}).get(cve_branch) == cve_minimum
+        enforced = _verdict_record(verdict, "nvidiaDriver" if same_fix else None, cve_branch or None)
         findings[cve] = {
             **asdict(verdict),
             "name": name,
