@@ -206,16 +206,24 @@ def grade_endpoint(endpoint: dict[str, Any], probe: Callable[..., dict[str, Any]
     return endpoint
 
 
+def _accepts(address: str, port: int) -> bool:
+    try:
+        socket.create_connection((address, port), timeout=SOCKET_TIMEOUT_S).close()
+        return True
+    except OSError:
+        return False
+
+
 def _proc_listeners(proc_net: str = "/proc/net") -> list[tuple[str, int]]:
     """Non-loopback TCP listeners as (probe address, port)."""
     listeners = []
     # A link-local listener can only be probed through its interface, which /proc/net/if_inet6 names.
-    scopes = {}
+    scopes: dict[Any, list[str]] = {}
     try:
         for line in Path(proc_net, "if_inet6").read_text().splitlines():
             fields = line.split()
             if len(fields) == 6:
-                scopes[ipaddress.ip_address(bytes.fromhex(fields[0]))] = fields[5]
+                scopes.setdefault(ipaddress.ip_address(bytes.fromhex(fields[0])), []).append(fields[5])
     except (OSError, ValueError):
         pass
     for name, family in (("tcp", 4), ("tcp6", 6)):
@@ -239,8 +247,15 @@ def _proc_listeners(proc_net: str = "/proc/net") -> list[tuple[str, int]]:
                 continue
             if address.is_unspecified:
                 address = ipaddress.ip_address("127.0.0.1" if family == 4 else "::1")
-            scope = scopes.get(address) if address.version == 6 and address.is_link_local else None
-            listeners.append((f"{address}%{scope}" if scope else str(address), int(port_hex, 16)))
+            port, probe = int(port_hex, 16), str(address)
+            if address.version == 6 and address.is_link_local and port in HOST_TLS_PORTS:
+                candidates = [f"{address}%{scope}" for scope in scopes.get(address, [])]
+                candidates = [c for c in candidates if (c, port) not in listeners] or candidates
+                # The same link-local address can sit on several interfaces; use the one whose listener accepts.
+                if len(candidates) > 1:
+                    candidates = [c for c in candidates if _accepts(c, port)] or candidates
+                probe = candidates[0] if candidates else probe
+            listeners.append((probe, port))
     return listeners
 
 

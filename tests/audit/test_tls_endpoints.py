@@ -181,16 +181,20 @@ class TlsEndpointTests(unittest.TestCase):
             "0000000000000000FFFF00000100007F:01BB",  # [::ffff:127.0.0.1]:443, loopback only
             "0000000000000000FFFF00000700000A:01BB",  # [::ffff:10.0.0.7]:443
             "000080FE000000000000000001000000:01BB",  # [fe80::1]:443 on eth0
+            "000080FE000000000000000002000000:01BB",  # [fe80::2]:443, on eth0 and eth1; only eth1 accepts
         ])
         with tempfile.TemporaryDirectory() as proc_net:
             Path(proc_net, "tcp").write_text(tcp)
             Path(proc_net, "tcp6").write_text(tcp6)
-            Path(proc_net, "if_inet6").write_text("fe800000000000000000000000000001 02 40 20 80     eth0\n")
-            endpoints = check.host_endpoints("node", proc_net)
+            Path(proc_net, "if_inet6").write_text("".join(f"fe80000000000000000000000000000{n} 0{i} 40 20 80 eth{i}\n"
+                                                          for n, i in [(1, 0), (2, 0), (2, 1)]))
+            with mock.patch.object(check, "_accepts", lambda address, port: address == "fe80::2%eth1"):
+                endpoints = check.host_endpoints("node", proc_net)
         self.assertEqual([(e["name"], e["address"], e["port"]) for e in endpoints], [
             ("node https-alt 127.0.0.1", "127.0.0.1", 8443), ("node https 10.0.0.5", "10.0.0.5", 443),
             ("node https 10.0.0.6", "10.0.0.6", 443), ("node kubelet ::1", "::1", 10250),
             ("node https 10.0.0.7", "10.0.0.7", 443), ("node https fe80::1%eth0", "fe80::1%eth0", 443),
+            ("node https fe80::2%eth1", "fe80::2%eth1", 443),
         ])
 
     def test_k8s_probes_api_server_and_gpu_node_kubelets(self) -> None:
