@@ -702,6 +702,10 @@ class ConnectxFirmwarePolicyTests(unittest.TestCase):
         )
         floor = f"{failing_train}.{failing_patch}"
         self.assertEqual(mixed["minimum"], f"28.{floor}; 32.{floor}")
+        unassessed = next(c for c in range(max(self.trains) - 1, min(self.trains), -1) if c not in self.trains)
+        unlisted = security.aggregate_connectx([f"mlx5_0=32.{unassessed}.1000"], inventory_complete=True)
+        self.assertEqual(unlisted["status"], "fail")
+        self.assertNotIn("gracePeriod", unlisted["devices"][0])
 
         entries = [f"mlx5_0=40.{healthy_train}.{healthy_patch}"]
         self.assertEqual(security.aggregate_connectx(entries)["status"], "unknown")

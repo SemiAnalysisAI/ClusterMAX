@@ -1960,8 +1960,10 @@ def aggregate_connectx(
             device, version = "unknown", entry
         verdict = connectx_firmware_verdict(version)
         verdicts.append(verdict)
-        parsed = numeric_version(version, parts=3)
-        selector = str(parsed[1]) if parsed and len(parsed) >= 3 else None
+        # Grace follows the train whose floor graded the device; an unlisted
+        # train that fails the GA range takes the GA train's dates.
+        parsed = numeric_version(verdict.minimum, parts=3) if verdict.status == "fail" else None
+        selector = str(parsed[1]) if parsed else None
         record = _verdict_record(verdict, "connectxFirmware", selector)
         records.append(record)
         devices.append({"device": device, **record})
