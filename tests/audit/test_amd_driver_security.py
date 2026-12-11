@@ -176,7 +176,7 @@ def test_collector_builder_preserves_json_and_no_container_driver_fallback():
         assert run.returncode == 0, run.stderr
         return json.loads(run.stdout)["amdDriver"]
 
-    sample = evidence()
+    sample = evidence(security.minimum_versions.component("amdDriver")["programs"]["MI300X"])
     kv = "WORKER_AMD_GPU_MODEL=AMD-Instinct-MI300X\nWORKER_AMD_DRIVER_EVIDENCE=" + json.dumps(sample)
     result = build(kv)
     assert result["status"] == "pass"
@@ -242,7 +242,7 @@ def collect(tmp_path, *, policy=None, installed_src="SYNTHETIC123", dkms=False,
 
 
 @pytest.mark.parametrize("dkms", [False, True])
-def test_host_collection_binds_installed_version_not_candidate(tmp_path, dkms):
+def test_host_collection_binds_installed_version_not_candidate(tmp_path, dkms, fixture_policy):
     sample = collect(tmp_path, dkms=dkms)
     assert sample["packageRelease"] == "31.40"
     assert sample["packageBoundToModule"] is True
@@ -268,7 +268,7 @@ def test_host_collection_never_binds_ambiguous_installations(tmp_path, kwargs):
     " (WARNING! Diff between built and installed module!)",
     " (original_module exists) (WARNING! Diff between built and installed module!)",
 ])
-def test_dkms_installed_annotations_keep_fingerprint_binding(tmp_path, suffix):
+def test_dkms_installed_annotations_keep_fingerprint_binding(tmp_path, suffix, fixture_policy):
     sample = collect(
         tmp_path, dkms=True,
         dkms_status="amdgpu/test-version, test-kernel, x86_64: installed" + suffix)

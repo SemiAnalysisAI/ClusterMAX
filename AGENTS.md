@@ -68,6 +68,11 @@ directory; they get the same isolation.
 
 Put audit tests, fixtures, and test helpers in `tests/audit/`.
 
+Tests that grade against the bundled `minimum-versions.json` read floors,
+branches, ladders, and package fixes from the table, so the daily refresh can
+raise, add, or retire them without breaking tests. Pin literal versions only
+against a fixture table.
+
 Install `pytest`, `pytest-xdist`, and `jsonschema`; `pyproject.toml` runs pytest with `-n auto --maxprocesses=8`. Keep code compatible with Python 3.10+ (CI runs the full suite on Python 3.10).
 
 Run the full suite with:
