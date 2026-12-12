@@ -1164,6 +1164,23 @@ class ContainerWorkerCheckTests(unittest.TestCase):
                     facts = dict(line.split("=", 1) for line in run.stdout.splitlines() if "=" in line)
                     self.assertEqual(facts["WORKER_CONTAINER_SECURITY_NCT_VERSION"], expected)
 
+    def test_enroot_import_probe_writes_to_a_new_path(self) -> None:
+        check = COMMON_PATH.parent / "container-check.sh"
+        # Enroot refuses to overwrite an existing output file.
+        enroot = (
+            '[[ "$1" == version ]] && { echo 4.2.1; exit 0; }\n'
+            '[[ -e "$3" ]] && { echo "[ERROR] File already exists: $3" >&2; exit 1; }\n'
+            ': > "$3"\n'
+        )
+        run = bashtest.run_bash(
+            f'bash "{check}"',
+            stubs={"enroot": enroot, "find": "exit 0", "hostname": "echo worker"},
+            env={"CLUSTERMAX_CONTAINER_RUNTIME_SCOPE": "host"},
+        )
+
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("WORKER_CONTAINER_ENROOT_IMPORT=pass", run.stdout)
+
     def test_nerdctl_docker_compatibility_link_is_not_docker_engine(self) -> None:
         check = COMMON_PATH.parent / "container-check.sh"
         run = bashtest.run_bash(
