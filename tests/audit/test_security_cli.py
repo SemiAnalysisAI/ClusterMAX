@@ -317,32 +317,6 @@ class SecurityReportTests(unittest.TestCase):
         self.assertIn("no NVLink path", nvlink.assessment)
         self.assertEqual(sum(security.counts(checks).values()), len(security.CHECK_SPECS))
 
-    def test_kubernetes_nodes_proxy_evaluation(self) -> None:
-        status, observed, assessment = security._kubernetes_nodes_proxy({
-            "kubernetes_nodes_proxy": {
-                "status": "fail",
-                "grants": [{
-                    "role": "proxy-reader",
-                    "binding": "read-proxy",
-                    "subject": {"kind": "Group", "name": "admins"},
-                    "resourceNames": [],
-                }],
-                "errors": [],
-            }
-        })
-        self.assertEqual(status, security.CRITICAL)
-        self.assertIn("Group admins", observed)
-        self.assertIn("read-proxy", observed)
-        self.assertIn("permission", assessment)
-        self.assertNotIn("reachable", assessment)
-        self.assertNotIn("RCE", assessment)
-
-        clean = {"status": "pass", "grants": [], "errors": []}
-        malformed = {"status": "pass", "grants": [], "errors": ["partial list"]}
-        self.assertEqual(security._kubernetes_nodes_proxy({"kubernetes_nodes_proxy": clean})[0], security.PASS)
-        self.assertEqual(security._kubernetes_nodes_proxy({"kubernetes_nodes_proxy": malformed})[0], security.WARNING)
-        self.assertEqual(security._kubernetes_nodes_proxy({})[0], security.WARNING)
-
     def test_bmc_ipmi_fleet_scope_and_coverage(self) -> None:
         values = security_values()
         values["audit_data"]["security"]["bmcIpmi"] = {
@@ -633,7 +607,7 @@ class SecurityReportTests(unittest.TestCase):
             checks, security.SecurityTarget("standalone", "vm"), Path("/tmp/report")
         )
         self.assertIn("# ClusterMAX security audit report", report)
-        self.assertIn("3 failed, 26 warnings, 5 passed, 3 skipped", report)
+        self.assertIn("3 failed, 25 warnings, 5 passed, 3 skipped", report)
         self.assertIn("Action required: 3 critical findings.", report)
         self.assertNotIn("critical findings are known exposure", report)
         self.assertIn("NVIDIA driver minimum version", report)
@@ -848,12 +822,11 @@ class SecurityCliTests(unittest.TestCase):
         self.assertTrue(plan["audit_profile"]["scope"]["standard_report"])
         self.assertNotIn("security_report", plan["audit_profile"]["scope"])
 
-    def test_kubernetes_dry_run_enables_the_system_nodes_proxy_check(self) -> None:
+    def test_kubernetes_dry_run_enables_the_system_checks(self) -> None:
         plan = security.build_security_plan(
             runtime_paths.package_runtime_root(), security.SecurityTarget("k8s", "k8s", True)
         )
         self.assertTrue(plan["audit_profile"]["scope"]["checks"]["system"])
-        self.assertIn("kubernetes-nodes-proxy", plan["audit_profile"]["checks"])
         self.assertIn("ingress-nginx-cve-2025-1974", plan["audit_profile"]["checks"])
 
     def test_rejected_audit_flags(self) -> None:
@@ -1019,9 +992,9 @@ class MinimumFreshnessTests(unittest.TestCase):
             clean_exit = cli.main(["audit", "security", "--vm"])
         self.assertEqual(
             security.counts(stale_checks),
-            {security.PASS: 4, security.WARNING: 26, security.CRITICAL: 4, security.NOT_APPLICABLE: 3},
+            {security.PASS: 4, security.WARNING: 25, security.CRITICAL: 4, security.NOT_APPLICABLE: 3},
         )
-        self.assertEqual(sum(security.counts(stale_checks).values()), 37)
+        self.assertEqual(sum(security.counts(stale_checks).values()), 36)
         self.assertEqual(clean_exit, 0)
         report = self._report(now=self.generated + timedelta(days=40), verbosity=3)
         self.assertNotIn("minimum-version-freshness", report)
@@ -1059,8 +1032,8 @@ class MinimumFreshnessTests(unittest.TestCase):
 
     def test_minimum_freshness_is_not_a_graded_criterion(self) -> None:
         ids = [spec.id for spec in security.CHECK_SPECS]
-        self.assertEqual(len(ids), 37)
-        self.assertEqual(len(set(ids)), 37)
+        self.assertEqual(len(ids), 36)
+        self.assertEqual(len(set(ids)), 36)
         self.assertEqual(
             ids,
             [
@@ -1084,7 +1057,6 @@ class MinimumFreshnessTests(unittest.TestCase):
                 "kvm-svm-cve-2026-99312",
                 "januscape",
                 "bmc-ipmi",
-                "kubernetes-nodes-proxy",
                 "ingress-nginx-cve-2025-1974",
                 "ufm-profile",
                 "pcie-passthrough",

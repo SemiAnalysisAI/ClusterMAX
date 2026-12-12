@@ -171,12 +171,6 @@ An artifact that has no `result` field still grades. Its collector recorded each
 - Setting `CLUSTERMAX_NVLINK_DOMAIN_EXCLUSIVE_ATTESTED=true` records operator attestation of physical domain exclusivity. This grades `PASS` when `topologyChecked` and `topologyCoverageComplete` are both true, or `WARNING` when topology coverage is incomplete.
 - Visible NVLink without exclusive attestation, partial GPU visibility on a shared host, VM targets (where cross-VM physical NVLink cannot be ruled out from inside the guest), and incomplete topology scans grade `WARNING`.
 
-### Kubernetes `nodes/proxy` RBAC (`kubernetes-nodes-proxy`)
-
-- The inventory excludes grants Kubernetes and kubeadm create: `system:masters` on the bootstrap `cluster-admin` binding, the `generic-garbage-collector` and `namespace-controller` service accounts on their bootstrap `system:controller:*` bindings, and kubeadm's `kubeadm:apiserver-kubelet-client` and `kubeadm:cluster-admins` bindings. Upstream defaults must carry the `kubernetes.io/bootstrapping=rbac-defaults` label, and each exclusion matches the binding, role, and subject exactly. The collector checks each other subject and retains node restrictions. It does not resolve group membership or determine effective access for the current identity.
-- `checks/system/kubernetes_nodes_proxy.py` inventories `ClusterRoleBinding` grants allowing `GET` on core `nodes/proxy` (matching `nodes/proxy`, `*/proxy`, or `*`).
-- Any valid matching grant grades `CRITICAL`. A complete inventory with no matching grants and no errors grades `PASS`. Missing or incomplete RBAC evidence grades `WARNING`.
-
 ### `ingress-nginx` CVE-2025-1974 (`ingress-nginx-cve-2025-1974`)
 
 - `checks/system/ingress_nginx_cve_2025_1974.py` inspects declared pod image tags for `ingress-nginx` controllers without active webhook probes.

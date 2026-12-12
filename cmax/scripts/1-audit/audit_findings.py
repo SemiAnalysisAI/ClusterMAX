@@ -2124,7 +2124,6 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "resourceLimits": "resource-limits",
     # Security extension checks merged by audit_report._security_extension_checks.
     "bmc-ipmi": "security-bmc-ipmi",
-    "kubernetes-nodes-proxy": "security-kubernetes-nodes-proxy",
     # CVE-specific pod inventory, not complete ingress-controller criteria coverage.
     "ingress-nginx-cve-2025-1974": "security-ingress-nginx-cve-2025-1974",
     "ufm-profile": "ufm-secured-bare-metal-cloud",
