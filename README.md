@@ -171,7 +171,6 @@ audit_profile:
   - vmscape
   - observability-isolation
   - bmc-ipmi
-  - kubernetes-nodes-proxy
   - ingress-nginx-cve-2025-1974
   - ufm-profile
   - pcie-passthrough
