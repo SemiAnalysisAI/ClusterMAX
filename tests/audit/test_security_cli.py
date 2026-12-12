@@ -992,7 +992,7 @@ class MinimumFreshnessTests(unittest.TestCase):
             clean_exit = cli.main(["audit", "security", "--vm"])
         self.assertEqual(
             security.counts(stale_checks),
-            {security.PASS: 4, security.WARNING: 26, security.CRITICAL: 4, security.NOT_APPLICABLE: 3},
+            {security.PASS: 4, security.WARNING: 25, security.CRITICAL: 4, security.NOT_APPLICABLE: 3},
         )
         self.assertEqual(sum(security.counts(stale_checks).values()), 36)
         self.assertEqual(clean_exit, 0)
