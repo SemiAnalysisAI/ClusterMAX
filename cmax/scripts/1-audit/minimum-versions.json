@@ -1160,31 +1160,51 @@
     },
     "docker": {
       "advisories": [
-        "GHSA-ffh6-8jcg-cjmw",
-        "GHSA-vfmq-r373-x89f"
+        "GHSA-2mhm-hpgm-wp93",
+        "GHSA-2r57-3jv8-m8j5",
+        "GHSA-336h-j2jj-g2qg",
+        "GHSA-43mw-2ggh-m759",
+        "GHSA-5xgc-gv33-27m7",
+        "GHSA-629v-58qm-3gw6",
+        "GHSA-8xhm-pfx2-vgm2",
+        "GHSA-9524-c648-7r6j",
+        "GHSA-h87h-c7mg-j78c",
+        "GHSA-jhrp-65gh-wmqg",
+        "GHSA-q3w6-f9jc-6rqw",
+        "GHSA-vwjg-v86h-w7hx"
       ],
-      "advisory": "https://docs.docker.com/engine/release-notes/29/#29101",
+      "advisory": "https://docs.docker.com/engine/release-notes/29/#29102",
       "cves": [
-        "CVE-2026-135124",
-        "CVE-2026-135844"
+        "CVE-2026-115540",
+        "CVE-2026-147362",
+        "CVE-2026-147363",
+        "CVE-2026-147364",
+        "CVE-2026-147365",
+        "CVE-2026-147366",
+        "CVE-2026-147367",
+        "CVE-2026-147368",
+        "CVE-2026-147369",
+        "CVE-2026-148832",
+        "CVE-2026-97044",
+        "CVE-2026-97047"
       ],
       "fixAvailability": {
-        "available": "2026-11-24T00:00:00Z",
-        "bulletinReleased": "2026-11-24T00:00:00Z",
+        "available": "2026-12-10T00:00:00Z",
+        "bulletinReleased": "2026-12-10T00:00:00Z",
         "feed": "docker-release-notes",
-        "id": "docker-engine-29.10.1",
+        "id": "docker-engine-29.10.2",
         "status": "confirmed",
-        "url": "https://docs.docker.com/engine/release-notes/29/#29101",
-        "version": "29.10.1"
+        "url": "https://docs.docker.com/engine/release-notes/29/#29102",
+        "version": "29.10.2"
       },
       "kind": "minimum",
-      "minimum": "29.10.1",
+      "minimum": "29.10.2",
       "source": {
         "feed": "docker-release-notes",
         "majors": [
           29
         ],
-        "released": "2026-11-24T00:00:00Z",
+        "released": "2026-12-10T00:00:00Z",
         "url": "https://docs.docker.com/engine/release-notes/29/"
       }
     },
@@ -42786,7 +42806,7 @@
       }
     }
   },
-  "generated": "2026-12-11T09:00:34Z",
+  "generated": "2026-12-12T07:26:48Z",
   "gracePeriodDays": 3,
   "maxAgeDays": 10,
   "schemaVersion": 2
