@@ -1174,11 +1174,11 @@ class MinimumRefreshTests(unittest.TestCase):
                 self.assertEqual(self.path.read_text(), self.committed)
 
     def test_read_only_install_and_default_no_refresh(self) -> None:
-        self.path.chmod(0o444)
-        self.addCleanup(self.path.chmod, 0o644)
-        printed = self._refresh(
-            fake_generator(build_minimums=lambda **kwargs: minimum_table(datetime.now(timezone.utc)))
-        )
+        # chmod 0o444 does not stop root, so stub the writability check.
+        with mock.patch.object(security.os, "access", return_value=False):
+            printed = self._refresh(
+                fake_generator(build_minimums=lambda **kwargs: minimum_table(datetime.now(timezone.utc)))
+            )
         self.assertFalse(self.refreshed)
         self.assertIn("read-only", printed)
         self.assertIn("pip-installed wheel", printed)
