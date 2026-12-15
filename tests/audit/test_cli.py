@@ -153,6 +153,8 @@ class PublicCliTests(unittest.TestCase):
         target = security.SecurityTarget("standalone", "local")
         with mock.patch.object(
             security, "detect_target", return_value=target
+        ), mock.patch.object(
+            security, "sync_minimum_table", return_value=True
         ), mock.patch("cmax.audit_runner.run", return_value=0) as run:
             result = cli.main(["--repo", "/runtime", "audit", "-vv", "--yes"])
         self.assertEqual(result, 0)
@@ -167,6 +169,8 @@ class PublicCliTests(unittest.TestCase):
         with mock.patch(
             "cmax.audit_runner.run",
             side_effect=audit_runner.AuditError("audit runner failed"),
+        ), mock.patch.object(
+            security, "sync_minimum_table", return_value=True
         ), contextlib.redirect_stderr(io.StringIO()) as stderr, self.assertRaises(
             SystemExit
         ) as raised:
@@ -187,6 +191,8 @@ class PublicCliTests(unittest.TestCase):
                 security, "detect_target", return_value=target
             ), mock.patch.object(
                 target_selection, "prepare_target", return_value=target
+            ), mock.patch.object(
+                security, "sync_minimum_table", return_value=True
             ), mock.patch("cmax.audit_runner.run", return_value=0) as run:
                 result = cli.main(["audit", flag])
             self.assertEqual(result, 0)
@@ -204,6 +210,8 @@ class PublicCliTests(unittest.TestCase):
                 security, "detect_target", return_value=selected
             ), mock.patch.object(
                 target_selection, "prepare_target", return_value=selected
+            ), mock.patch.object(
+                security, "sync_minimum_table", return_value=True
             ), mock.patch("cmax.audit_runner.run", return_value=0) as run:
                 result = cli.main(["audit", category, "--slurm", "-vv"])
             self.assertEqual(result, 0)

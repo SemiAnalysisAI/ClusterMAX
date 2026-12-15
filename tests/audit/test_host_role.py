@@ -489,7 +489,9 @@ def test_cli_passes_run_here(flag: str, capsys) -> None:
     target = security.SecurityTarget("standalone", "bare-metal", True)
     with mock.patch.object(security, "detect_target", return_value=target), mock.patch.object(
         target_selection, "prepare_target", return_value=target
-    ) as prepared, mock.patch("cmax.audit_runner.run", return_value=0):
+    ) as prepared, mock.patch.object(
+        security, "sync_minimum_table", return_value=True
+    ), mock.patch("cmax.audit_runner.run", return_value=0):
         result = cli.main(["--repo", "/runtime", "audit", "--standalone", flag])
     assert result == 0
     assert prepared.call_args.kwargs["run_here"] is True
