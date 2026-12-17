@@ -418,6 +418,12 @@ if [[ -n "$GPU_PARTITION" ]]; then
     print_section "Compute Node Check (partition ${GPU_PARTITION})"
     print_detail "Running single srun job to gather GPU, IB, and software facts..."
 
+    # Keep five minutes for the other checks when level 2 can use fifteen.
+    WORKER_CHECK_TIME=5:00
+    if [[ "${AUDIT_DCGM_DIAG_R2:-false}" == "true" || "${AUDIT_DCGM_DIAG_R2:-0}" == "1" ]]; then
+        WORKER_CHECK_TIME=20:00
+    fi
+
     # Deliver host-check.sh over srun stdin (no shared $HOME required) and request
     # GPU GRES so mixed partitions schedule onto a GPU node with NVLink visible.
     WORKER_CHECK_ERR=$(mktemp)
@@ -425,7 +431,7 @@ if [[ -n "$GPU_PARTITION" ]]; then
         "${GPU_SRUN_SCOPE_ARGS[@]}" \
         -N1 --ntasks=1 \
         --gres=gpu:"$(slurm_job_gpus_per_node)" \
-        --time=5:00 \
+        --time="$WORKER_CHECK_TIME" \
         /usr/bin/env CLUSTERMAX_NVIDIA_BRANCH_FLOORS="$(nvidia_driver_floors)" \
         bash -s < "$WORKLOAD_DIR/host-check.sh" 2>"$WORKER_CHECK_ERR" || echo "SRUN_FAILED")
     WORKER_CHECK_ERR_TEXT=""
