@@ -2237,7 +2237,8 @@ if command -v dcgmi &>/dev/null; then
     fi
 
     if [[ "${AUDIT_DCGM_DIAG_R2:-false}" == "true" || "${AUDIT_DCGM_DIAG_R2:-0}" == "1" ]]; then
-        timeout 120 dcgmi diag -r 2 >/dev/null 2>&1
+        # Level 2 can take over ten minutes on an eight-GPU Hopper system.
+        timeout 900 dcgmi diag -r 2 >/dev/null 2>&1
         DCGM_DIAG_R2_RC=$?
         if [[ $DCGM_DIAG_R2_RC -eq 0 ]]; then
             echo "WORKER_DCGM_DIAG_R2=pass"
