@@ -210,6 +210,29 @@ WORKER_CHECK_BLOCK = bashtest.extract_block(
 )
 
 
+@pytest.mark.parametrize("r2, step", [("", "5:00"), ("false", "5:00"), ("true", "20:00"), ("1", "20:00")])
+def test_dcgm_worker_time_limits(tmp_path, r2, step) -> None:
+    diagnostics = bashtest.extract_block(
+        AUDIT_SCRIPTS / "host-check.sh", "if command -v dcgmi &>/dev/null; then", "# Local PCI security inventory"
+    )
+    (tmp_path / "host-check.sh").write_text(
+        "echo WORKER_HOSTNAME=node-1\nsecurity_checks_only() { return 1; }\ndcgm_watch_state() { :; }\n"
+        + diagnostics
+    )
+    run = bashtest.run_bash(
+        QUIET + "\nGPU_PARTITION=gpu\nslurm_job_gpus_per_node() { echo 8; }\nnvidia_driver_floors() { :; }\n"
+        + WORKER_CHECK_BLOCK + "\n    fi\nfi\n",
+        stubs={"srun": bashtest.exec_from("bash"), "dcgmi": "echo 4.7.0", "timeout": "exit 0"},
+        env={"WORKLOAD_DIR": str(tmp_path), "AUDIT_DCGM_DIAG_R2": r2},
+    )
+    assert run.returncode == 0, run.stderr
+    assert f"--time={step}" in run.calls("srun")[0]
+    expected = [["60", "dcgmi", "diag", "-r", "1"]]
+    if r2 in ("true", "1"):
+        expected.append(["900", "dcgmi", "diag", "-r", "2"])
+    assert run.calls("timeout") == expected
+
+
 def test_worker_check_reports_srun_stderr_on_failure(tmp_path) -> None:
     (tmp_path / "host-check.sh").write_text("echo WORKER_HOSTNAME=node-1\n")
     out = bash(

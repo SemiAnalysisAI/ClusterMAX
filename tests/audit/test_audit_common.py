@@ -265,6 +265,7 @@ class AuditCommonTests(unittest.TestCase):
             'bash "$HOST_CHECK_PATH"',
             stubs={
                 **{tool: "exit 97" for tool in scale_out_tools},
+                "curl": "exit 7",
                 "find": "exit 0",
                 "lspci": "printf '0000:00:1f.0 0601: 8086:a1c1\\n'",
             },

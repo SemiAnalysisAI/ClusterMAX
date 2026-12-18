@@ -85,6 +85,12 @@ tools/                       Public-data check script
 | `--no-fetch-minimums` | Skip fetching the published minimum-version table at launch and grade against the cached or bundled table. |
 | `-v`, `--verbose` | Increase report detail (default `-v`; repeat up to `-vvv`). |
 
+### NVIDIA GPU diagnostics
+
+When `dcgmi` is on the worker's path, the Slurm and standalone audits run `dcgmi diag -r 1` with a 60-second limit.
+Set `AUDIT_DCGM_DIAG_R2=true` or `1` to also run `dcgmi diag -r 2` with a 15-minute limit.
+With level 2 enabled, Slurm requests 20 minutes for the worker step instead of five. An existing allocation must have enough time left.
+
 ### Additional options for `cmax audit security`
 
 | Option | Description |
