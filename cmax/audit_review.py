@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, TextIO
 
-from cmax import audit_report
+from cmax import audit_report, runtime_paths
 
 
 class AuditReviewError(RuntimeError):
@@ -152,6 +152,31 @@ def _show_check(check, number: int) -> str:
     )
 
 
+def _diff(checks, other: str, rules_root: Path) -> str:
+    try:
+        before = resolve_source(Path(other))
+    except AuditReviewError as exc:
+        return str(exc)
+    if before.values is None:
+        return f"Structured audit values are unavailable in {before.source}."
+    try:
+        old = {check.key: check for check in load_checks(before, rules_root)}
+    except AuditReviewError as exc:
+        return str(exc)
+    lines = []
+    for index, check in enumerate(checks):
+        previous = old.pop(check.key, None)
+        status = previous.status if previous else "absent"
+        if status != check.status:
+            lines.append(f"{index + 1:>6}  {status:<7}  {check.status:<7}  {check.title}")
+    lines.extend(
+        f"{'':>6}  {check.status:<7}  {'absent':<7}  {check.title}" for check in old.values()
+    )
+    if not lines:
+        return f"No status changes since {before.source}."
+    return "\n".join([f"Changes since {before.source}:", "number  before   now      check", *lines])
+
+
 HELP = """Audit review commands:
   summary              Show warnings, failures, and totals.
   all                  List every classified check with a number.
@@ -159,6 +184,7 @@ HELP = """Audit review commands:
   show <number|key>    Show one check and its observed value.
   find <text>          Find checks by title, key, or observed value.
   raw [text]           Show the raw log, or matching raw-log lines.
+  diff <path>          Show checks whose status changed since another audit.
   paths                Show the selected artifact paths.
   help                 Show these commands.
   quit                 Exit the audit review."""
@@ -170,6 +196,7 @@ def execute_command(
     checks,
     *,
     color: bool = False,
+    rules_root: Path | None = None,
 ) -> tuple[str, bool]:
     """Execute one review command and return its output and exit state."""
     try:
@@ -243,6 +270,13 @@ def execute_command(
             if query in line.lower()
         ]
         return "\n".join(lines) if lines else "No matching raw-log lines.", False
+    if name == "diff":
+        if not args:
+            return "usage: diff <path>", False
+        if artifacts.values is None:
+            return "Structured audit values are unavailable. Use 'raw'.", False
+        root = rules_root or runtime_paths.package_runtime_root()
+        return _diff(checks, " ".join(args), root), False
     return f"unknown command: {name}. Use 'help'.", False
 
 
@@ -284,7 +318,7 @@ def run(
             print(raw_text, file=output)
     for command in commands or []:
         rendered, should_exit = execute_command(
-            command, artifacts, checks, color=color
+            command, artifacts, checks, color=color, rules_root=rules_root
         )
         if rendered:
             print(rendered, file=output)
@@ -307,7 +341,7 @@ def run(
             print(file=output)
             return 0
         rendered, should_exit = execute_command(
-            command, artifacts, checks, color=color
+            command, artifacts, checks, color=color, rules_root=rules_root
         )
         if rendered:
             print(rendered, file=output)

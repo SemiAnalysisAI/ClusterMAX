@@ -127,6 +127,36 @@ class AuditCommandTests(unittest.TestCase):
         )
         self.assertEqual(result, "2: runc detail")
 
+    def test_diff_lists_status_changes_between_audits(self) -> None:
+        older = write_audit(Path(self.temp.name), "20260807-110000")
+        values = audit_values()
+        values["audit_data"]["containers"]["nvidiaContainerToolkit"] = True
+        del values["audit_data"]["securityVersions"]
+        (older / "audit.values.json").write_text(json.dumps(values))
+        older_artifacts = audit_review.resolve_source(older)
+        older_checks = audit_review.load_checks(older_artifacts, RUNTIME_ROOT)
+
+        def diff(artifacts, checks, other: Path) -> list[str]:
+            result, _ = audit_review.execute_command(
+                f"diff {other.as_posix()}", artifacts, checks, rules_root=RUNTIME_ROOT
+            )
+            return result.splitlines()
+
+        newer = diff(self.artifacts, self.checks, older)
+        self.assertEqual(
+            [line.split(None, 3)[1:] for line in newer[2:]],
+            [
+                ["absent", "pass", "Security Versions / NVIDIA Driver"],
+                ["pass", "fail", "Containers / NVIDIA Container Toolkit"],
+            ],
+        )
+        self.assertEqual(
+            diff(older_artifacts, older_checks, self.audit_dir)[-1].split(None, 2),
+            ["pass", "absent", "Security Versions / NVIDIA Driver"],
+        )
+        self.assertIn("No status changes", diff(self.artifacts, self.checks, self.audit_dir)[0])
+        self.assertIn("does not exist", diff(self.artifacts, self.checks, older / "missing")[0])
+
     def test_summary_variants(self) -> None:
         result, _ = audit_review.execute_command("summary", self.artifacts, self.checks)
         self.assertIn("run 'cmax audit review -vv'", result)

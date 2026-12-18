@@ -106,7 +106,7 @@ With level 2 enabled, Slurm requests 20 minutes for the worker step instead of f
 | Option | Description |
 |---|---|
 | `-v`, `--verbose` | Increase report detail (default `-v`; repeat up to `-vvv`). |
-| `--command COMMAND` | Run `summary`, `all`, `passes`, `show`, `find`, `raw`, or `paths` and exit. Repeatable. |
+| `--command COMMAND` | Run `summary`, `all`, `passes`, `show`, `find`, `raw`, `diff PATH`, or `paths` and exit. Repeatable. |
 | `--no-interactive` | Print the saved audit report and exit without opening the interactive prompt. |
 
 ## Security audit table
