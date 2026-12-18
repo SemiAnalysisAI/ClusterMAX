@@ -156,6 +156,8 @@ class AuditCommandTests(unittest.TestCase):
         )
         self.assertIn("No status changes", diff(self.artifacts, self.checks, self.audit_dir)[0])
         self.assertIn("does not exist", diff(self.artifacts, self.checks, older / "missing")[0])
+        (older / "audit.values.json").write_text("[]")
+        self.assertIn("not a JSON object", diff(self.artifacts, self.checks, older)[0])
 
     def test_summary_variants(self) -> None:
         result, _ = audit_review.execute_command("summary", self.artifacts, self.checks)

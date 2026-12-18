@@ -128,6 +128,8 @@ def load_checks(artifacts: AuditArtifacts, rules_root: Path):
         raise AuditReviewError(
             f"could not read audit values from {artifacts.values}: {exc}"
         ) from exc
+    if not isinstance(values, dict):
+        raise AuditReviewError(f"audit values in {artifacts.values} are not a JSON object")
     return audit_report.evaluate(values, rules_root)
 
 
