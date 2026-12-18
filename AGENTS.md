@@ -59,8 +59,11 @@ Never write a comment that is longer than the command or block that it describes
 `tests/conftest.py` applies to every test directory. It hides the host's Slurm,
 Kubernetes, container, GPU, and fabric tools from PATH, removes `SLURM_*`,
 `SLURMD_*`, and `KUBERNETES_*` variables, and makes host role detection return
-unknown. The suite then runs the same on a laptop, a CI runner, a login node,
-a compute node under `srun`, and a pod. Stub a tool or set a variable in the
+unknown. It also makes `urllib.request.urlopen` fail and points
+`XDG_CACHE_HOME` at a temporary directory, so `cmax audit`'s default
+minimum-table fetch never reaches the network or the user's cache. The suite
+then runs the same on a laptop, a CI runner, a login node, a compute node
+under `srun`, and a pod. Stub a tool or set a variable in the
 test that needs it. Put tests for a new module in a new `tests/<module>/`
 directory; they get the same isolation.
 

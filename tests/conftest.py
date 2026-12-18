@@ -6,6 +6,8 @@ import atexit
 import os
 import shutil
 import tempfile
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -73,6 +75,17 @@ def _independent_of_the_host(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(
         host_role, "detect", lambda environ=None: host_role.HostRole(host_role.UNKNOWN)
     )
+
+
+@pytest.fixture(autouse=True)
+def _offline(monkeypatch, tmp_path):
+    """Keep fetches such as `cmax audit`'s minimum table off the network and the user's cache."""
+
+    def refuse(*args, **kwargs):
+        raise urllib.error.URLError("tests do not use the network")
+
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
 
 
 @pytest.fixture(autouse=True)
