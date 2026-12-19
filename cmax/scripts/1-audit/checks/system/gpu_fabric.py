@@ -92,6 +92,8 @@ def collect_host() -> dict:
     try:
         proc = subprocess.run(["nvidia-smi", "-q"], capture_output=True, text=True, timeout=60)
     except FileNotFoundError:
+        if not any(os.path.exists(p) for p in ("/dev/nvidiactl", "/proc/driver/nvidia")):
+            return {**host, "status": "not_applicable", "message": "no NVIDIA driver on this node", "gpus": []}
         return {**host, "status": "unknown", "message": "nvidia-smi not found; fabric state unknown", "gpus": []}
     except (OSError, subprocess.TimeoutExpired) as exc:
         return {**host, "status": "unknown", "message": f"nvidia-smi -q failed: {exc}", "gpus": []}

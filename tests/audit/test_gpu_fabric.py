@@ -32,20 +32,21 @@ def smi(*gpus):
 OK = ("Completed", "Success")
 
 
-@pytest.mark.parametrize("result, status, message", [
-    ((0, smi(OK, OK)), "pass", "2/2 fabric GPUs registered"),
-    ((0, smi(OK, ("Not Started", "N/A"))), "fail", "GPU 1 fabric state Not Started"),
-    ((0, smi(("Completed", "Failure"), OK)), "fail", "GPU 0 fabric probe status Failure"),
-    ((0, smi(OK, ("In Progress", "N/A"))), "warning", "GPU 1 fabric registration In Progress"),
-    ((0, smi(("Not Supported", "N/A"), ("Not Supported", "N/A"))), "not_applicable", "no GPU reports"),
-    ((0, smi(OK, None)), "unknown", "GPU 1 has no readable fabric state"),
-    ((0, smi(None, ("Not Started", "N/A"))), "fail", "GPU 1 fabric state Not Started"),
-    ((0, smi()), "unknown", "listed no GPUs"),
-    ((9, ""), "unknown", "exited 9"),
-    (FileNotFoundError(), "unknown", "nvidia-smi not found"),
-    (subprocess.TimeoutExpired("nvidia-smi", 60), "unknown", "failed"),
+@pytest.mark.parametrize("result, driver, status, message", [
+    ((0, smi(OK, OK)), True, "pass", "2/2 fabric GPUs registered"),
+    ((0, smi(OK, ("Not Started", "N/A"))), True, "fail", "GPU 1 fabric state Not Started"),
+    ((0, smi(("Completed", "Failure"), OK)), True, "fail", "GPU 0 fabric probe status Failure"),
+    ((0, smi(OK, ("In Progress", "N/A"))), True, "warning", "GPU 1 fabric registration In Progress"),
+    ((0, smi(("Not Supported", "N/A"), ("Not Supported", "N/A"))), True, "not_applicable", "no GPU reports"),
+    ((0, smi(OK, None)), True, "unknown", "GPU 1 has no readable fabric state"),
+    ((0, smi(None, ("Not Started", "N/A"))), True, "fail", "GPU 1 fabric state Not Started"),
+    ((0, smi()), True, "unknown", "listed no GPUs"),
+    ((9, ""), True, "unknown", "exited 9"),
+    (FileNotFoundError(), True, "unknown", "nvidia-smi not found"),
+    (FileNotFoundError(), False, "not_applicable", "no NVIDIA driver"),
+    (subprocess.TimeoutExpired("nvidia-smi", 60), True, "unknown", "failed"),
 ])
-def test_host_grade(monkeypatch, result, status, message):
+def test_host_grade(monkeypatch, result, driver, status, message):
     def run(argv, **_kwargs):
         assert argv == ["nvidia-smi", "-q"]
         if isinstance(result, Exception):
@@ -53,6 +54,7 @@ def test_host_grade(monkeypatch, result, status, message):
         return subprocess.CompletedProcess(argv, result[0], result[1], "")
 
     monkeypatch.setattr(fabric.subprocess, "run", run)
+    monkeypatch.setattr(fabric.os.path, "exists", lambda path: driver and path == "/dev/nvidiactl")
     monkeypatch.setenv("SLURMD_NODENAME", "node-a")
     report = fabric.collect_host()
     assert (report["host"], report["status"]) == ("node-a", status)
