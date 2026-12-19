@@ -79,6 +79,7 @@ AUDIT_CATEGORIES = (
             "thp_madvise.",
             "static_hugepages.",
             "hugepage_allocation.",
+            "gpu_fabric.",
             "vm_iommu.",
             "arm_smmu_virtualization.",
         ),

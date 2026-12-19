@@ -15,6 +15,7 @@ from typing import Any
 
 CHECK_PROFILES = {
     'system/hugepages.py': frozenset(['hardware']),
+    'system/gpu_fabric.py': frozenset(['hardware']),
     'system/storage_config.py': frozenset(['storage']),
     'system/k8s_scheduling.py': frozenset(['orchestration']),
     'system/tenant_pod_defaults.py': frozenset(['orchestration']),
@@ -40,6 +41,7 @@ CHECK_PROFILES = {
 }
 CHECK_HARNESSES = {
     'system/hugepages.py': frozenset(['standalone', 'slurm', 'k8s']),
+    'system/gpu_fabric.py': frozenset(['standalone', 'slurm']),
     'system/storage_config.py': frozenset(['standalone', 'slurm', 'k8s']),
     'system/k8s_scheduling.py': frozenset(['k8s']),
     'system/tenant_pod_defaults.py': frozenset(['k8s']),
@@ -184,6 +186,7 @@ CHECK_LABELS = {
     "gpu/vboost.py": "GPU vboost control",
     "platform_config.py": "Platform configuration",
     "system/arm-smmu-virtualization-check.py": "Arm SMMU virtualization",
+    "system/gpu_fabric.py": "GPU fabric registration",
     "system/gpu_runtime_exposure.py": "GPU runtime exposure",
     "system/hbm_memory_exposure.py": "GPU HBM exposure",
     "system/hugepages.py": "Huge pages",
@@ -205,6 +208,7 @@ STATUS_CHECK_KEYS = (
     "thp_madvise",
     "static_hugepages",
     "hugepage_allocation",
+    "gpu_fabric",
     "storage_config",
     "k8s_scheduling",
     "tenant_pod_defaults",

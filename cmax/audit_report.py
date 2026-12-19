@@ -80,6 +80,7 @@ _PASS_ASSESSMENTS = {
     "thp_madvise.status": "The host THP policy supports madvise.",
     "static_hugepages.status": "The static HugeTLB pool has available pages.",
     "hugepage_allocation.status": "The explicit allocation trial passed and restored the pool.",
+    "gpu_fabric.status": "Every fabric-capable GPU completed NVLink fabric registration.",
     "storage_config.status": "The collected node storage inventory is consistent.",
     "k8s_scheduling.status": "The scheduling inventory has no recorded findings.",
     "slurm.slinkyControllerSeparate": (

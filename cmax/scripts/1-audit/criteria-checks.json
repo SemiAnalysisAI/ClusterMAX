@@ -469,6 +469,16 @@
       ]
     },
     {
+      "id": "gpu-fabric-registration",
+      "label": "NVSwitch fabric registered (Fabric Manager)",
+      "category": "GPU Stack",
+      "coverage": "audit",
+      "harnesses": [
+        "slurm",
+        "standalone"
+      ]
+    },
+    {
       "id": "container-toolkit",
       "label": "NVIDIA Container Toolkit",
       "category": "GPU Stack",

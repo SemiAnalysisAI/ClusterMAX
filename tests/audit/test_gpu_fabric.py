@@ -1,0 +1,93 @@
+"""Grade NVLink fabric registration from invented `nvidia-smi -q` output."""
+
+import importlib.util
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from cmax import audit_report, runtime_paths
+
+ROOT = Path(__file__).resolve().parents[2]
+CHECK = ROOT / "cmax/scripts/1-audit/checks/system/gpu_fabric.py"
+spec = importlib.util.spec_from_file_location("gpu_fabric", CHECK)
+fabric = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fabric)
+
+
+def smi(*gpus):
+    """Build `nvidia-smi -q` text; each GPU is (State, Status), or None for no Fabric block."""
+    lines = ["==============NVSMI LOG==============", "", f"Attached GPUs                         : {len(gpus)}"]
+    for index, gpu in enumerate(gpus):
+        lines += [f"GPU 00000000:{index + 16:02X}:00.0", "    Product Name                      : Example GPU",
+                  "    Performance State                 : P0"]
+        if gpu is not None:
+            lines += ["    Fabric", f"        State                         : {gpu[0]}",
+                      f"        Status                        : {gpu[1]}",
+                      "        Health", "            Bandwidth                 : Full"]
+        lines += ["    Processes                         : None"]
+    return "\n".join(lines) + "\n"
+
+
+OK = ("Completed", "Success")
+
+
+@pytest.mark.parametrize("result, status, message", [
+    ((0, smi(OK, OK)), "pass", "2/2 fabric GPUs registered"),
+    ((0, smi(OK, ("Not Started", "N/A"))), "fail", "GPU 1 fabric state Not Started"),
+    ((0, smi(("Completed", "Failure"), OK)), "fail", "GPU 0 fabric probe status Failure"),
+    ((0, smi(OK, ("In Progress", "N/A"))), "warning", "GPU 1 fabric registration In Progress"),
+    ((0, smi(("Not Supported", "N/A"), ("Not Supported", "N/A"))), "not_applicable", "no GPU reports"),
+    ((0, smi(OK, None)), "unknown", "GPU 1 has no readable fabric state"),
+    ((0, smi(None, ("Not Started", "N/A"))), "fail", "GPU 1 fabric state Not Started"),
+    ((0, smi()), "unknown", "listed no GPUs"),
+    ((9, ""), "unknown", "exited 9"),
+    (FileNotFoundError(), "unknown", "nvidia-smi not found"),
+    (subprocess.TimeoutExpired("nvidia-smi", 60), "unknown", "failed"),
+])
+def test_host_grade(monkeypatch, result, status, message):
+    def run(argv, **_kwargs):
+        assert argv == ["nvidia-smi", "-q"]
+        if isinstance(result, Exception):
+            raise result
+        return subprocess.CompletedProcess(argv, result[0], result[1], "")
+
+    monkeypatch.setattr(fabric.subprocess, "run", run)
+    monkeypatch.setenv("SLURMD_NODENAME", "node-a")
+    report = fabric.collect_host()
+    assert (report["host"], report["status"]) == ("node-a", status)
+    assert message in report["message"]
+
+
+def host(name, status):
+    return {"host": name, "status": status, "message": status, "gpus": []}
+
+
+@pytest.mark.parametrize("reports, errors, status", [
+    ([host("a", "pass"), host("b", "fail")], [], "fail"),
+    ([host("a", "pass"), host("b", "unknown")], [], "unknown"),
+    ([host("a", "pass"), host("b", "warning")], [], "warning"),
+    ([host("a", "not_applicable"), host("b", "not_applicable")], [], "not_applicable"),
+    ([host("a", "pass"), host("b", "not_applicable")], [], "pass"),
+    ([host("a", "pass")], ["Expected 2 workers; received 1 reports."], "warning"),
+    ([], ["srun GPU fabric check failed"], "unknown"),
+])
+def test_fleet_grade(reports, errors, status):
+    result = fabric.aggregate(reports, errors)["gpu_fabric"]
+    assert result["status"] == status
+    assert result["coverageComplete"] is (not errors and bool(reports))
+    for report in reports:
+        assert f"{report['host']}: {report['status']}" in result["message"]
+
+
+@pytest.mark.parametrize("status, graded", [
+    ("pass", audit_report.PASS),
+    ("fail", audit_report.FAIL),
+    ("warning", audit_report.WARNING),
+    ("unknown", audit_report.WARNING),
+    ("not_applicable", audit_report.SKIPPED),
+])
+def test_report_status(status, graded):
+    values = {"audit_data": {"gpu_fabric": {"status": status, "message": status, "errors": [], "hosts": {}}}}
+    checks = audit_report.evaluate(values, runtime_paths.package_runtime_root())
+    assert {c.key: c.status for c in checks}["gpu_fabric.status"] == graded
