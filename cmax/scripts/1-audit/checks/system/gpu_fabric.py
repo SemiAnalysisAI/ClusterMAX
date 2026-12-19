@@ -19,6 +19,8 @@ from pathlib import Path
 
 GPU_HEADER = re.compile(r"^GPU [0-9A-Fa-f]+:[0-9A-Fa-f]+:[0-9A-Fa-f]+\.[0-9A-Fa-f]+\s*$")
 FIELD = re.compile(r"^(\s*)([^:]+?)\s*:\s*(.*?)\s*$")
+# GPUs without the fabric API, A100 included, print N/A instead of Not Supported.
+NO_FABRIC = frozenset({"Not Supported", "N/A"})
 
 
 def host_name() -> str:
@@ -76,14 +78,14 @@ def grade_host(text: str) -> tuple[str, str, list[dict]]:
             problems["fail"].append(f"GPU {index} fabric probe status {status or 'missing'}")
         elif state == "In Progress":
             problems["warning"].append(f"GPU {index} fabric registration In Progress")
-        elif state not in {"Completed", "Not Supported"}:
+        elif state != "Completed" and state not in NO_FABRIC:
             problems["unknown"].append(f"GPU {index} fabric state {state}")
     for status in ("fail", "unknown", "warning"):
         if problems[status]:
             return status, "; ".join(problems[status]), rows
-    if all(row["state"] == "Not Supported" for row in rows):
+    if all(row["state"] in NO_FABRIC for row in rows):
         return "not_applicable", "no GPU reports an NVLink fabric", rows
-    capable = [row for row in rows if row["state"] != "Not Supported"]
+    capable = [row for row in rows if row["state"] not in NO_FABRIC]
     return "pass", f"{len(capable)}/{len(capable)} fabric GPUs registered", rows
 
 

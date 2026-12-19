@@ -38,6 +38,8 @@ OK = ("Completed", "Success")
     ((0, smi(("Completed", "Failure"), OK)), True, "fail", "GPU 0 fabric probe status Failure"),
     ((0, smi(OK, ("In Progress", "N/A"))), True, "warning", "GPU 1 fabric registration In Progress"),
     ((0, smi(("Not Supported", "N/A"), ("Not Supported", "N/A"))), True, "not_applicable", "no GPU reports"),
+    ((0, smi(("N/A", "N/A"), ("N/A", "N/A"))), True, "not_applicable", "no GPU reports"),
+    ((0, smi(OK, ("N/A", "N/A"))), True, "pass", "1/1 fabric GPUs registered"),
     ((0, smi(OK, None)), True, "unknown", "GPU 1 has no readable fabric state"),
     ((0, smi(None, ("Not Started", "N/A"))), True, "fail", "GPU 1 fabric state Not Started"),
     ((0, smi()), True, "unknown", "listed no GPUs"),
