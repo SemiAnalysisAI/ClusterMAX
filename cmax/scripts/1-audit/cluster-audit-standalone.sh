@@ -568,7 +568,6 @@ RDC_INSTALLED="false"
 ROCM_BANDWIDTH_TEST_INSTALLED="false"
 ROCPROF_INSTALLED="false"
 ROCM_COUNTER_ACCESS="untested"
-RVS_INSTALLED="false"
 TRANSFERBENCH_INSTALLED="false"
 if [[ "$WORKER_CHECK_OK" == "true" ]]; then
     if amd_gpu_check_present "$WORKER_AMD_GPU_COUNT" "$WORKER_AMD_GPU_MODEL"; then
@@ -662,11 +661,9 @@ if [[ "$WORKER_CHECK_OK" == "true" ]]; then
     fi
     # ROCm Validation Suite is the active-diagnostic equivalent of dcgmi diag.
     if [[ -n "${WORKER_RVS_PATH:-}" ]]; then
-        RVS_INSTALLED="true"
         print_info "ROCm Validation Suite: ${WORKER_RVS_PATH} (${WORKER_RVS_VERSION:-unknown}), configs: ${WORKER_RVS_CONF_DIR:-none}"
-    elif [[ "$AMD_GPUS_PRESENT" == "true" ]]; then
-        print_warn "ROCm Validation Suite: not detected (rvs is the dcgmi diag equivalent)"
     fi
+    report_rvs_readiness
     if [[ -n "${WORKER_TRANSFERBENCH_PATH:-}" ]]; then
         TRANSFERBENCH_INSTALLED="true"
         print_info "TransferBench: ${WORKER_TRANSFERBENCH_PATH}"
