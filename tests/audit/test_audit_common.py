@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -633,6 +634,42 @@ class CollectorSafetyTests(unittest.TestCase):
                 for call in calls:
                     self.assertEqual(call[call.index("-p") + 1], "mixed")
                 self.assertEqual(run.stdout.strip(), "true" if fallback_rc == 0 else "unknown")
+
+    def test_storage_json_keeps_quoted_options_and_escaped_mountpoints(self) -> None:
+        # lsblk -P hex-escapes a space; the kernel quotes an SELinux context with a comma.
+        mountpoint = r"/mnt/my\x20share"
+        options = 'rw,context="system_u:object_r:nfs_t:s0:c1,c2"'
+        worker_output = (
+            f"WORKER_BLKDEV_sdb=disk|1000|{mountpoint}|ext4|sata\n"
+            f"WORKER_SHAREDMNT_nfs=/nfs|srv:/export|nfs4|{options}\n"
+        )
+        stubs = {
+            "lsblk": (
+                "printf '%s\\n' 'NAME=\"sdb\" TYPE=\"disk\" SIZE=\"1000\" "
+                f"MOUNTPOINT=\"{mountpoint}\" FSTYPE=\"ext4\" TRAN=\"sata\"'"
+            ),
+            "findmnt": f"printf '%s\\n' '/nfs srv:/export nfs4 {options}'",
+            "df": "echo 'srv:/export 1G 0 1G 0% /nfs'",
+            "mountpoint": "exit 1",
+        }
+        for script in (self.SLURM_SCRIPT, AUDIT_SCRIPTS / "cluster-audit-standalone.sh"):
+            for scope in ("WORKER", "HEAD"):
+                with self.subTest(collector=script.name, scope=scope):
+                    block = bashtest.extract_block(
+                        script, f'{scope}_BLKDEV_JSON="["', f'{scope}_SHARED_MOUNTS_JSON+="]"'
+                    )
+                    run = bashtest.run_bash(
+                        f'source "{COMMON_PATH}"\n'
+                        + self.PRINT_STUBS
+                        + f"WORKER_CHECK_OUTPUT={shlex.quote(worker_output)}\n"
+                        + block
+                        + f'\nprintf "%s\\n" "${scope}_BLKDEV_JSON" "${scope}_SHARED_MOUNTS_JSON"',
+                        stubs=stubs,
+                    )
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    devices, mounts = (json.loads(line) for line in run.stdout.splitlines())
+                    self.assertEqual(devices[0]["mountpoint"], mountpoint)
+                    self.assertEqual(mounts[0]["options"], options)
 
     def test_runtime_scope_fails_closed_without_findmnt(self) -> None:
         blocks = {

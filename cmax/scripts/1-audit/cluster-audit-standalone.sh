@@ -258,7 +258,7 @@ while IFS='=' read -r key val; do
         size_human="${bsize}"
     fi
     [[ "$WORKER_BLKDEV_FIRST" == "true" ]] && WORKER_BLKDEV_FIRST="false" || WORKER_BLKDEV_JSON+=","
-    WORKER_BLKDEV_JSON+="{\"name\":\"${devname}\",\"type\":\"${btype}\",\"size\":\"${size_human}\",\"sizeBytes\":${bsize:-0},\"transport\":\"${transport}\",\"mountpoint\":\"${bmp}\",\"fstype\":\"${bfs}\",\"classification\":\"${classification}\"}"
+    WORKER_BLKDEV_JSON+=$(block_device_json "$devname" "$btype" "$size_human" "$bsize" "$transport" "$bmp" "$bfs" "$classification")
 done < <(echo "$WORKER_CHECK_OUTPUT" | grep '^WORKER_BLKDEV_' 2>/dev/null || true)
 WORKER_BLKDEV_JSON+="]"
 
@@ -279,7 +279,7 @@ while IFS='=' read -r key val; do
         IFS='|' read -r _dfs df_size df_used df_avail <<< "$df_val"
     fi
     [[ "$WORKER_SMNT_FIRST" == "true" ]] && WORKER_SMNT_FIRST="false" || WORKER_SHARED_MOUNTS_JSON+=","
-    WORKER_SHARED_MOUNTS_JSON+="{\"mountpoint\":\"${target}\",\"fstype\":\"${fstype}\",\"source\":\"${src}\",\"size\":\"${df_size}\",\"used\":\"${df_used}\",\"available\":\"${df_avail}\",\"options\":\"${opts}\"}"
+    WORKER_SHARED_MOUNTS_JSON+=$(shared_mount_json "$target" "$fstype" "$src" "$df_size" "$df_used" "$df_avail" "$opts")
 done < <(echo "$WORKER_CHECK_OUTPUT" | grep '^WORKER_SHAREDMNT_' 2>/dev/null || true)
 # Also add any MNTDF entries that were not captured by findmnt (well-known paths)
 while IFS='=' read -r key val; do
@@ -295,7 +295,7 @@ while IFS='=' read -r key val; do
         *) continue ;;
     esac
     [[ "$WORKER_SMNT_FIRST" == "true" ]] && WORKER_SMNT_FIRST="false" || WORKER_SHARED_MOUNTS_JSON+=","
-    WORKER_SHARED_MOUNTS_JSON+="{\"mountpoint\":\"${target}\",\"fstype\":\"${fstype}\",\"source\":\"\",\"size\":\"${df_size}\",\"used\":\"${df_used}\",\"available\":\"${df_avail}\",\"options\":\"\"}"
+    WORKER_SHARED_MOUNTS_JSON+=$(shared_mount_json "$target" "$fstype" "" "$df_size" "$df_used" "$df_avail" "")
 done < <(echo "$WORKER_CHECK_OUTPUT" | grep '^WORKER_MNTDF_' 2>/dev/null || true)
 WORKER_SHARED_MOUNTS_JSON+="]"
 
@@ -1825,7 +1825,7 @@ if command -v lsblk &>/dev/null; then
         [[ -n "$MOUNTPOINT" ]] && print_detail "Mounted at: ${MOUNTPOINT} (${FSTYPE})"
 
         [[ "$HEAD_BLKDEV_FIRST" == "true" ]] && HEAD_BLKDEV_FIRST="false" || HEAD_BLKDEV_JSON+=","
-        HEAD_BLKDEV_JSON+="{\"name\":\"${NAME}\",\"type\":\"${TYPE}\",\"size\":\"${size_human}\",\"sizeBytes\":${SIZE:-0},\"transport\":\"${transport}\",\"mountpoint\":\"${MOUNTPOINT}\",\"fstype\":\"${FSTYPE}\",\"classification\":\"${classification}\"}"
+        HEAD_BLKDEV_JSON+=$(block_device_json "$NAME" "$TYPE" "$size_human" "$SIZE" "$transport" "$MOUNTPOINT" "$FSTYPE" "$classification")
         if [[ "$NAME" == nvme* ]]; then
             HEAD_NVME_COUNT=$(( HEAD_NVME_COUNT + 1 ))
             HEAD_NVME_TOTAL_GB=$(( HEAD_NVME_TOTAL_GB + ${SIZE:-0} / 1073741824 ))
@@ -1859,7 +1859,7 @@ if command -v findmnt &>/dev/null; then
         print_info "${target}: ${fstype} (${df_size})"
         print_detail "Source: ${source}"
         [[ "$HEAD_SMNT_FIRST" == "true" ]] && HEAD_SMNT_FIRST="false" || HEAD_SHARED_MOUNTS_JSON+=","
-        HEAD_SHARED_MOUNTS_JSON+="{\"mountpoint\":\"${target}\",\"fstype\":\"${fstype}\",\"source\":\"${source}\",\"size\":\"${df_size}\",\"used\":\"${df_used}\",\"available\":\"${df_avail}\",\"options\":\"${opts}\"}"
+        HEAD_SHARED_MOUNTS_JSON+=$(shared_mount_json "$target" "$fstype" "$source" "$df_size" "$df_used" "$df_avail" "$opts")
     done < <(findmnt -t nfs,nfs4,lustre,gpfs,ceph,glusterfs,fuse.weka,fuse.lustre,fuse.ceph,fuse.beegfs,beegfs,wekafs,panfs \
         -n -o TARGET,SOURCE,FSTYPE,OPTIONS 2>/dev/null || true)
 fi
@@ -1881,7 +1881,7 @@ for mnt in /home /scratch /data /shared /work /projects /lustre /gpfs /weka /bee
                 print_info "${mnt}: ${fstype} (${df_size})"
                 SHARED_FS+=("${mnt}:${fstype}")
                 [[ "$HEAD_SMNT_FIRST" == "true" ]] && HEAD_SMNT_FIRST="false" || HEAD_SHARED_MOUNTS_JSON+=","
-                HEAD_SHARED_MOUNTS_JSON+="{\"mountpoint\":\"${mnt}\",\"fstype\":\"${fstype}\",\"source\":\"${source_dev}\",\"size\":\"${df_size}\",\"used\":\"${df_used}\",\"available\":\"${df_avail}\",\"options\":\"${opts}\"}"
+                HEAD_SHARED_MOUNTS_JSON+=$(shared_mount_json "$mnt" "$fstype" "$source_dev" "$df_size" "$df_used" "$df_avail" "$opts")
                 ;;
         esac
     fi
