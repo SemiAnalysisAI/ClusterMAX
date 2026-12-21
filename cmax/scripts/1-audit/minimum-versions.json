@@ -21990,7 +21990,8 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-56.56.1~24.04.1"
             },
             "linux-vmware": {
               "status": "needed"
@@ -22242,7 +22243,8 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-56.56.1~24.04.1"
             },
             "linux-vmware": {
               "status": "needed"
@@ -22498,7 +22500,8 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-56.56.1~24.04.1"
             },
             "linux-vmware": {
               "status": "not-affected",
@@ -22751,7 +22754,8 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-56.56.1~24.04.1"
             },
             "linux-vmware": {
               "status": "needed"
@@ -23003,7 +23007,8 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-56.56.1~24.04.1"
             },
             "linux-vmware": {
               "status": "needed"
@@ -30267,7 +30272,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "not-affected"
+              "abi": 43,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-98365",
+                "version": "7.0.0-43.43.1~24.04.1"
+              },
+              "fixed": "7.0.0-43.43.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1010,
@@ -30686,7 +30699,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "not-affected"
+              "abi": 43,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-98464",
+                "version": "7.0.0-43.43.1~24.04.1"
+              },
+              "fixed": "7.0.0-43.43.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1010,
@@ -31105,7 +31126,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "not-affected"
+              "abi": 43,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-98490",
+                "version": "7.0.0-43.43.1~24.04.1"
+              },
+              "fixed": "7.0.0-43.43.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1010,
@@ -31524,7 +31553,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "not-affected"
+              "abi": 43,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-98548",
+                "version": "7.0.0-43.43.1~24.04.1"
+              },
+              "fixed": "7.0.0-43.43.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1010,
@@ -31803,7 +31840,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "not-affected"
+              "abi": 43,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-98571",
+                "version": "7.0.0-43.43.1~24.04.1"
+              },
+              "fixed": "7.0.0-43.43.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "status": "not-affected",
@@ -32215,7 +32260,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "not-affected"
+              "abi": 43,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-98621",
+                "version": "7.0.0-43.43.1~24.04.1"
+              },
+              "fixed": "7.0.0-43.43.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1010,
@@ -32634,7 +32687,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "not-affected"
+              "abi": 43,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-98725",
+                "version": "7.0.0-43.43.1~24.04.1"
+              },
+              "fixed": "7.0.0-43.43.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1010,
@@ -33053,7 +33114,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "not-affected"
+              "abi": 43,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-98805",
+                "version": "7.0.0-43.43.1~24.04.1"
+              },
+              "fixed": "7.0.0-43.43.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1010,
@@ -33444,7 +33513,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "not-affected"
+              "abi": 44,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-99153",
+                "version": "7.0.0-44.44.1~24.04.1"
+              },
+              "fixed": "7.0.0-44.44.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1011,
@@ -33835,7 +33912,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "not-affected"
+              "abi": 44,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-99154",
+                "version": "7.0.0-44.44.1~24.04.1"
+              },
+              "fixed": "7.0.0-44.44.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1011,
@@ -34095,7 +34180,8 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-56.56.1~24.04.1"
             },
             "linux-vmware": {
               "status": "needed"
@@ -34347,7 +34433,8 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-56.56.1~24.04.1"
             },
             "linux-vmware": {
               "status": "needed"
@@ -34599,7 +34686,8 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-56.56.1~24.04.1"
             },
             "linux-vmware": {
               "status": "needed"
@@ -34851,7 +34939,8 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-56.56.1~24.04.1"
             },
             "linux-vmware": {
               "status": "needed"
@@ -35103,7 +35192,8 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-56.56.1~24.04.1"
             },
             "linux-vmware": {
               "status": "needed"
@@ -35355,7 +35445,8 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-56.56.1~24.04.1"
             },
             "linux-vmware": {
               "status": "needed"
@@ -35607,7 +35698,8 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-56.56.1~24.04.1"
             },
             "linux-vmware": {
               "status": "needed"
@@ -35859,7 +35951,8 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-56.56.1~24.04.1"
             },
             "linux-vmware": {
               "status": "needed"
@@ -36111,7 +36204,8 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-56.56.1~24.04.1"
             },
             "linux-vmware": {
               "status": "needed"
@@ -36363,7 +36457,8 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-56.56.1~24.04.1"
             },
             "linux-vmware": {
               "status": "needed"
@@ -36615,7 +36710,8 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-56.56.1~24.04.1"
             },
             "linux-vmware": {
               "status": "needed"
@@ -36867,7 +36963,8 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-56.56.1~24.04.1"
             },
             "linux-vmware": {
               "status": "needed"
@@ -37119,7 +37216,8 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-56.56.1~24.04.1"
             },
             "linux-vmware": {
               "status": "needed"
@@ -37371,7 +37469,8 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-56.56.1~24.04.1"
             },
             "linux-vmware": {
               "status": "needed"
@@ -38289,7 +38388,8 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-56.56.1~24.04.1"
             },
             "linux-vmware": {
               "status": "needed"
@@ -38541,7 +38641,8 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-56.56.1~24.04.1"
             },
             "linux-vmware": {
               "status": "needed"
@@ -38793,7 +38894,8 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-56.56.1~24.04.1"
             },
             "linux-vmware": {
               "status": "needed"
@@ -39045,7 +39147,8 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-56.56.1~24.04.1"
             },
             "linux-vmware": {
               "status": "needed"
@@ -39297,7 +39400,8 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-56.56.1~24.04.1"
             },
             "linux-vmware": {
               "status": "needed"
@@ -39549,7 +39653,8 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-56.56.1~24.04.1"
             },
             "linux-vmware": {
               "status": "needed"
@@ -39801,7 +39906,8 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-56.56.1~24.04.1"
             },
             "linux-vmware": {
               "status": "needed"
@@ -40218,7 +40324,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "not-affected"
+              "abi": 43,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-98432",
+                "version": "7.0.0-43.43.1~24.04.1"
+              },
+              "fixed": "7.0.0-43.43.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1010,
@@ -40636,7 +40750,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needed"
             },
             "linux-realtime-7.0": {
-              "status": "not-affected"
+              "abi": 31,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-46227",
+                "version": "7.0.0-31.31.1~24.04.1"
+              },
+              "fixed": "7.0.0-31.31.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1008,
@@ -41025,10 +41147,10 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -41042,7 +41164,15 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "abi": 1007,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-100026",
+                "version": "7.3.0-1007.7"
+              },
+              "fixed": "7.3.0-1007.7",
+              "status": "released"
             },
             "linux-oracle": {
               "status": "pending",
@@ -41148,10 +41278,10 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -41165,7 +41295,15 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "abi": 1007,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-100051",
+                "version": "7.3.0-1007.7"
+              },
+              "fixed": "7.3.0-1007.7",
+              "status": "released"
             },
             "linux-oracle": {
               "status": "pending",
@@ -41271,10 +41409,10 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -41288,7 +41426,15 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "abi": 1007,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-100100",
+                "version": "7.3.0-1007.7"
+              },
+              "fixed": "7.3.0-1007.7",
+              "status": "released"
             },
             "linux-oracle": {
               "status": "pending",
@@ -41394,10 +41540,10 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -41411,7 +41557,15 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "abi": 1007,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-138814",
+                "version": "7.3.0-1007.7"
+              },
+              "fixed": "7.3.0-1007.7",
+              "status": "released"
             },
             "linux-oracle": {
               "status": "pending",
@@ -41517,10 +41671,10 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -41534,7 +41688,15 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "abi": 1007,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-138816",
+                "version": "7.3.0-1007.7"
+              },
+              "fixed": "7.3.0-1007.7",
+              "status": "released"
             },
             "linux-oracle": {
               "status": "pending",
@@ -41585,16 +41747,17 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "needed"
             },
             "linux-oem-7.3": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.3.0-1008.8"
             },
             "linux-oracle": {
               "status": "needed"
@@ -41641,16 +41804,17 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "needed"
             },
             "linux-oem-7.3": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.3.0-1008.8"
             },
             "linux-oracle": {
               "status": "needed"
@@ -41697,16 +41861,17 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "needed"
             },
             "linux-oem-7.3": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.3.0-1008.8"
             },
             "linux-oracle": {
               "status": "needed"
@@ -41753,16 +41918,17 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "needed"
             },
             "linux-oem-7.3": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.3.0-1008.8"
             },
             "linux-oracle": {
               "status": "needed"
@@ -41809,16 +41975,17 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "needed"
             },
             "linux-oem-7.3": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.3.0-1008.8"
             },
             "linux-oracle": {
               "status": "needed"
@@ -41865,16 +42032,17 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "needed"
             },
             "linux-oem-7.3": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.3.0-1008.8"
             },
             "linux-oracle": {
               "status": "needed"
@@ -41921,16 +42089,17 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "needed"
             },
             "linux-oem-7.3": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.3.0-1008.8"
             },
             "linux-oracle": {
               "status": "needed"
@@ -41980,17 +42149,18 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "pending",
               "trackerNote": "7.0.0-1025.25"
             },
             "linux-oem-7.3": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.3.0-1008.8"
             },
             "linux-oracle": {
               "status": "needed"
@@ -42038,16 +42208,17 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "needed"
             },
             "linux-oem-7.3": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.3.0-1008.8"
             },
             "linux-oracle": {
               "status": "needed"
@@ -42094,16 +42265,17 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "needed"
             },
             "linux-oem-7.3": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.3.0-1008.8"
             },
             "linux-oracle": {
               "status": "needed"
@@ -42150,16 +42322,17 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "needed"
             },
             "linux-oem-7.3": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.3.0-1008.8"
             },
             "linux-oracle": {
               "status": "needed"
@@ -42206,16 +42379,17 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "needed"
             },
             "linux-oem-7.3": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.3.0-1008.8"
             },
             "linux-oracle": {
               "status": "needed"
@@ -42238,7 +42412,7 @@
           "kernels": {
             "linux": {
               "status": "pending",
-              "trackerNote": "7.0.0-58.58"
+              "trackerNote": "7.0.0-59.59"
             },
             "linux-aws": {
               "status": "needed"
@@ -42262,16 +42436,17 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "needed"
             },
             "linux-oem-7.3": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.3.0-1008.8"
             },
             "linux-oracle": {
               "status": "needed"
@@ -42294,7 +42469,7 @@
           "kernels": {
             "linux": {
               "status": "pending",
-              "trackerNote": "7.0.0-58.58"
+              "trackerNote": "7.0.0-59.59"
             },
             "linux-aws": {
               "status": "needed"
@@ -42318,16 +42493,17 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "needed"
             },
             "linux-oem-7.3": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.3.0-1008.8"
             },
             "linux-oracle": {
               "status": "needed"
@@ -42350,7 +42526,7 @@
           "kernels": {
             "linux": {
               "status": "pending",
-              "trackerNote": "7.0.0-58.58"
+              "trackerNote": "7.0.0-59.59"
             },
             "linux-aws": {
               "status": "needed"
@@ -42374,16 +42550,17 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "needed"
             },
             "linux-oem-7.3": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.3.0-1008.8"
             },
             "linux-oracle": {
               "status": "needed"
@@ -42406,7 +42583,7 @@
           "kernels": {
             "linux": {
               "status": "pending",
-              "trackerNote": "7.0.0-58.58"
+              "trackerNote": "7.0.0-59.59"
             },
             "linux-aws": {
               "status": "needed"
@@ -42430,16 +42607,17 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "needed"
             },
             "linux-oem-7.3": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.3.0-1008.8"
             },
             "linux-oracle": {
               "status": "needed"
@@ -42462,7 +42640,7 @@
           "kernels": {
             "linux": {
               "status": "pending",
-              "trackerNote": "7.0.0-58.58"
+              "trackerNote": "7.0.0-59.59"
             },
             "linux-aws": {
               "status": "needed"
@@ -42486,16 +42664,17 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "needed"
             },
             "linux-oem-7.3": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.3.0-1008.8"
             },
             "linux-oracle": {
               "status": "needed"
@@ -42518,7 +42697,7 @@
           "kernels": {
             "linux": {
               "status": "pending",
-              "trackerNote": "7.0.0-58.58"
+              "trackerNote": "7.0.0-59.59"
             },
             "linux-aws": {
               "status": "needed"
@@ -42542,16 +42721,17 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "needed"
             },
             "linux-oem-7.3": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.3.0-1008.8"
             },
             "linux-oracle": {
               "status": "needed"
@@ -42574,7 +42754,7 @@
           "kernels": {
             "linux": {
               "status": "pending",
-              "trackerNote": "7.0.0-58.58"
+              "trackerNote": "7.0.0-59.59"
             },
             "linux-aws": {
               "status": "needed"
@@ -42598,16 +42778,17 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "needed"
             },
             "linux-oem-7.3": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.3.0-1008.8"
             },
             "linux-oracle": {
               "status": "needed"
@@ -42630,7 +42811,7 @@
           "kernels": {
             "linux": {
               "status": "pending",
-              "trackerNote": "7.0.0-58.58"
+              "trackerNote": "7.0.0-59.59"
             },
             "linux-aws": {
               "status": "needed"
@@ -42654,16 +42835,17 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "needed"
             },
             "linux-oem-7.3": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.3.0-1008.8"
             },
             "linux-oracle": {
               "status": "needed"
@@ -42686,7 +42868,7 @@
           "kernels": {
             "linux": {
               "status": "pending",
-              "trackerNote": "7.0.0-58.58"
+              "trackerNote": "7.0.0-59.59"
             },
             "linux-aws": {
               "status": "needed"
@@ -42710,16 +42892,17 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "needed"
             },
             "linux-oem-7.3": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.3.0-1008.8"
             },
             "linux-oracle": {
               "status": "needed"
@@ -42742,7 +42925,7 @@
           "kernels": {
             "linux": {
               "status": "pending",
-              "trackerNote": "7.0.0-58.58"
+              "trackerNote": "7.0.0-59.59"
             },
             "linux-aws": {
               "status": "needed"
@@ -42766,16 +42949,17 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "needed"
             },
             "linux-oem-7.3": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.3.0-1008.8"
             },
             "linux-oracle": {
               "status": "needed"
@@ -42798,7 +42982,7 @@
           "kernels": {
             "linux": {
               "status": "pending",
-              "trackerNote": "7.0.0-58.58"
+              "trackerNote": "7.0.0-59.59"
             },
             "linux-aws": {
               "status": "needed"
@@ -42822,16 +43006,16 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "needed"
             },
             "linux-oem-7.3": {
-              "status": "pending"
+              "status": "needed"
             },
             "linux-oracle": {
               "status": "needed"
@@ -42854,7 +43038,7 @@
           "kernels": {
             "linux": {
               "status": "pending",
-              "trackerNote": "7.0.0-58.58"
+              "trackerNote": "7.0.0-59.59"
             },
             "linux-aws": {
               "status": "needed"
@@ -42878,16 +43062,16 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "needed"
             },
             "linux-oem-7.3": {
-              "status": "pending"
+              "status": "needed"
             },
             "linux-oracle": {
               "status": "needed"
@@ -42910,7 +43094,7 @@
           "kernels": {
             "linux": {
               "status": "pending",
-              "trackerNote": "7.0.0-58.58"
+              "trackerNote": "7.0.0-59.59"
             },
             "linux-aws": {
               "status": "needed"
@@ -42934,16 +43118,16 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "needed"
             },
             "linux-oem-7.3": {
-              "status": "pending"
+              "status": "needed"
             },
             "linux-oracle": {
               "status": "needed"
@@ -42966,7 +43150,7 @@
           "kernels": {
             "linux": {
               "status": "pending",
-              "trackerNote": "7.0.0-58.58"
+              "trackerNote": "7.0.0-59.59"
             },
             "linux-aws": {
               "status": "needed"
@@ -42990,16 +43174,16 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "needed"
             },
             "linux-oem-7.3": {
-              "status": "pending"
+              "status": "needed"
             },
             "linux-oracle": {
               "status": "needed"
@@ -43022,7 +43206,7 @@
           "kernels": {
             "linux": {
               "status": "pending",
-              "trackerNote": "7.0.0-58.58"
+              "trackerNote": "7.0.0-59.59"
             },
             "linux-aws": {
               "status": "needed"
@@ -43046,16 +43230,16 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "needed"
             },
             "linux-oem-7.3": {
-              "status": "pending"
+              "status": "needed"
             },
             "linux-oracle": {
               "status": "needed"
@@ -43078,7 +43262,7 @@
           "kernels": {
             "linux": {
               "status": "pending",
-              "trackerNote": "7.0.0-58.58"
+              "trackerNote": "7.0.0-59.59"
             },
             "linux-aws": {
               "status": "needed"
@@ -43102,16 +43286,16 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "needed"
             },
             "linux-oem-7.3": {
-              "status": "pending"
+              "status": "needed"
             },
             "linux-oracle": {
               "status": "needed"
@@ -43134,7 +43318,7 @@
           "kernels": {
             "linux": {
               "status": "pending",
-              "trackerNote": "7.0.0-58.58"
+              "trackerNote": "7.0.0-59.59"
             },
             "linux-aws": {
               "status": "needed"
@@ -43158,16 +43342,16 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "needed"
             },
             "linux-oem-7.3": {
-              "status": "pending"
+              "status": "needed"
             },
             "linux-oracle": {
               "status": "needed"
@@ -43190,7 +43374,7 @@
           "kernels": {
             "linux": {
               "status": "pending",
-              "trackerNote": "7.0.0-58.58"
+              "trackerNote": "7.0.0-59.59"
             },
             "linux-aws": {
               "status": "needed"
@@ -43214,16 +43398,16 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "needed"
             },
             "linux-oem-7.3": {
-              "status": "pending"
+              "status": "needed"
             },
             "linux-oracle": {
               "status": "needed"
@@ -43246,7 +43430,7 @@
           "kernels": {
             "linux": {
               "status": "pending",
-              "trackerNote": "7.0.0-58.58"
+              "trackerNote": "7.0.0-59.59"
             },
             "linux-aws": {
               "status": "needed"
@@ -43270,16 +43454,16 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "needed"
             },
             "linux-oem-7.3": {
-              "status": "pending"
+              "status": "needed"
             },
             "linux-oracle": {
               "status": "needed"
@@ -43302,7 +43486,7 @@
           "kernels": {
             "linux": {
               "status": "pending",
-              "trackerNote": "7.0.0-58.58"
+              "trackerNote": "7.0.0-59.59"
             },
             "linux-aws": {
               "status": "needed"
@@ -43326,16 +43510,16 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "needed"
             },
             "linux-oem-7.3": {
-              "status": "pending"
+              "status": "needed"
             },
             "linux-oracle": {
               "status": "needed"
@@ -43358,7 +43542,7 @@
           "kernels": {
             "linux": {
               "status": "pending",
-              "trackerNote": "7.0.0-58.58"
+              "trackerNote": "7.0.0-59.59"
             },
             "linux-aws": {
               "status": "needed"
@@ -43382,16 +43566,16 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "needed"
             },
             "linux-oem-7.3": {
-              "status": "pending"
+              "status": "needed"
             },
             "linux-oracle": {
               "status": "needed"
@@ -43468,7 +43652,8 @@
               "status": "released"
             },
             "linux-gcp-nvidia": {
-              "status": "pending"
+              "status": "not-affected",
+              "trackerNote": "7.0.0-1002.4"
             },
             "linux-gke": {
               "abi": 1010,
@@ -43512,7 +43697,8 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "status": "not-affected",
+              "trackerNote": "7.3.0-1004.4"
             },
             "linux-oracle": {
               "abi": 1015,
@@ -43614,7 +43800,8 @@
               "status": "released"
             },
             "linux-gcp-nvidia": {
-              "status": "pending"
+              "status": "not-affected",
+              "trackerNote": "7.0.0-1002.4"
             },
             "linux-gke": {
               "abi": 1010,
@@ -43658,7 +43845,8 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "status": "not-affected",
+              "trackerNote": "7.3.0-1004.4"
             },
             "linux-oracle": {
               "abi": 1015,
@@ -43760,7 +43948,8 @@
               "status": "released"
             },
             "linux-gcp-nvidia": {
-              "status": "pending"
+              "status": "not-affected",
+              "trackerNote": "7.0.0-1002.4"
             },
             "linux-gke": {
               "abi": 1010,
@@ -43804,7 +43993,8 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "status": "not-affected",
+              "trackerNote": "7.3.0-1004.4"
             },
             "linux-oracle": {
               "abi": 1015,
@@ -43906,7 +44096,8 @@
               "status": "released"
             },
             "linux-gcp-nvidia": {
-              "status": "pending"
+              "status": "not-affected",
+              "trackerNote": "7.0.0-1002.4"
             },
             "linux-gke": {
               "abi": 1010,
@@ -43950,7 +44141,8 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "status": "not-affected",
+              "trackerNote": "7.3.0-1004.4"
             },
             "linux-oracle": {
               "abi": 1015,
@@ -44052,7 +44244,8 @@
               "status": "released"
             },
             "linux-gcp-nvidia": {
-              "status": "pending"
+              "status": "not-affected",
+              "trackerNote": "7.0.0-1002.4"
             },
             "linux-gke": {
               "abi": 1010,
@@ -44096,7 +44289,8 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "status": "not-affected",
+              "trackerNote": "7.3.0-1004.4"
             },
             "linux-oracle": {
               "abi": 1015,
@@ -44198,7 +44392,8 @@
               "status": "released"
             },
             "linux-gcp-nvidia": {
-              "status": "pending"
+              "status": "not-affected",
+              "trackerNote": "7.0.0-1002.4"
             },
             "linux-gke": {
               "abi": 1010,
@@ -44242,7 +44437,8 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "status": "not-affected",
+              "trackerNote": "7.3.0-1004.4"
             },
             "linux-oracle": {
               "abi": 1015,
@@ -44344,7 +44540,8 @@
               "status": "released"
             },
             "linux-gcp-nvidia": {
-              "status": "pending"
+              "status": "not-affected",
+              "trackerNote": "7.0.0-1002.4"
             },
             "linux-gke": {
               "abi": 1010,
@@ -44388,7 +44585,8 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "status": "not-affected",
+              "trackerNote": "7.3.0-1004.4"
             },
             "linux-oracle": {
               "abi": 1016,
@@ -44490,7 +44688,8 @@
               "status": "released"
             },
             "linux-gcp-nvidia": {
-              "status": "pending"
+              "status": "not-affected",
+              "trackerNote": "7.0.0-1002.4"
             },
             "linux-gke": {
               "abi": 1010,
@@ -44534,7 +44733,8 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "status": "not-affected",
+              "trackerNote": "7.3.0-1004.4"
             },
             "linux-oracle": {
               "abi": 1016,
@@ -44636,7 +44836,8 @@
               "status": "released"
             },
             "linux-gcp-nvidia": {
-              "status": "pending"
+              "status": "not-affected",
+              "trackerNote": "7.0.0-1002.4"
             },
             "linux-gke": {
               "abi": 1011,
@@ -44680,7 +44881,8 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "status": "not-affected",
+              "trackerNote": "7.3.0-1004.4"
             },
             "linux-oracle": {
               "abi": 1017,
@@ -44789,7 +44991,8 @@
               "status": "released"
             },
             "linux-gcp-nvidia": {
-              "status": "pending"
+              "status": "not-affected",
+              "trackerNote": "7.0.0-1002.4"
             },
             "linux-gke": {
               "abi": 1011,
@@ -44833,7 +45036,8 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "status": "not-affected",
+              "trackerNote": "7.3.0-1004.4"
             },
             "linux-oracle": {
               "abi": 1017,
@@ -44967,10 +45171,10 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -44984,7 +45188,15 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "abi": 1007,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-99287",
+                "version": "7.3.0-1007.7"
+              },
+              "fixed": "7.3.0-1007.7",
+              "status": "released"
             },
             "linux-oracle": {
               "status": "pending",
@@ -45090,10 +45302,10 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -45107,7 +45319,15 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "abi": 1007,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-99304",
+                "version": "7.3.0-1007.7"
+              },
+              "fixed": "7.3.0-1007.7",
+              "status": "released"
             },
             "linux-oracle": {
               "status": "pending",
@@ -45213,10 +45433,10 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -45230,7 +45450,15 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "abi": 1007,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-99306",
+                "version": "7.3.0-1007.7"
+              },
+              "fixed": "7.3.0-1007.7",
+              "status": "released"
             },
             "linux-oracle": {
               "status": "pending",
@@ -45336,10 +45564,10 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -45353,7 +45581,15 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "abi": 1007,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-99310",
+                "version": "7.3.0-1007.7"
+              },
+              "fixed": "7.3.0-1007.7",
+              "status": "released"
             },
             "linux-oracle": {
               "status": "pending",
@@ -45459,10 +45695,10 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -45476,7 +45712,15 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "abi": 1007,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-99343",
+                "version": "7.3.0-1007.7"
+              },
+              "fixed": "7.3.0-1007.7",
+              "status": "released"
             },
             "linux-oracle": {
               "status": "pending",
@@ -45582,10 +45826,10 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -45599,7 +45843,15 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "abi": 1007,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-99344",
+                "version": "7.3.0-1007.7"
+              },
+              "fixed": "7.3.0-1007.7",
+              "status": "released"
             },
             "linux-oracle": {
               "status": "pending",
@@ -45705,10 +45957,10 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -45722,7 +45974,15 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "abi": 1007,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-99355",
+                "version": "7.3.0-1007.7"
+              },
+              "fixed": "7.3.0-1007.7",
+              "status": "released"
             },
             "linux-oracle": {
               "status": "pending",
@@ -45828,10 +46088,10 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -45845,7 +46105,15 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "abi": 1007,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-99356",
+                "version": "7.3.0-1007.7"
+              },
+              "fixed": "7.3.0-1007.7",
+              "status": "released"
             },
             "linux-oracle": {
               "status": "pending",
@@ -45951,10 +46219,10 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -45968,7 +46236,15 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "abi": 1007,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-99362",
+                "version": "7.3.0-1007.7"
+              },
+              "fixed": "7.3.0-1007.7",
+              "status": "released"
             },
             "linux-oracle": {
               "status": "pending",
@@ -46074,10 +46350,10 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -46091,7 +46367,15 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "abi": 1007,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-99366",
+                "version": "7.3.0-1007.7"
+              },
+              "fixed": "7.3.0-1007.7",
+              "status": "released"
             },
             "linux-oracle": {
               "status": "pending",
@@ -46197,10 +46481,10 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -46214,7 +46498,15 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "abi": 1007,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-99441",
+                "version": "7.3.0-1007.7"
+              },
+              "fixed": "7.3.0-1007.7",
+              "status": "released"
             },
             "linux-oracle": {
               "status": "pending",
@@ -46320,10 +46612,10 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -46337,7 +46629,15 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "abi": 1007,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-99460",
+                "version": "7.3.0-1007.7"
+              },
+              "fixed": "7.3.0-1007.7",
+              "status": "released"
             },
             "linux-oracle": {
               "status": "pending",
@@ -46443,10 +46743,10 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -46460,7 +46760,15 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "abi": 1007,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-99540",
+                "version": "7.3.0-1007.7"
+              },
+              "fixed": "7.3.0-1007.7",
+              "status": "released"
             },
             "linux-oracle": {
               "status": "pending",
@@ -46566,10 +46874,10 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -46583,7 +46891,15 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "abi": 1007,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-99544",
+                "version": "7.3.0-1007.7"
+              },
+              "fixed": "7.3.0-1007.7",
+              "status": "released"
             },
             "linux-oracle": {
               "status": "pending",
@@ -46637,17 +46953,25 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "pending",
               "trackerNote": "7.0.0-1025.25"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "abi": 1007,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-99590",
+                "version": "7.3.0-1007.7"
+              },
+              "fixed": "7.3.0-1007.7",
+              "status": "released"
             },
             "linux-oracle": {
               "status": "needed"
@@ -46698,17 +47022,25 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "pending",
               "trackerNote": "7.0.0-1025.25"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "abi": 1007,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-99676",
+                "version": "7.3.0-1007.7"
+              },
+              "fixed": "7.3.0-1007.7",
+              "status": "released"
             },
             "linux-oracle": {
               "status": "needed"
@@ -46759,17 +47091,25 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "status": "pending",
               "trackerNote": "7.0.0-1025.25"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "abi": 1007,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-99679",
+                "version": "7.3.0-1007.7"
+              },
+              "fixed": "7.3.0-1007.7",
+              "status": "released"
             },
             "linux-oracle": {
               "status": "needed"
@@ -46872,10 +47212,10 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -46889,7 +47229,15 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "abi": 1007,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-99852",
+                "version": "7.3.0-1007.7"
+              },
+              "fixed": "7.3.0-1007.7",
+              "status": "released"
             },
             "linux-oracle": {
               "status": "pending",
@@ -46995,10 +47343,10 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -47012,7 +47360,15 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "abi": 1007,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-99858",
+                "version": "7.3.0-1007.7"
+              },
+              "fixed": "7.3.0-1007.7",
+              "status": "released"
             },
             "linux-oracle": {
               "status": "pending",
@@ -47118,10 +47474,10 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -47135,7 +47491,15 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "abi": 1007,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-99890",
+                "version": "7.3.0-1007.7"
+              },
+              "fixed": "7.3.0-1007.7",
+              "status": "released"
             },
             "linux-oracle": {
               "status": "pending",
@@ -47241,10 +47605,10 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -47258,7 +47622,15 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "abi": 1007,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-99891",
+                "version": "7.3.0-1007.7"
+              },
+              "fixed": "7.3.0-1007.7",
+              "status": "released"
             },
             "linux-oracle": {
               "status": "pending",
@@ -47364,10 +47736,10 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -47381,7 +47753,15 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "abi": 1007,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-99894",
+                "version": "7.3.0-1007.7"
+              },
+              "fixed": "7.3.0-1007.7",
+              "status": "released"
             },
             "linux-oracle": {
               "status": "pending",
@@ -47487,10 +47867,10 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -47504,7 +47884,15 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "abi": 1007,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-99895",
+                "version": "7.3.0-1007.7"
+              },
+              "fixed": "7.3.0-1007.7",
+              "status": "released"
             },
             "linux-oracle": {
               "status": "pending",
@@ -47610,10 +47998,10 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-nvidia-bos": {
-              "status": "needed"
+              "status": "pending"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -47627,7 +48015,15 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "abi": 1007,
+              "fixAvailability": {
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-99896",
+                "version": "7.3.0-1007.7"
+              },
+              "fixed": "7.3.0-1007.7",
+              "status": "released"
             },
             "linux-oracle": {
               "status": "pending",
@@ -47707,7 +48103,8 @@
               "status": "released"
             },
             "linux-gcp-nvidia": {
-              "status": "not-affected"
+              "status": "not-affected",
+              "trackerNote": "7.0.0-1002.4"
             },
             "linux-gke": {
               "abi": 1010,
@@ -47765,7 +48162,8 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "status": "not-affected",
+              "trackerNote": "7.3.0-1004.4"
             },
             "linux-oracle": {
               "abi": 1016,
@@ -47866,7 +48264,8 @@
               "status": "released"
             },
             "linux-gcp-nvidia": {
-              "status": "not-affected"
+              "status": "not-affected",
+              "trackerNote": "7.0.0-1002.4"
             },
             "linux-gke": {
               "abi": 1003,
@@ -47924,7 +48323,8 @@
               "status": "released"
             },
             "linux-oem-7.3": {
-              "status": "not-affected"
+              "status": "not-affected",
+              "trackerNote": "7.3.0-1004.4"
             },
             "linux-oracle": {
               "abi": 1008,
@@ -48116,7 +48516,7 @@
       }
     }
   },
-  "generated": "2026-12-20T07:23:02Z",
+  "generated": "2026-12-21T07:26:07Z",
   "gracePeriodDays": 3,
   "maxAgeDays": 10,
   "schemaVersion": 2
