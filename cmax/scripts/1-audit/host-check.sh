@@ -2169,6 +2169,32 @@ fi
 echo "WORKER_HEALTH_PROGRAM_DCGM=${WORKER_HEALTH_PROGRAM_DCGM}"
 echo "WORKER_HEALTH_PROGRAM_DCGM_EVIDENCE=${WORKER_HEALTH_PROGRAM_DCGM_EVIDENCE}"
 
+# --- Per-job GPU attribution ---
+# A prolog that writes this job's ID to dcgm-exporter's --hpc-job-mapping-dir
+# makes the exporter add hpc_job to this job's GPU metrics.
+WORKER_DCGM_HPC_JOB_LABEL=unknown
+if [[ "${SLURM_JOB_ID:-}" =~ ^[0-9]+$ ]] && command -v curl >/dev/null 2>&1 \
+        && dcgm_metrics=$(curl -fsS --max-time 5 http://127.0.0.1:9400/metrics 2>/dev/null) \
+        && grep -q '^DCGM_FI_' <<< "$dcgm_metrics"; then
+    WORKER_DCGM_HPC_JOB_LABEL=false
+    if grep -qE "^DCGM_FI_[A-Za-z0-9_]+\{(.*,)?hpc_job=\"${SLURM_JOB_ID}\"" <<< "$dcgm_metrics"; then
+        WORKER_DCGM_HPC_JOB_LABEL=true
+    fi
+fi
+# Slurm gathers gres/gpuutil only through NVML or RSMI detection.
+WORKER_GRES_AUTODETECT=unknown
+gres_conf="$(dirname "${SLURM_CONF:-/etc/slurm/slurm.conf}")/gres.conf"
+if [[ -r "$gres_conf" ]]; then
+    WORKER_GRES_AUTODETECT=$(awk '{ line = tolower($0); sub(/#.*/, "", line) }
+        line ~ /autodetect=/ {
+            if (line ~ /nodename=/) { scoped = 1; next }
+            match(line, /autodetect=[a-z]+/); value = substr(line, RSTART + 11, RLENGTH - 11)
+        }
+        END { print scoped ? "node-specific" : (value == "" ? "none" : value) }' "$gres_conf")
+fi
+echo "WORKER_DCGM_HPC_JOB_LABEL=${WORKER_DCGM_HPC_JOB_LABEL}"
+echo "WORKER_GRES_AUTODETECT=${WORKER_GRES_AUTODETECT}"
+
 # --- NHC (Node Health Check) ---
 WORKER_NHC_INSTALLED=false
 WORKER_NHC_PATH=none

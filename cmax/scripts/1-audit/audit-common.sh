@@ -1373,7 +1373,7 @@ aggregate_gpu_error_history() {
 build_audit_json() {
     local prometheus_json dcgm_exporter_json node_exporter_json grafana_json
     local ib_sm_key_json ssh_to_compute_json grafana_head_json grafana_worker_json
-    local januscape_exposed_json
+    local januscape_exposed_json gpu_metrics_job_label_json
     local nvlink_topology_coverage_complete=false
     local security_advisory_json
     local security_version_audit_json="${SECURITY_VERSION_AUDIT_JSON:-}"
@@ -1392,6 +1392,7 @@ build_audit_json() {
     ssh_to_compute_json=$(json_bool_or_unknown "${SSH_TO_COMPUTE:-}")
     grafana_head_json=$(json_bool_or_unknown "${GRAFANA_HEAD_NODE_DETECTED:-}")
     grafana_worker_json=$(json_bool_or_unknown "${GRAFANA_WORKER_NODE_DETECTED:-}")
+    gpu_metrics_job_label_json=$(json_bool_or_unknown "${GPU_METRICS_JOB_LABEL:-}")
     [[ -n "$security_version_audit_json" ]] || security_version_audit_json="{}"
     # gpus.driverVersion is vendor-neutral; AMD hosts have no NVIDIA reading.
     local gpu_driver_json="${DRIVER_VERSION:-unknown}"
@@ -1786,6 +1787,10 @@ ${security_advisory_json}
       "grafanaHeadNode": ${grafana_head_json},
       "grafanaWorkerNode": ${grafana_worker_json},
       "exporterCheckScope": "${MONITORING_EXPORTER_CHECK_SCOPE:-unknown}",
+      "gpuMetricsJobAttribution": ${gpu_metrics_job_label_json},
+      "gpuMetricsJobAttributionMethod": "${GPU_JOB_ATTRIBUTION_METHOD:-none}",
+      "gpuMetricsJobAttributionStatus": "${GPU_JOB_ATTRIBUTION_STATUS:-not_applicable}",
+      "gpuMetricsJobAttributionEvidence": "${GPU_JOB_ATTRIBUTION_EVIDENCE:-none}",
       "endpoints": [${MONITORING_ENDPOINTS:-}],
       "platforms": [${MONITORING_PLATFORMS:-}]
     },

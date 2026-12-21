@@ -168,6 +168,7 @@ _CHECK_ANCHORS = {
     "healthChecks.nhcInstalled": _MONITORING_HEALTH,
     "healthChecks.prologFast": "orchestration",
     "healthChecks.monitoringStack.dcgmExporter": _MONITORING_GRAFANA,
+    "healthChecks.monitoringStack.gpuMetricsJobAttributionStatus": _MONITORING_SACCT,
     "healthChecks.dcgmInstalled": _MONITORING_DCGM,
     "healthChecks.dcgmSlurm": _MONITORING_DCGM,
     "access.sudoAvailable": "orchestration",

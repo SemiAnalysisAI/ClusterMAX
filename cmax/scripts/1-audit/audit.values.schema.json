@@ -124,6 +124,19 @@
               }
             }
           }
+        },
+        "healthChecks": {
+          "if": {
+            "type": "object"
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "monitoringStack": {
+                "$ref": "#/definitions/monitoringStack"
+              }
+            }
+          }
         }
       }
     }
@@ -783,6 +796,37 @@
           "type": "array",
           "items": {
             "type": "string"
+          }
+        }
+      }
+    },
+    "monitoringStack": {
+      "if": {
+        "type": "object"
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "gpuMetricsJobAttribution": {
+            "enum": [
+              true,
+              false,
+              "unknown"
+            ]
+          },
+          "gpuMetricsJobAttributionMethod": {
+            "$ref": "#/definitions/text"
+          },
+          "gpuMetricsJobAttributionStatus": {
+            "enum": [
+              "pass",
+              "fail",
+              "unknown",
+              "not_applicable"
+            ]
+          },
+          "gpuMetricsJobAttributionEvidence": {
+            "$ref": "#/definitions/text"
           }
         }
       }

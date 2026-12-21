@@ -1408,6 +1408,22 @@ RULES: tuple[Rule, ...] = (
         guard=_not_amd_gpu,
         harnesses=ALL_HARNESSES,
     ),
+    # Pass needs the audit job's hpc_job label on DCGM metrics or gres/gpuutil
+    # accounting. The collector reports not_applicable without a GPU partition.
+    Rule(
+        "healthChecks.monitoringStack.gpuMetricsJobAttributionStatus",
+        "GPU use is not attributed to Slurm jobs",
+        CONFIG,
+        _status_is("fail"),
+        harnesses=frozenset({"slurm"}),
+    ),
+    Rule(
+        "healthChecks.monitoringStack.gpuMetricsJobAttributionStatus",
+        "Per-job GPU attribution could not be verified",
+        CONFIG,
+        _status_is("unknown"),
+        harnesses=frozenset({"slurm"}),
+    ),
     Rule(
         "healthChecks.dcgmInstalled",
         "DCGM not installed",
@@ -2111,6 +2127,7 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "healthChecks.nhcInstalled": "healthcheck-program",
     "healthChecks.prologFast": "prolog-fast",
     "healthChecks.monitoringStack.dcgmExporter": "monitoring-stack",
+    "healthChecks.monitoringStack.gpuMetricsJobAttributionStatus": "gpu-job-attribution",
     "healthChecks.dcgmInstalled": "dcgm-healthchecks",
     "healthChecks.dcgmSlurm": "dcgm-healthchecks",
     "access.sudoAvailable": "sudo-available",
@@ -2435,6 +2452,23 @@ def _finding_guidance(
             recommendation = (
                 "Ask the provider for the TaskPlugin value from slurm.conf and the "
                 "ConstrainDevices value from cgroup.conf."
+            )
+        return detected, recommendation, (), ()
+    if rule.key == "healthChecks.monitoringStack.gpuMetricsJobAttributionStatus":
+        detected = str(
+            nested_get(audit, "healthChecks", "monitoringStack", "gpuMetricsJobAttributionEvidence")
+            or "unknown"
+        )
+        if str(value).strip().lower() == "fail":
+            recommendation = (
+                "Run dcgm-exporter with --hpc-job-mapping-dir and have the Slurm prolog "
+                "write the job ID to the file of each allocated GPU, or set "
+                "AccountingStorageTRES=gres/gpu with AutoDetect=nvml in gres.conf."
+            )
+        else:
+            recommendation = (
+                "Ask the provider whether GPU metrics carry an hpc_job label for "
+                "Slurm jobs, or whether sacct records gres/gpuutil per job."
             )
         return detected, recommendation, (), ()
     if rule.key == "provider.vclusterTenancy.mode":

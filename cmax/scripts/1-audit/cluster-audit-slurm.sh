@@ -117,6 +117,36 @@ slurm_gpu_device_isolation_status() {
     fi
 }
 
+# Print true/false/unknown: slurmdbd stores per-job GPU usage (gres/gpuutil).
+slurm_gpu_usage_accounting() {
+    local autodetect="${1:-unknown}" storage tres gather
+    [[ -n "${SLURM_CONFIG_FULL:-}" ]] || { echo "unknown"; return; }
+    storage=$(awk '$1 == "AccountingStorageType" { print $3; exit }' <<< "$SLURM_CONFIG_FULL")
+    tres=",$(awk '$1 == "AccountingStorageTRES" { print $3; exit }' <<< "$SLURM_CONFIG_FULL"),"
+    gather=$(awk '$1 == "JobAcctGatherType" { print $3; exit }' <<< "$SLURM_CONFIG_FULL")
+    if [[ "$storage" != *slurmdbd* || ( "$tres" != *,gres/gpu,* && "$tres" != *,gres/gpuutil,* ) \
+            || -z "$gather" || "$gather" == "(null)" || "$gather" == */none ]]; then
+        echo "false"
+        return
+    fi
+    case "$autodetect" in
+        nvml|rsmi|full) echo "true" ;;
+        unknown|node-specific) echo "unknown" ;;
+        *) echo "false" ;;
+    esac
+}
+
+# Print pass/fail/unknown from the hpc_job label and GPU usage accounting (true/false/unknown).
+slurm_gpu_job_attribution_status() {
+    if [[ "${1:-}" == "true" || "${2:-}" == "true" ]]; then
+        echo "pass"
+    elif [[ "${1:-}" == "false" && "${2:-}" == "false" ]]; then
+        echo "fail"
+    else
+        echo "unknown"
+    fi
+}
+
 # Share an existing allocation with --overlap so nested srun steps do not block.
 AUDIT_SRUN_FLAGS=()
 if [[ -n "${SLURM_JOB_ID:-}" ]]; then
@@ -392,6 +422,8 @@ WORKER_GEO_ORG=""
 WORKER_GEO_LOC=""
 WORKER_MONITORING_CHECK_OK="false"
 WORKER_DCGM_EXPORTER_DETECTED="false"
+WORKER_DCGM_HPC_JOB_LABEL="unknown"
+WORKER_GRES_AUTODETECT="unknown"
 WORKER_NODE_EXPORTER_DETECTED="false"
 WORKER_GRAFANA_DETECTED="false"
 WORKER_IB_DEVICES=""
@@ -3100,6 +3132,30 @@ if [[ -n "$ACCOUNTING_STORAGE" && "$ACCOUNTING_STORAGE" != "(null)" ]]; then
     fi
 else
     print_warn "Accounting: Not configured"
+fi
+
+# Per-job GPU attribution
+GPU_JOB_ATTRIBUTION_STATUS="not_applicable"
+GPU_JOB_ATTRIBUTION_METHOD="none"
+GPU_METRICS_JOB_LABEL="unknown"
+if [[ -n "$GPU_PARTITION" && "$GPU_PARTITION" != "none" ]]; then
+    print_section "Per-job GPU attribution"
+    GPU_METRICS_JOB_LABEL="${WORKER_DCGM_HPC_JOB_LABEL:-unknown}"
+    # No DCGM exporter on the worker host means no job labels; AMD nodes use other exporters.
+    if [[ "$GPU_METRICS_JOB_LABEL" == "unknown" && "${DCGM_EXPORTER_DETECTED:-}" == "false" \
+            && "${AMD_GPUS_PRESENT:-false}" != "true" ]]; then
+        GPU_METRICS_JOB_LABEL="false"
+    fi
+    GPU_USAGE_ACCOUNTING=$(slurm_gpu_usage_accounting "${WORKER_GRES_AUTODETECT:-unknown}")
+    GPU_JOB_ATTRIBUTION_STATUS=$(slurm_gpu_job_attribution_status "$GPU_METRICS_JOB_LABEL" "$GPU_USAGE_ACCOUNTING")
+    [[ "$GPU_USAGE_ACCOUNTING" == "true" ]] && GPU_JOB_ATTRIBUTION_METHOD="slurm-gpu-tres"
+    [[ "$GPU_METRICS_JOB_LABEL" == "true" ]] && GPU_JOB_ATTRIBUTION_METHOD="dcgm-hpc-job"
+    GPU_JOB_ATTRIBUTION_EVIDENCE="hpc_job label=${GPU_METRICS_JOB_LABEL}, gres/gpuutil accounting=${GPU_USAGE_ACCOUNTING}, gres.conf AutoDetect=${WORKER_GRES_AUTODETECT:-unknown}"
+    case "$GPU_JOB_ATTRIBUTION_STATUS" in
+        pass) print_info "Per-job GPU attribution: ${GPU_JOB_ATTRIBUTION_METHOD}" ;;
+        fail) print_warn "Per-job GPU attribution: none (${GPU_JOB_ATTRIBUTION_EVIDENCE})" ;;
+        *) print_warn "Per-job GPU attribution: Not verified (${GPU_JOB_ATTRIBUTION_EVIDENCE})" ;;
+    esac
 fi
 
 print_section "Essential Tools (head node)"

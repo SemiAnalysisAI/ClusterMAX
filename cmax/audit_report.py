@@ -281,6 +281,9 @@ _PASS_ASSESSMENTS = {
     "healthChecks.nhcInstalled": "Node Health Check is installed.",
     "healthChecks.prologFast": "A GPU-node srun returned in under 30 seconds.",
     "healthChecks.monitoringStack.dcgmExporter": "DCGM Exporter is installed.",
+    "healthChecks.monitoringStack.gpuMetricsJobAttributionStatus": (
+        "GPU metrics or GPU usage accounting name the Slurm job that used each GPU."
+    ),
 }
 
 
@@ -434,6 +437,11 @@ _REPRODUCTION_COMMANDS = {
         "on the Slurm login node: `scontrol show config | grep -E "
         "'^(TaskPlugin|ConstrainDevices) '`; then compare "
         "`srun --gres=gpu:1 nvidia-smi -L` with the GPU count of the node"
+    ),
+    "healthChecks.monitoringStack.gpuMetricsJobAttributionStatus": (
+        "in a one-GPU Slurm job: `srun --gres=gpu:1 bash -c "
+        "'curl -s 127.0.0.1:9400/metrics | grep hpc_job'`; then "
+        "`scontrol show config | grep -E '^(AccountingStorageTRES|JobAcctGatherType) '`"
     ),
     "security.kvmSvm.status": (
         "on every physical KVM host: `uname -r`; "
