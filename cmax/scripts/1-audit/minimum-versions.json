@@ -1280,7 +1280,7 @@
       },
       "kind": "kernelBranches",
       "label": "Linux kernel: KVM on AMD hosts",
-      "mainline": "7.4-rc2",
+      "mainline": "7.4",
       "source": {
         "feed": "linux-kernel-cna",
         "id": "CVE-2026-99312",
@@ -30283,14 +30283,14 @@
               "status": "released"
             },
             "linux-vmware": {
-              "abi": 1010,
+              "abi": 1011,
               "fixAvailability": {
-                "available": "2026-11-10T09:09:50.911830",
-                "bulletinReleased": "2026-11-10T09:09:50.911830",
-                "id": "USN-9022-1",
-                "status": "confirmed"
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-98365",
+                "version": "6.8.0-1011.11"
               },
-              "fixed": "6.8.0-1010.10",
+              "fixed": "6.8.0-1011.11",
               "status": "released"
             },
             "linux-xilinx": {
@@ -30710,14 +30710,14 @@
               "status": "released"
             },
             "linux-vmware": {
-              "abi": 1010,
+              "abi": 1011,
               "fixAvailability": {
-                "available": "2026-11-10T09:09:50.911830",
-                "bulletinReleased": "2026-11-10T09:09:50.911830",
-                "id": "USN-9022-1",
-                "status": "confirmed"
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-98464",
+                "version": "6.8.0-1011.11"
               },
-              "fixed": "6.8.0-1010.10",
+              "fixed": "6.8.0-1011.11",
               "status": "released"
             },
             "linux-xilinx": {
@@ -31137,14 +31137,14 @@
               "status": "released"
             },
             "linux-vmware": {
-              "abi": 1010,
+              "abi": 1011,
               "fixAvailability": {
-                "available": "2026-11-10T09:09:50.911830",
-                "bulletinReleased": "2026-11-10T09:09:50.911830",
-                "id": "USN-9022-1",
-                "status": "confirmed"
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-98490",
+                "version": "6.8.0-1011.11"
               },
-              "fixed": "6.8.0-1010.10",
+              "fixed": "6.8.0-1011.11",
               "status": "released"
             },
             "linux-xilinx": {
@@ -31564,14 +31564,14 @@
               "status": "released"
             },
             "linux-vmware": {
-              "abi": 1010,
+              "abi": 1011,
               "fixAvailability": {
-                "available": "2026-11-10T09:09:50.911830",
-                "bulletinReleased": "2026-11-10T09:09:50.911830",
-                "id": "USN-9022-1",
-                "status": "confirmed"
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-98548",
+                "version": "6.8.0-1011.11"
               },
-              "fixed": "6.8.0-1010.10",
+              "fixed": "6.8.0-1011.11",
               "status": "released"
             },
             "linux-xilinx": {
@@ -32271,14 +32271,14 @@
               "status": "released"
             },
             "linux-vmware": {
-              "abi": 1010,
+              "abi": 1011,
               "fixAvailability": {
-                "available": "2026-11-10T09:09:50.911830",
-                "bulletinReleased": "2026-11-10T09:09:50.911830",
-                "id": "USN-9022-1",
-                "status": "confirmed"
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-98621",
+                "version": "6.8.0-1011.11"
               },
-              "fixed": "6.8.0-1010.10",
+              "fixed": "6.8.0-1011.11",
               "status": "released"
             },
             "linux-xilinx": {
@@ -32698,14 +32698,14 @@
               "status": "released"
             },
             "linux-vmware": {
-              "abi": 1010,
+              "abi": 1011,
               "fixAvailability": {
-                "available": "2026-11-10T09:09:50.911830",
-                "bulletinReleased": "2026-11-10T09:09:50.911830",
-                "id": "USN-9022-1",
-                "status": "confirmed"
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-98725",
+                "version": "6.8.0-1011.11"
               },
-              "fixed": "6.8.0-1010.10",
+              "fixed": "6.8.0-1011.11",
               "status": "released"
             },
             "linux-xilinx": {
@@ -33125,14 +33125,14 @@
               "status": "released"
             },
             "linux-vmware": {
-              "abi": 1010,
+              "abi": 1011,
               "fixAvailability": {
-                "available": "2026-11-10T09:09:50.911830",
-                "bulletinReleased": "2026-11-10T09:09:50.911830",
-                "id": "USN-9022-1",
-                "status": "confirmed"
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-98805",
+                "version": "6.8.0-1011.11"
               },
-              "fixed": "6.8.0-1010.10",
+              "fixed": "6.8.0-1011.11",
               "status": "released"
             },
             "linux-xilinx": {
@@ -40335,14 +40335,14 @@
               "status": "released"
             },
             "linux-vmware": {
-              "abi": 1010,
+              "abi": 1011,
               "fixAvailability": {
-                "available": "2026-11-10T09:09:50.911830",
-                "bulletinReleased": "2026-11-10T09:09:50.911830",
-                "id": "USN-9022-1",
-                "status": "confirmed"
+                "feed": "ubuntu-security-api",
+                "status": "unconfirmed",
+                "url": "https://ubuntu.com/security/cves/CVE-2026-98432",
+                "version": "6.8.0-1011.11"
               },
-              "fixed": "6.8.0-1010.10",
+              "fixed": "6.8.0-1011.11",
               "status": "released"
             },
             "linux-xilinx": {
@@ -48516,7 +48516,7 @@
       }
     }
   },
-  "generated": "2026-12-21T07:26:07Z",
+  "generated": "2026-12-22T07:24:00Z",
   "gracePeriodDays": 3,
   "maxAgeDays": 10,
   "schemaVersion": 2
