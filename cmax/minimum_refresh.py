@@ -3915,8 +3915,7 @@ def keep_earlier_fixes(doc: dict, existing: dict | None) -> None:
         for key, package in (block.get("packages") or {}).items():
             prior = old_packages.get(key) or {}
             if (
-                package.get("kernelGroup")
-                and package.get("status") == prior.get("status") == "released"
+                package.get("status") == prior.get("status") == "released"
                 and package.get("cve") == prior.get("cve")
                 and isinstance(prior.get("abi"), int)
                 and isinstance(package.get("abi"), int)

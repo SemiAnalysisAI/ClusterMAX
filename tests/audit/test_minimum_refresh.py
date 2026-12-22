@@ -1341,7 +1341,7 @@ class LinuxKernelCveTest(unittest.TestCase):
         self.assertEqual(doc["components"][self.SPEC["key"]]["mainline"], earlier)
 
         confirmed = {"status": "confirmed", "available": "2026-11-10T09:09:50Z", "id": "USN-1-1"}
-        prior = {"kernelGroup": "g", "cve": "CVE-1", "status": "released", "fixed": "6.8.0-10.10", "abi": 10, "fixAvailability": confirmed}
+        prior = {"cve": "CVE-1", "status": "released", "fixed": "6.8.0-10.10", "abi": 10, "fixAvailability": confirmed}
         for availability, expected in (({"status": "unconfirmed"}, "6.8.0-10.10"), (confirmed, "6.8.0-11.11")):
             with self.subTest(availability=availability["status"]):
                 package = {**prior, "fixed": "6.8.0-11.11", "abi": 11, "fixAvailability": availability}
