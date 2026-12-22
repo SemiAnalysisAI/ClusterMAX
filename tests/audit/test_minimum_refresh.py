@@ -1329,6 +1329,26 @@ class LinuxKernelCveTest(unittest.TestCase):
         with self.assertRaisesRegex(fr.MinimumRefreshError, "linuxKvmSvm.6.12"):
             fr.build_minimums(generated=GENERATED, existing=existing, fetch=StubFetcher())
 
+    def test_restated_later_fix_keeps_the_earlier_confirmed_one(self) -> None:
+        existing = baseline()
+        earlier = existing["components"][self.SPEC["key"]]["mainline"]
+        stub = StubFetcher()
+        for product in stub.json_by_url[self.RECORD]["containers"]["cna"]["affected"]:
+            for entry in product["versions"]:
+                if entry.get("versionType") == "original_commit_for_fix":
+                    entry["version"] = earlier.split("-rc")[0]
+        doc = fr.build_minimums(generated=GENERATED, existing=existing, fetch=stub)
+        self.assertEqual(doc["components"][self.SPEC["key"]]["mainline"], earlier)
+
+        confirmed = {"status": "confirmed", "available": "2026-11-10T09:09:50Z", "id": "USN-1-1"}
+        prior = {"kernelGroup": "g", "cve": "CVE-1", "status": "released", "fixed": "6.8.0-10.10", "abi": 10, "fixAvailability": confirmed}
+        for availability, expected in (({"status": "unconfirmed"}, "6.8.0-10.10"), (confirmed, "6.8.0-11.11")):
+            with self.subTest(availability=availability["status"]):
+                package = {**prior, "fixed": "6.8.0-11.11", "abi": 11, "fixAvailability": availability}
+                doc = {"components": {"u": {"kind": "distroPackages", "packages": {"k": package}}}}
+                fr.keep_earlier_fixes(doc, {"components": {"u": {"packages": {"k": prior}}}})
+                self.assertEqual(package["fixed"], expected)
+
 
 class DockerMinimumTest(unittest.TestCase):
     def setUp(self) -> None:

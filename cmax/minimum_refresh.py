@@ -3888,6 +3888,47 @@ def preserve_confirmed_availability(doc: dict, existing: dict | None) -> None:
                 )
 
 
+UBUNTU_FIX_FIELDS = ("fixed", "abi", "fixAvailability", "source", "released")
+
+
+def keep_earlier_fixes(doc: dict, existing: dict | None) -> None:
+    """Keep a confirmed fix when its source later restates a higher one.
+
+    The kernel CNA can move a mainline fix from `X-rcN` to the final `X`, and
+    the Ubuntu tracker can name a newer kernel ABI that no USN confirms after
+    a USN confirmed an earlier one. Both keep the earlier fix until a USN
+    confirms the newer ABI.
+    """
+    old_components = ((existing or {}).get("components") or {})
+    for name, block in (doc.get("components") or {}).items():
+        old = old_components.get(name) or {}
+        kind = block.get("kind")
+        if kind == "kernelBranches":
+            mainline = str(block.get("mainline") or "")
+            earlier = str(old.get("mainline") or "")
+            if old.get("cve") == block.get("cve") and earlier.startswith(f"{mainline}-rc"):
+                block["mainline"] = earlier
+            continue
+        if kind != "distroPackages":
+            continue
+        old_packages = old.get("packages") or {}
+        for key, package in (block.get("packages") or {}).items():
+            prior = old_packages.get(key) or {}
+            if (
+                package.get("kernelGroup")
+                and package.get("status") == prior.get("status") == "released"
+                and package.get("cve") == prior.get("cve")
+                and isinstance(prior.get("abi"), int)
+                and isinstance(package.get("abi"), int)
+                and prior["abi"] < package["abi"]
+                and _confirmed_availability(prior.get("fixAvailability"))
+                and not _confirmed_availability(package.get("fixAvailability"))
+            ):
+                for field in UBUNTU_FIX_FIELDS:
+                    if field in prior:
+                        package[field] = copy.deepcopy(prior[field])
+
+
 def build_minimums(
     generated: str | None = None,
     existing: dict | None = None,
@@ -3986,6 +4027,7 @@ def build_minimums(
                 "ubuntuResolute": resolute_future.result(),
             },
         }
+    keep_earlier_fixes(doc, existing)
     record_minimum_bulletin_dates(doc)
     preserve_confirmed_availability(doc, existing)
     # Known discovered CVEs missing from the specs had their priority lowered.
