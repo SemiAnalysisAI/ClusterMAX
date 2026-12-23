@@ -1180,6 +1180,7 @@ class ContainerWorkerCheckTests(unittest.TestCase):
 
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn("WORKER_CONTAINER_ENROOT_IMPORT=pass", run.stdout)
+        self.assertFalse(Path(run.calls("enroot")[1][2]).parent.exists())
 
     def test_nerdctl_docker_compatibility_link_is_not_docker_engine(self) -> None:
         check = COMMON_PATH.parent / "container-check.sh"
