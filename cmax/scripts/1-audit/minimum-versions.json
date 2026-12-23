@@ -21691,7 +21691,8 @@
           "fixed": "",
           "package": "linux",
           "priority": "low",
-          "status": "needed"
+          "status": "pending",
+          "trackerNote": "5.15.0-217.227i1"
         },
         "linuxOpenvswitchNestedActions": {
           "abi": 190,
@@ -21921,7 +21922,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -22174,7 +22176,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -22430,7 +22433,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "not-affected",
@@ -22685,7 +22689,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -22938,7 +22943,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -23165,7 +23171,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -23371,7 +23378,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "needed"
@@ -23583,7 +23591,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -23801,7 +23810,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -24019,7 +24029,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -24237,7 +24248,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -24455,7 +24467,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -24676,7 +24689,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -24895,7 +24909,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -25101,7 +25116,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "needed"
@@ -25313,7 +25329,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -25531,7 +25548,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -25737,7 +25755,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "needed"
@@ -25937,7 +25956,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "needed"
@@ -26137,7 +26157,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "needed"
@@ -26337,7 +26358,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "needed"
@@ -26537,7 +26559,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "needed"
@@ -26737,7 +26760,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "needed"
@@ -26937,7 +26961,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "needed"
@@ -27137,7 +27162,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "needed"
@@ -27337,7 +27363,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "needed"
@@ -27537,7 +27564,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "needed"
@@ -27737,7 +27765,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "needed"
@@ -27937,7 +27966,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "needed"
@@ -28137,7 +28167,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "needed"
@@ -28337,7 +28368,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "needed"
@@ -28537,7 +28569,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "needed"
@@ -28737,7 +28770,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "needed"
@@ -28952,7 +28986,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "not-affected",
@@ -29175,7 +29210,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "not-affected",
@@ -29383,7 +29419,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "needed"
@@ -29583,7 +29620,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "needed"
@@ -29798,7 +29836,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "not-affected",
@@ -34111,7 +34150,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -34364,7 +34404,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -34617,7 +34658,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -34870,7 +34912,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -35123,7 +35166,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -35376,7 +35420,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -35629,7 +35674,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -35882,7 +35928,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -36135,7 +36182,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -36388,7 +36436,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -36641,7 +36690,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -36894,7 +36944,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -37147,7 +37198,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -37400,7 +37452,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -37630,7 +37683,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -37852,7 +37906,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -38074,7 +38129,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -38319,7 +38375,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -38572,7 +38629,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -38825,7 +38883,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -39078,7 +39137,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -39331,7 +39391,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -39584,7 +39645,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -39837,7 +39899,8 @@
               "trackerNote": "superseded by linux-nvidia-7.0, was needs-triage"
             },
             "linux-nvidia-7.0": {
-              "status": "needed"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30~24.04.1"
             },
             "linux-nvidia-lowlatency": {
               "status": "pending",
@@ -41147,10 +41210,12 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -41278,10 +41343,12 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -41409,10 +41476,12 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -41540,10 +41609,12 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -41671,10 +41742,12 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -41747,10 +41820,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "needed"
@@ -41804,10 +41879,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "needed"
@@ -41861,10 +41938,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "needed"
@@ -41918,10 +41997,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "needed"
@@ -41975,10 +42056,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "needed"
@@ -42032,10 +42115,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "needed"
@@ -42089,10 +42174,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "needed"
@@ -42149,10 +42236,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "pending",
@@ -42208,10 +42297,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "needed"
@@ -42265,10 +42356,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "needed"
@@ -42322,10 +42415,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "needed"
@@ -42379,10 +42474,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "needed"
@@ -42436,10 +42533,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "needed"
@@ -42493,10 +42592,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "needed"
@@ -42550,10 +42651,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "needed"
@@ -42607,10 +42710,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "needed"
@@ -42664,10 +42769,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "needed"
@@ -42721,10 +42828,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "needed"
@@ -42778,10 +42887,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "needed"
@@ -42835,10 +42946,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "needed"
@@ -42892,10 +43005,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "needed"
@@ -42949,10 +43064,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "needed"
@@ -43006,10 +43123,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "needed"
@@ -43062,10 +43181,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "needed"
@@ -43118,10 +43239,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "needed"
@@ -43174,10 +43297,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "needed"
@@ -43230,10 +43355,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "needed"
@@ -43286,10 +43413,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "needed"
@@ -43342,10 +43471,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "needed"
@@ -43398,10 +43529,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "needed"
@@ -43454,10 +43587,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "needed"
@@ -43510,10 +43645,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "needed"
@@ -43566,10 +43703,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "needed"
@@ -43682,8 +43821,15 @@
               "trackerNote": "7.0.0-1028.29"
             },
             "linux-nvidia-bos": {
-              "status": "pending",
-              "trackerNote": "7.0.0-2027.28"
+              "abi": 2027,
+              "fixAvailability": {
+                "available": "2026-12-22T14:44:19.244714",
+                "bulletinReleased": "2026-12-22T14:44:19.244714",
+                "id": "USN-9892-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-2027.28",
+              "status": "released"
             },
             "linux-oem-7.0": {
               "abi": 1017,
@@ -43830,8 +43976,15 @@
               "trackerNote": "7.0.0-1028.29"
             },
             "linux-nvidia-bos": {
-              "status": "pending",
-              "trackerNote": "7.0.0-2027.28"
+              "abi": 2027,
+              "fixAvailability": {
+                "available": "2026-12-22T14:44:19.244714",
+                "bulletinReleased": "2026-12-22T14:44:19.244714",
+                "id": "USN-9892-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-2027.28",
+              "status": "released"
             },
             "linux-oem-7.0": {
               "abi": 1017,
@@ -43978,8 +44131,15 @@
               "trackerNote": "7.0.0-1028.29"
             },
             "linux-nvidia-bos": {
-              "status": "pending",
-              "trackerNote": "7.0.0-2027.28"
+              "abi": 2027,
+              "fixAvailability": {
+                "available": "2026-12-22T14:44:19.244714",
+                "bulletinReleased": "2026-12-22T14:44:19.244714",
+                "id": "USN-9892-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-2027.28",
+              "status": "released"
             },
             "linux-oem-7.0": {
               "abi": 1017,
@@ -44126,8 +44286,15 @@
               "trackerNote": "7.0.0-1028.29"
             },
             "linux-nvidia-bos": {
-              "status": "pending",
-              "trackerNote": "7.0.0-2027.28"
+              "abi": 2027,
+              "fixAvailability": {
+                "available": "2026-12-22T14:44:19.244714",
+                "bulletinReleased": "2026-12-22T14:44:19.244714",
+                "id": "USN-9892-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-2027.28",
+              "status": "released"
             },
             "linux-oem-7.0": {
               "abi": 1017,
@@ -44274,8 +44441,15 @@
               "trackerNote": "7.0.0-1028.29"
             },
             "linux-nvidia-bos": {
-              "status": "pending",
-              "trackerNote": "7.0.0-2027.28"
+              "abi": 2027,
+              "fixAvailability": {
+                "available": "2026-12-22T14:44:19.244714",
+                "bulletinReleased": "2026-12-22T14:44:19.244714",
+                "id": "USN-9892-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-2027.28",
+              "status": "released"
             },
             "linux-oem-7.0": {
               "abi": 1017,
@@ -44422,8 +44596,15 @@
               "trackerNote": "7.0.0-1028.29"
             },
             "linux-nvidia-bos": {
-              "status": "pending",
-              "trackerNote": "7.0.0-2027.28"
+              "abi": 2027,
+              "fixAvailability": {
+                "available": "2026-12-22T14:44:19.244714",
+                "bulletinReleased": "2026-12-22T14:44:19.244714",
+                "id": "USN-9892-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-2027.28",
+              "status": "released"
             },
             "linux-oem-7.0": {
               "abi": 1017,
@@ -44570,8 +44751,15 @@
               "trackerNote": "7.0.0-1028.29"
             },
             "linux-nvidia-bos": {
-              "status": "pending",
-              "trackerNote": "7.0.0-2027.28"
+              "abi": 2027,
+              "fixAvailability": {
+                "available": "2026-12-22T14:44:19.244714",
+                "bulletinReleased": "2026-12-22T14:44:19.244714",
+                "id": "USN-9892-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-2027.28",
+              "status": "released"
             },
             "linux-oem-7.0": {
               "abi": 1018,
@@ -44718,8 +44906,15 @@
               "trackerNote": "7.0.0-1028.29"
             },
             "linux-nvidia-bos": {
-              "status": "pending",
-              "trackerNote": "7.0.0-2027.28"
+              "abi": 2027,
+              "fixAvailability": {
+                "available": "2026-12-22T14:44:19.244714",
+                "bulletinReleased": "2026-12-22T14:44:19.244714",
+                "id": "USN-9892-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-2027.28",
+              "status": "released"
             },
             "linux-oem-7.0": {
               "abi": 1018,
@@ -44866,8 +45061,15 @@
               "trackerNote": "7.0.0-1028.29"
             },
             "linux-nvidia-bos": {
-              "status": "pending",
-              "trackerNote": "7.0.0-2027.28"
+              "abi": 2027,
+              "fixAvailability": {
+                "available": "2026-12-22T14:44:19.244714",
+                "bulletinReleased": "2026-12-22T14:44:19.244714",
+                "id": "USN-9892-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-2027.28",
+              "status": "released"
             },
             "linux-oem-7.0": {
               "abi": 1019,
@@ -45021,8 +45223,15 @@
               "trackerNote": "7.0.0-1028.29"
             },
             "linux-nvidia-bos": {
-              "status": "pending",
-              "trackerNote": "7.0.0-2027.28"
+              "abi": 2027,
+              "fixAvailability": {
+                "available": "2026-12-22T14:44:19.244714",
+                "bulletinReleased": "2026-12-22T14:44:19.244714",
+                "id": "USN-9892-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-2027.28",
+              "status": "released"
             },
             "linux-oem-7.0": {
               "abi": 1019,
@@ -45171,10 +45380,12 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -45302,10 +45513,12 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -45433,10 +45646,12 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -45564,10 +45779,12 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -45695,10 +45912,12 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -45826,10 +46045,12 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -45957,10 +46178,12 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -46088,10 +46311,12 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -46219,10 +46444,12 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -46350,10 +46577,12 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -46481,10 +46710,12 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -46612,10 +46843,12 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -46743,10 +46976,12 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -46874,10 +47109,12 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -46953,10 +47190,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "pending",
@@ -47022,10 +47261,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "pending",
@@ -47091,10 +47332,12 @@
               "status": "needed"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "status": "pending",
@@ -47212,10 +47455,12 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -47343,10 +47588,12 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -47474,10 +47721,12 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -47605,10 +47854,12 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -47736,10 +47987,12 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -47867,10 +48120,12 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -47998,10 +48253,12 @@
               "status": "released"
             },
             "linux-nvidia": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-1029.30"
             },
             "linux-nvidia-bos": {
-              "status": "pending"
+              "status": "pending",
+              "trackerNote": "7.0.0-2028.29"
             },
             "linux-oem-7.0": {
               "abi": 1022,
@@ -48516,7 +48773,7 @@
       }
     }
   },
-  "generated": "2026-12-21T07:26:07Z",
+  "generated": "2026-12-23T08:31:20Z",
   "gracePeriodDays": 3,
   "maxAgeDays": 10,
   "schemaVersion": 2
