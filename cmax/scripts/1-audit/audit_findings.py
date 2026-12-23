@@ -2337,9 +2337,9 @@ def _finding_guidance(
         )
     if rule.key == "gpu_fabric.status":
         return (
-            str(nested_get(audit, "gpu_fabric.message", default="") or value),
-            "Check that nvidia-fabricmanager runs on each failed node and fits the driver (the same version "
-            "before driver 620), then read the GPU Fabric state with nvidia-smi -q.",
+            str(nested_get(audit, "gpu_fabric", "message", default="") or value),
+            "Check that Fabric Manager runs (on the node for HGX, on the NVLink switch trays for NVL72) and fits "
+            "the driver (the same version before driver 620), then read the GPU Fabric state with nvidia-smi -q.",
             (), (),
         )
     if rule.key == "software.ubuntuMirror.status":

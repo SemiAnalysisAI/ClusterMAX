@@ -2,11 +2,15 @@
 
 import importlib.util
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from cmax import audit_report, runtime_paths
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bashtest  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 CHECK = ROOT / "cmax/scripts/1-audit/checks/system/gpu_fabric.py"
@@ -44,6 +48,9 @@ OK = ("Completed", "Success")
     ((0, smi(None, ("Not Started", "N/A"))), True, "fail", "GPU 1 fabric state Not Started"),
     ((0, smi()), True, "unknown", "listed no GPUs"),
     ((9, ""), True, "unknown", "exited 9"),
+    ((9, ""), False, "not_applicable", "no NVIDIA driver"),
+    ((0, smi(OK, OK).replace(": 2", ": 3", 1)), True, "unknown", "attached 3 GPUs but listed 2"),
+    ((0, smi(OK, ("Completed", ""))), True, "unknown", "GPU 1 has no readable fabric state"),
     (FileNotFoundError(), True, "unknown", "nvidia-smi not found"),
     (FileNotFoundError(), False, "not_applicable", "no NVIDIA driver"),
     (subprocess.TimeoutExpired("nvidia-smi", 60), True, "unknown", "failed"),
@@ -73,7 +80,7 @@ def host(name, status):
     ([host("a", "pass"), host("b", "warning")], [], "warning"),
     ([host("a", "not_applicable"), host("b", "not_applicable")], [], "not_applicable"),
     ([host("a", "pass"), host("b", "not_applicable")], [], "pass"),
-    ([host("a", "pass")], ["Expected 2 workers; received 1 reports."], "warning"),
+    ([host("a", "pass")], ["srun GPU fabric check returned 1 of 2 host records"], "warning"),
     ([], ["srun GPU fabric check failed"], "unknown"),
 ])
 def test_fleet_grade(reports, errors, status):
@@ -95,3 +102,10 @@ def test_report_status(status, graded):
     values = {"audit_data": {"gpu_fabric": {"status": status, "message": status, "errors": [], "hosts": {}}}}
     checks = audit_report.evaluate(values, runtime_paths.package_runtime_root())
     assert {c.key: c.status for c in checks}["gpu_fabric.status"] == graded
+
+
+def test_finding_shows_host_evidence():
+    findings = bashtest.load_python_script(ROOT / "cmax/scripts/1-audit/audit_findings.py", "audit_findings_fabric")
+    audit = {"gpu_fabric": {"status": "fail", "message": "node-a: GPU 1 fabric state Not Started"}}
+    [finding] = [f for f in findings.detect_findings(audit) if f.key == "gpu_fabric.status"]
+    assert finding.detected == "node-a: GPU 1 fabric state Not Started"
