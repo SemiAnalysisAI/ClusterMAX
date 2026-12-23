@@ -2603,7 +2603,7 @@ if command -v findmnt >/dev/null 2>&1; then
         -n -r -o TARGET,SOURCE,FSTYPE,OPTIONS 2>/dev/null | while read -r tgt src fst opts; do
         [ -z "$tgt" ] && continue
         b=\\; t=${tgt//"$b"/"$b$b"}; printf -v DF_PATH "%b" "${t//"$b$b"x/"$b"x}"
-        read -r _ DF_SZ DF_US DF_AV _ < <(df -Ph "$DF_PATH" 2>/dev/null | tail -1)
+        read -r DF_SZ DF_US DF_AV < <([[ $(df -Ph "$DF_PATH" 2>/dev/null | tail -1) =~ \ ([^ ]+)\ +([^ ]+)\ +([^ ]+)\ +[0-9]+%\  ]] && echo "${BASH_REMATCH[@]:1:3}")
         echo "SHARED_MOUNT=${tgt//|/\\x7c}|${src//|/\\x7c}|${fst}|${DF_SZ}|${DF_US}|${DF_AV}|${opts}"
     done
 fi
