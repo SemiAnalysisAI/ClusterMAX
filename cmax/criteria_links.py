@@ -79,6 +79,7 @@ _CHECK_ANCHORS = {
     "thp_madvise.status": "lifecycle",
     "static_hugepages.status": "lifecycle",
     "hugepage_allocation.status": "lifecycle",
+    "gpu_fabric.status": _LIFECYCLE_DRIVERS,
     "storage_config.status": "storage",
     "k8s_scheduling.status": "orchestration",
     "operators.gpuOperator.installed": _LIFECYCLE_DRIVERS,

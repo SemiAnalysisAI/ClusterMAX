@@ -2551,7 +2551,7 @@ if command -v lsblk &>/dev/null; then
         [[ -z "$line" ]] && continue
         NAME="" TYPE="" SIZE="" MOUNTPOINT="" FSTYPE="" TRAN=""
         eval "$line" 2>/dev/null || continue
-        echo "WORKER_BLKDEV_${NAME}=${TYPE}|${SIZE}|${MOUNTPOINT}|${FSTYPE}|${TRAN}"
+        echo "WORKER_BLKDEV_${NAME}=${TYPE}|${SIZE}|${MOUNTPOINT//|/\\x7c}|${FSTYPE}|${TRAN}"
         if [[ "$NAME" == nvme* ]]; then
             W_NVME_DEVS="${W_NVME_DEVS:+${W_NVME_DEVS},}${NAME}"
             W_NVME_COUNT=$((W_NVME_COUNT + 1))
@@ -2568,10 +2568,10 @@ echo "WORKER_NVME_TOTAL_GB=${W_NVME_TOTAL}"
 # Shared mounts (pipe-delimited)
 if command -v findmnt &>/dev/null; then
     findmnt -t nfs,nfs4,lustre,gpfs,ceph,glusterfs,fuse.weka,fuse.lustre,fuse.ceph,fuse.beegfs,beegfs,wekafs,panfs \
-        -n -o TARGET,SOURCE,FSTYPE,OPTIONS 2>/dev/null | while read -r target source fstype opts; do
+        -n -r -o TARGET,SOURCE,FSTYPE,OPTIONS 2>/dev/null | while read -r target source fstype opts; do
         [[ -z "$target" ]] && continue
         SAFE_TARGET=$(echo "$target" | sed 's#^/##; s#[^A-Za-z0-9_]#_#g; s#/#_#g')
-        echo "WORKER_SHAREDMNT_${SAFE_TARGET}=${target}|${source}|${fstype}|${opts}"
+        echo "WORKER_SHAREDMNT_${SAFE_TARGET}=${target//|/\\x7c}|${source//|/\\x7c}|${fstype}|${opts}"
     done
 fi
 

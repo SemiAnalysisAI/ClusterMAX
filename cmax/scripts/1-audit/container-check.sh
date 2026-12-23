@@ -187,10 +187,12 @@ if [[ -n "$ENROOT_PATH" ]]; then
     echo "WORKER_CONTAINER_ENROOT_PATH=$ENROOT_PATH"
     echo "WORKER_CONTAINER_ENROOT_VERSION=${ENROOT_VERSION:-unknown}"
 
-    ENROOT_SQSH=$(mktemp /tmp/clustermax-enroot-audit-XXXXXX.sqsh 2>/dev/null)
-    if [[ -z "$ENROOT_SQSH" ]]; then
+    # enroot import refuses an output path that exists, so reserve a directory.
+    ENROOT_SQSH_DIR=$(mktemp -d /tmp/clustermax-enroot-audit-XXXXXX 2>/dev/null)
+    if [[ -z "$ENROOT_SQSH_DIR" ]]; then
         echo "WORKER_CONTAINER_ENROOT_IMPORT=failed"
     else
+        ENROOT_SQSH="$ENROOT_SQSH_DIR/hello-world.sqsh"
         if command -v timeout >/dev/null 2>&1; then
             timeout 30 enroot import -o "$ENROOT_SQSH" docker://hello-world >/dev/null 2>&1
         else
@@ -204,7 +206,7 @@ if [[ -n "$ENROOT_PATH" ]]; then
         else
             echo "WORKER_CONTAINER_ENROOT_IMPORT=failed"
         fi
-        rm -f "$ENROOT_SQSH"
+        rm -rf "$ENROOT_SQSH_DIR"
     fi
 else
     echo "WORKER_CONTAINER_ENROOT_INSTALLED=false"
