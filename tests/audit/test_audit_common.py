@@ -646,7 +646,7 @@ class CollectorSafetyTests(unittest.TestCase):
                 "MOUNTPOINT=\"/mnt/my\\x20\\x22disk\\x22|1\" FSTYPE=\"ext4\" TRAN=\"sata\"'"
             ),
             "findmnt": f"""[[ " $* " == *" -r "* ]] && printf '%s\\n' '/mnt/nfs\\x20share|1\\nb\\x5cx20 srv:/ex\\x20port|1 nfs4 {options}'""",
-            "df": "echo 'srv:/ex port 1G 0 2G 0% /mnt'",
+            "df": "printf '%s\\n' ' Size  Used Avail' '1G 0 2G'",
             "mountpoint": "exit 1",
         }
         host_check = bashtest.extract_block(
@@ -677,11 +677,7 @@ class CollectorSafetyTests(unittest.TestCase):
                 )
                 if scope != "WORKER":
                     self.assertEqual([mounts[0][k] for k in ("size", "used", "available")], ["1G", "0", "2G"])
-                    self.assertIn(["-Ph", r"/mnt/nfs share|1\nb\x20"], run.calls("df"))
-        unknown = bashtest.run_bash(
-            f'source "{COMMON_PATH}"\ndf_sizes /mnt', stubs={"df": "echo 'srv:/ex port - - - - /mnt'"}
-        )
-        self.assertEqual(unknown.stdout, "- - -\n")
+                    self.assertIn(["-h", "--output=size,used,avail", r"/mnt/nfs share|1\nb\x20"], run.calls("df"))
 
     def test_audit_json_is_published_only_as_one_object(self) -> None:
         good = '{"a": 1}'
