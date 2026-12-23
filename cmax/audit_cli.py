@@ -229,7 +229,7 @@ def add_audit_parser(
         dest="review_commands",
         metavar="COMMAND",
         default=argparse.SUPPRESS,
-        help="Run summary, all, passes, show, find, raw, or paths and exit. Repeat as needed.",
+        help="Run summary, all, passes, show, find, raw, diff, or paths and exit. Repeat as needed.",
     )
     review.add_argument(
         "--no-interactive",
