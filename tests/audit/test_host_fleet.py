@@ -94,6 +94,24 @@ def test_one_failing_host_fails_the_fleet(key, overrides, extra_checks):
     assert extra_checks(value[key])
 
 
+@pytest.mark.parametrize(
+    ("key", "overrides"),
+    [
+        ("sctpSendall", {"version": "6.17.0-1021-nvidia"}),
+        ("fragnesia", {"WORKER_FRAGNESIA_STATUS": "unknown"}),
+        ("januscape", {"WORKER_JANUSCAPE_EXPOSED": "unknown"}),
+    ],
+)
+def test_unknown_host_is_named_in_the_fleet_reason(key, overrides):
+    clean = host_fleet.grade_fleet([host("gpu-1"), host("cp-1", "control-plane")], CONTROL, "136")[key]["reason"]
+    value = host_fleet.grade_fleet(
+        [host("gpu-1"), host("gpu-2", **overrides), host("cp-1", "control-plane")], CONTROL, "136"
+    )[key]
+    assert value["status"] == "unknown"
+    assert "gpu-2" in value["reason"]
+    assert clean not in value["reason"]
+
+
 def test_fragnesia_grace_period_keeps_a_below_floor_host_from_failing():
     value = host_fleet.grade_fleet(
         [host("gpu-1"), host("cp-1", "control-plane"),

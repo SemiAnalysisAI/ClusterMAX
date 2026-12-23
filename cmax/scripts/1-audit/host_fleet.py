@@ -87,6 +87,7 @@ def _reasons(
     label: str,
     failing: list[dict[str, Any]],
     unassessed: list[dict[str, Any]],
+    unknown: list[dict[str, Any]],
     control_discovered: bool,
     control_plane: dict[str, Any],
     clean: str,
@@ -100,6 +101,11 @@ def _reasons(
         reasons.append(
             f"The audit could not read {len(unassessed)} host(s): {_names(unassessed)}. "
             "Request the running-kernel build and CVE-specific patch evidence for each one."
+        )
+    if unknown and not failing:
+        reasons.append(
+            f"The {label} status is unknown on {len(unknown)} host(s): {_names(unknown)}. "
+            f"{unknown[0]['node']}: {unknown[0]['reason']}"
         )
     if not control_discovered:
         reasons.append(
@@ -147,6 +153,7 @@ def _fleet(
             label,
             failing,
             unassessed,
+            unknown,
             control_discovered,
             control_plane,
             clean,
