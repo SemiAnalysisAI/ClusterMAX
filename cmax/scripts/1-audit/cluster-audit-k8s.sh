@@ -2583,7 +2583,7 @@ if command -v lsblk >/dev/null 2>&1; then
     _nvme_bytes=0
     while IFS= read -r line; do
         eval "$line" 2>/dev/null || continue
-        echo "BLKDEV_${NAME}=${TYPE}|${SIZE}|${MOUNTPOINT}|${FSTYPE}|${TRAN}"
+        echo "BLKDEV_${NAME}=${TYPE}|${SIZE}|${MOUNTPOINT//|/\\x7c}|${FSTYPE}|${TRAN}"
         case "$NAME" in
             nvme*)
                 NVME_C=$((NVME_C + 1))
@@ -2602,8 +2602,9 @@ if command -v findmnt >/dev/null 2>&1; then
     findmnt -t nfs,nfs4,lustre,gpfs,ceph,glusterfs,fuse.weka,fuse.lustre,fuse.ceph,fuse.beegfs,beegfs,wekafs,panfs \
         -n -r -o TARGET,SOURCE,FSTYPE,OPTIONS 2>/dev/null | while read -r tgt src fst opts; do
         [ -z "$tgt" ] && continue
-        read -r _ DF_SZ DF_US DF_AV _ < <(df -Ph "$(printf "%b" "$tgt")" 2>/dev/null | tail -1)
-        echo "SHARED_MOUNT=${tgt}|${src}|${fst}|${DF_SZ}|${DF_US}|${DF_AV}|${opts}"
+        printf -v DF_PATH "%b" "$tgt"
+        read -r _ DF_SZ DF_US DF_AV _ < <(df -Ph "$DF_PATH" 2>/dev/null | tail -1)
+        echo "SHARED_MOUNT=${tgt//|/\\x7c}|${src//|/\\x7c}|${fst}|${DF_SZ}|${DF_US}|${DF_AV}|${opts}"
     done
 fi
 '
@@ -3855,26 +3856,22 @@ ${SECURITY_ADVISORY_JSON}
 }
 EOF
 )
-# The heredoc above can hold invalid JSON. Keep it for the error path below,
-# and add the fleet evidence only when it parses.
-if jq -e . >/dev/null 2>&1 <<< "$JSON_OUTPUT"; then
+# The heredoc above can hold invalid JSON; add the fleet evidence only when it parses.
+PREMERGE_JSON=$JSON_OUTPUT
+if audit_json_valid "$JSON_OUTPUT"; then
     merge_security_fleet k8s "$HOST_CHECK_OUT"
 fi
+audit_json_valid "$JSON_OUTPUT" || fail_invalid_audit_json "$PREMERGE_JSON"
 
 # Output JSON
 if [[ "$JSON_ONLY" == "true" ]]; then
-    echo "$JSON_OUTPUT" | jq .
+    jq . <<< "$JSON_OUTPUT"
 else
     RESULTS_DIR="${OUTPUT_DIR:-${WORKLOAD_DIR}/audit-results}"
     mkdir -p "$RESULTS_DIR"
     OUTPUT_FILE="${RESULTS_DIR}/${AUDIT_TIMESTAMP_FILE}_${AUDIT_CLUSTER_NAME}.json"
 
-    if ! printf '%s\n' "$JSON_OUTPUT" | jq . > "$OUTPUT_FILE"; then
-        INVALID_OUTPUT="${TMPDIR:-/tmp}/clustermax-audit-invalid-${AUDIT_TIMESTAMP_FILE}.json"
-        printf '%s\n' "$JSON_OUTPUT" > "$INVALID_OUTPUT"
-        print_error "Collector produced invalid JSON; raw output saved to ${INVALID_OUTPUT}"
-        exit 5
-    fi
+    jq . <<< "$JSON_OUTPUT" > "$OUTPUT_FILE"
 
     print_section "Saving Results"
     print_info "JSON saved: ${OUTPUT_FILE}"

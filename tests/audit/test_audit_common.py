@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -635,15 +637,15 @@ class CollectorSafetyTests(unittest.TestCase):
                 self.assertEqual(run.stdout.strip(), "true" if fallback_rc == 0 else "unknown")
 
     def test_storage_json_decodes_escaped_mount_strings(self) -> None:
-        # lsblk -P and findmnt -r hex-escape spaces, quotes and backslashes; the
-        # kernel quotes an SELinux context that contains a comma.
+        # lsblk -P and findmnt -r hex-escape spaces, quotes and backslashes but not "|";
+        # the kernel quotes an SELinux context that contains a comma.
         options = 'rw,context="system_u:object_r:nfs_t:s0:c1,c2"'
         stubs = {
             "lsblk": (
                 "printf '%s\\n' 'NAME=\"sdb\" TYPE=\"disk\" SIZE=\"1000\" "
-                "MOUNTPOINT=\"/mnt/my\\x20\\x22disk\\x22\" FSTYPE=\"ext4\" TRAN=\"sata\"'"
+                "MOUNTPOINT=\"/mnt/my\\x20\\x22disk\\x22|1\" FSTYPE=\"ext4\" TRAN=\"sata\"'"
             ),
-            "findmnt": f"""[[ " $* " == *" -r "* ]] && printf '%s\\n' '/mnt/nfs\\x20share srv:/ex\\x20port nfs4 {options}'""",
+            "findmnt": f"""[[ " $* " == *" -r "* ]] && printf '%s\\n' '/mnt/nfs\\x20share|1 srv:/ex\\x20port|1 nfs4 {options}'""",
             "df": "echo 'srv:/export 1G 0 1G 0% /mnt'",
             "mountpoint": "exit 1",
         }
@@ -667,11 +669,49 @@ class CollectorSafetyTests(unittest.TestCase):
                 )
                 self.assertEqual(run.returncode, 0, run.stderr)
                 devices, mounts = (json.loads(line) for line in run.stdout.splitlines())
-                self.assertEqual(devices[0]["mountpoint"], '/mnt/my "disk"')
+                self.assertEqual(devices[0]["mountpoint"], '/mnt/my "disk"|1')
                 self.assertEqual(
-                    {k: mounts[0][k] for k in ("mountpoint", "source", "options")},
-                    {"mountpoint": "/mnt/nfs share", "source": "srv:/ex port", "options": options},
+                    {k: mounts[0][k] for k in ("mountpoint", "source", "fstype", "options")},
+                    {"mountpoint": "/mnt/nfs share|1", "source": "srv:/ex port|1", "fstype": "nfs4",
+                     "options": options},
                 )
+                if scope != "WORKER":
+                    self.assertIn(["-Ph", "/mnt/nfs share|1"], run.calls("df"))
+
+    def test_audit_json_is_published_only_as_one_object(self) -> None:
+        good = '{"a": 1}'
+        cases = [  # built, merged, expected output or None for exit 5 with the built text kept
+            (good, '{"a": 1, "b": 2}', {"a": 1, "b": 2}),
+            ("", "", None),
+            ("{", "", None),
+            ("{}{}", "", None),
+            ("[]", "", None),
+            (good, "", None),
+        ]
+        for script in (self.SLURM_SCRIPT, AUDIT_SCRIPTS / "cluster-audit-standalone.sh", self.K8S_SCRIPT):
+            block = bashtest.extract_block(script, "PREMERGE_JSON=$JSON_OUTPUT", "JSON saved:")
+            for (built, merged, expected), json_only in itertools.product(cases, ("true", "false")):
+                with self.subTest(collector=script.name, built=built, merged=merged, json_only=json_only):
+                    with tempfile.TemporaryDirectory() as tmp:
+                        run = bashtest.run_bash(
+                            f'source "{COMMON_PATH}"\n' + self.PRINT_STUBS
+                            + f"JSON_OUTPUT={shlex.quote(built)}\n"
+                            + f"merge_security_fleet() {{ JSON_OUTPUT={shlex.quote(merged)}; }}\n"
+                            + f"JSON_ONLY={json_only} OUTPUT_DIR={tmp} AUDIT_TIMESTAMP_FILE=t AUDIT_CLUSTER_NAME=c\n"
+                            + block + "fi\n",
+                            env={"TMPDIR": tmp},
+                        )
+                        saved = Path(tmp, "t_c.json")
+                        raw = list(Path(tmp).glob("clustermax-audit-invalid.*"))
+                        if expected is None:
+                            self.assertEqual(run.returncode, 5, run.stderr)
+                            self.assertEqual((run.stdout.strip(), saved.exists()), ("", False))
+                            self.assertEqual([p.read_text() for p in raw], [built + "\n"])
+                        else:
+                            self.assertEqual(run.returncode, 0, run.stderr)
+                            self.assertEqual(raw, [])
+                            out = run.stdout if json_only == "true" else saved.read_text()
+                            self.assertEqual(json.loads(out), expected)
 
     def test_runtime_scope_fails_closed_without_findmnt(self) -> None:
         blocks = {

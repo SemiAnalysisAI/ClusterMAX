@@ -918,6 +918,18 @@ block_device_json() {
           mountpoint: $mountpoint, fstype: $fstype, classification: $classification}'
 }
 
+# The audit JSON must be exactly one object. Otherwise keep the given text and exit 5.
+audit_json_valid() {
+    jq -se 'length == 1 and (.[0] | type == "object")' >/dev/null 2>&1 <<< "$1"
+}
+
+fail_invalid_audit_json() {
+    local raw
+    raw=$(mktemp "${TMPDIR:-/tmp}/clustermax-audit-invalid.XXXXXX") && printf '%s\n' "$1" > "$raw"
+    echo "ERROR: collector produced invalid audit JSON; raw output saved to ${raw:-nowhere}" >&2
+    exit 5
+}
+
 shared_mount_json() {
     jq -cn --arg mountpoint "$1" --arg fstype "$2" --arg source "$3" --arg size "$4" \
         --arg used "$5" --arg available "$6" --arg options "$7" \

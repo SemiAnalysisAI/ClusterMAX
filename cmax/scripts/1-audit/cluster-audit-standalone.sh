@@ -2210,23 +2210,20 @@ fi
 
 AUDIT_TYPE="standalone"
 JSON_OUTPUT=$(build_audit_json)
-if jq -e . >/dev/null 2>&1 <<< "$JSON_OUTPUT"; then
+PREMERGE_JSON=$JSON_OUTPUT
+if audit_json_valid "$JSON_OUTPUT"; then
     merge_security_fleet standalone "$WORKER_CHECK_OUTPUT"
 fi
+audit_json_valid "$JSON_OUTPUT" || fail_invalid_audit_json "$PREMERGE_JSON"
 
 if [[ "$JSON_ONLY" == "true" ]]; then
-    echo "$JSON_OUTPUT" | jq .
+    jq . <<< "$JSON_OUTPUT"
 else
     RESULTS_DIR="${OUTPUT_DIR:-${WORKLOAD_DIR}/audit-results}"
     mkdir -p "$RESULTS_DIR"
     OUTPUT_FILE="${RESULTS_DIR}/${AUDIT_TIMESTAMP_FILE}_${AUDIT_CLUSTER_NAME}.json"
 
-    if ! printf '%s\n' "$JSON_OUTPUT" | jq . > "$OUTPUT_FILE"; then
-        INVALID_OUTPUT="${TMPDIR:-/tmp}/clustermax-audit-invalid-${AUDIT_TIMESTAMP_FILE}.json"
-        printf '%s\n' "$JSON_OUTPUT" > "$INVALID_OUTPUT"
-        print_error "Collector produced invalid JSON; raw output saved to ${INVALID_OUTPUT}"
-        exit 5
-    fi
+    jq . <<< "$JSON_OUTPUT" > "$OUTPUT_FILE"
 
     print_section "Saving Results"
     print_info "JSON saved: ${OUTPUT_FILE}"
