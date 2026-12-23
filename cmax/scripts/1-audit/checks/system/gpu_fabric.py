@@ -23,6 +23,7 @@ FIELD = re.compile(r"^(\s*)([^:]+?)\s*:\s*(.*?)\s*$")
 ATTACHED = re.compile(r"^Attached GPUs\s*:\s*(\d+)\s*$", re.M)
 # GPUs without the fabric API, A100 included, print N/A instead of Not Supported.
 NO_FABRIC = frozenset({"Not Supported", "N/A"})
+RANK = ("fail", "unknown", "warning", "pass", "not_applicable")  # worst first
 
 
 def host_name() -> str:
@@ -67,10 +68,10 @@ def grade_host(text: str) -> tuple[str, str, list[dict]]:
     gpus = fabric_blocks(text)
     if not gpus:
         return "unknown", "nvidia-smi -q listed no GPUs", []
+    rows, problems = [], {"unknown": [], "fail": [], "warning": []}
     attached = ATTACHED.search(text)
     if attached and int(attached.group(1)) != len(gpus):
-        return "unknown", f"nvidia-smi -q attached {attached.group(1)} GPUs but listed {len(gpus)}", []
-    rows, problems = [], {"unknown": [], "fail": [], "warning": []}
+        problems["unknown"].append(f"nvidia-smi -q attached {attached.group(1)} GPUs but listed {len(gpus)}")
     for index, block in enumerate(gpus):
         state = (block or {}).get("State", "")
         status = (block or {}).get("Status", "")
@@ -113,14 +114,19 @@ def collect_host() -> dict:
 
 
 def aggregate(reports: list[dict], errors: list[str]) -> dict:
-    hosts = {r["host"]: {k: r[k] for k in ("status", "message", "gpus")} for r in reports if "host" in r}
+    hosts: dict[str, dict] = {}
+    for r in reports:
+        if "host" not in r:
+            continue
+        old = hosts.get(r["host"])
+        if old is not None:
+            errors = [*errors, f"{r['host']} reported more than once"]
+        # A repeated host keeps its worst grade.
+        if old is None or RANK.index(r["status"]) < RANK.index(old["status"]):
+            hosts[r["host"]] = {k: r[k] for k in ("status", "message", "gpus")}
     statuses = {h["status"] for h in hosts.values()}
     complete = not errors and bool(hosts) and len(hosts) == len(reports)
-    if not hosts:
-        status = "unknown"
-    else:
-        status = next((s for s in ("fail", "unknown", "warning") if s in statuses), None)
-        status = status or ("not_applicable" if statuses == {"not_applicable"} else "pass")
+    status = min(statuses, key=RANK.index) if hosts else "unknown"
     # A partial read keeps the graded hosts but cannot pass for the rest.
     if not complete and status in {"pass", "not_applicable"}:
         status = "warning"
