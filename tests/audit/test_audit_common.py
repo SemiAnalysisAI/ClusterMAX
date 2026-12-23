@@ -207,6 +207,7 @@ class AuditCommonTests(unittest.TestCase):
             selected["hardware"],
             {
                 "gpu/vboost.py",
+                "system/gpu_fabric.py",
                 "system/hugepages.py",
                 "system/arm-smmu-virtualization-check.py",
                 "system/hbm_memory_exposure.py",

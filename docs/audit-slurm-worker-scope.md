@@ -16,7 +16,7 @@ file is readable. Geolocation reports worker egress IP metadata.
 
 Supplemental Python checks (`vboost.py`, `virtio-net-check.py`,
 `platform_config.py`, `nic-topology-check.py`, `hbm_memory_exposure.py`,
-`gpu_runtime_exposure.py`, `storage_config.py`, `ssh_pq_kex.py`, and
+`gpu_runtime_exposure.py`, `gpu_fabric.py`, `storage_config.py`, `ssh_pq_kex.py`, and
 `vf-interface-exposure.py`) stream their source over `srun --overlap
 --input=all --label` via `checks/_fanout.py`. GPU-reading checks request `--gres=gpu:<N>` from
 `scontrol show job -d`, and `join_srun_labeled_output` reassembles chunked

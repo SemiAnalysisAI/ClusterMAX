@@ -565,9 +565,9 @@ def aggregate_cpu_manager_reports(
     )
 
 
-def run_slurm_check(harness: str, *, worker_source: str | None = None) -> tuple[list[dict[str, Any]], list[str]]:
+def run_slurm_check(harness: str, *, worker_source: str | None = None, check: str = "HBM") -> tuple[list[dict[str, Any]], list[str]]:
     if not os.environ.get("SLURM_JOB_ID"):
-        return [], ["SLURM_JOB_ID is not set; no compute node was checked for HBM exposure"]
+        return [], [f"SLURM_JOB_ID is not set; no compute node was checked for {check}"]
 
     node_count = os.environ.get("SLURM_NNODES") or "1"
     fanout = load_fanout()
@@ -580,7 +580,7 @@ def run_slurm_check(harness: str, *, worker_source: str | None = None) -> tuple[
     try:
         proc = run_command(command, timeout=120, input_text=worker_source if worker_source is not None else Path(__file__).read_text())
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return [], [f"srun HBM check failed; no compute node was checked: {exc}"]
+        return [], [f"srun {check} check failed; no compute node was checked: {exc}"]
 
     reports: list[dict[str, Any]] = []
     errors: list[str] = []
@@ -608,7 +608,7 @@ def run_slurm_check(harness: str, *, worker_source: str | None = None) -> tuple[
         errors.append(proc.stderr.strip())
 
     if not reports:
-        errors.append("srun HBM check returned no host JSON; no compute node was checked")
+        errors.append(f"srun {check} check returned no host JSON; no compute node was checked")
         return reports, errors
 
     # srun can exit 0 after it returns only the hosts that printed JSON.
@@ -623,7 +623,7 @@ def run_slurm_check(harness: str, *, worker_source: str | None = None) -> tuple[
     except (TypeError, ValueError):
         wanted = len(hosts)
     if len(hosts) < wanted:
-        errors.append(f"srun HBM check returned {len(hosts)} of {wanted} host records")
+        errors.append(f"srun {check} check returned {len(hosts)} of {wanted} host records")
     return reports, errors
 
 

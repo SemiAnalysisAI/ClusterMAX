@@ -615,6 +615,10 @@ RULES: tuple[Rule, ...] = (
          lambda value: str(value).lower() in {"warning", "fail", "error", "unknown"}),
     Rule("hugepage_allocation.status", "Huge-page allocation trial needs review", CONFIG,
          lambda value: str(value).lower() in {"warning", "fail", "error", "unknown", "incomplete"}),
+    Rule("gpu_fabric.status", "GPU fabric registration incomplete", MISSING,
+         lambda value: str(value).lower() == "fail", harnesses=frozenset({"slurm", "standalone"})),
+    Rule("gpu_fabric.status", "GPU fabric registration needs review", CONFIG,
+         lambda value: str(value).lower() in {"warning", "unknown"}, harnesses=frozenset({"slurm", "standalone"})),
     Rule(
         "securityVersions.amdDriver.status",
         "AMD host driver below security minimum",
@@ -2022,6 +2026,7 @@ CHECK_CRITERIA: dict[str, str | None] = {
     "thp_madvise.status": "thp-madvise",
     "static_hugepages.status": "static-hugepages",
     "hugepage_allocation.status": "hugepage-allocation",
+    "gpu_fabric.status": "gpu-fabric-registration",
     "storage_config.status": None,
     "k8s_scheduling.status": None,
     "operators.gpuOperator.installed": "gpu-operator",
@@ -2328,6 +2333,13 @@ def _finding_guidance(
         return (
             str(payload.get("message") or value),
             "Review the per-node huge-page policy and pool evidence. Run allocation trials only on an explicitly approved idle host.",
+            (), (),
+        )
+    if rule.key == "gpu_fabric.status":
+        return (
+            str(nested_get(audit, "gpu_fabric", "message", default="") or value),
+            "Check that Fabric Manager runs (on the node for HGX, on the NVLink switch trays for NVL72) and fits "
+            "the driver (the same version before driver 620), then read the GPU Fabric state with nvidia-smi -q.",
             (), (),
         )
     if rule.key == "software.ubuntuMirror.status":
