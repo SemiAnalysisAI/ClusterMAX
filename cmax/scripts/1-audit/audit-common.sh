@@ -910,6 +910,9 @@ sum_k8s_quantities() {
     printf '%s\n' "$total"
 }
 
+# lsblk/findmnt escape bytes as \xHH but leave other backslashes literal; decode only \xHH.
+unhex() { local b=\\ s; s=${2//"$b"/"$b$b"}; printf -v "$1" '%b' "${s//"$b$b"x/"$b"x}"; }
+
 # Storage items carry host strings (mountpoints, mount options); jq escapes them.
 block_device_json() {
     jq -cn --arg name "$1" --arg type "$2" --arg size "$3" --argjson sizeBytes "${4:-0}" \

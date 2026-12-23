@@ -240,7 +240,7 @@ while IFS='=' read -r key val; do
     [[ "$key" =~ ^WORKER_BLKDEV_ ]] || continue
     devname="${key#WORKER_BLKDEV_}"
     IFS='|' read -r btype bsize bmp bfs btran <<< "$val"
-    printf -v bmp '%b' "$bmp"
+    unhex bmp "$bmp"
     # Classify
     classification="other"
     case "$devname" in
@@ -272,7 +272,7 @@ while IFS='=' read -r key val; do
     # host-check.sh carries the real mountpoint as the first value field, so read
     # it from the value rather than lossily reconstructing it from the safe key.
     IFS='|' read -r target src fstype opts <<< "$val"
-    printf -v target '%b' "$target"; printf -v src '%b' "$src"; printf -v opts '%b' "$opts"
+    unhex target "$target"; unhex src "$src"; unhex opts "$opts"
     # Look for matching df data
     df_size="" df_used="" df_avail=""
     df_key="WORKER_MNTDF_${safe_target}"
@@ -1810,7 +1810,7 @@ if command -v lsblk &>/dev/null; then
         NAME="" TYPE="" SIZE="" MOUNTPOINT="" FSTYPE="" TRAN=""
         eval "$line" 2>/dev/null || continue
         [[ -z "$NAME" ]] && continue
-        printf -v MOUNTPOINT '%b' "$MOUNTPOINT"
+        unhex MOUNTPOINT "$MOUNTPOINT"
 
         transport="${TRAN}"
         [[ -z "$transport" ]] && case "$NAME" in nvme*) transport="nvme";; sd*) transport="sata";; vd*) transport="virtio";; *) transport="unknown";; esac
@@ -1857,7 +1857,7 @@ HEAD_SMNT_FIRST="true"
 if command -v findmnt &>/dev/null; then
     while read -r target source fstype opts; do
         [[ -z "$target" ]] && continue
-        printf -v target '%b' "$target"; printf -v source '%b' "$source"; printf -v opts '%b' "$opts"
+        unhex target "$target"; unhex source "$source"; unhex opts "$opts"
         SHARED_FS+=("${target}:${fstype}")
         read -r _ df_size df_used df_avail _ < <(df -Ph "$target" 2>/dev/null | tail -1)
         print_info "${target}: ${fstype} (${df_size})"

@@ -637,15 +637,15 @@ class CollectorSafetyTests(unittest.TestCase):
                 self.assertEqual(run.stdout.strip(), "true" if fallback_rc == 0 else "unknown")
 
     def test_storage_json_decodes_escaped_mount_strings(self) -> None:
-        # lsblk -P and findmnt -r hex-escape spaces, quotes and backslashes but not "|";
-        # the kernel quotes an SELinux context that contains a comma.
+        # lsblk -P and findmnt -r hex-escape spaces, quotes and a backslash before x, but not "|" or
+        # other backslashes; the kernel quotes an SELinux context that contains a comma.
         options = 'rw,context="system_u:object_r:nfs_t:s0:c1,c2"'
         stubs = {
             "lsblk": (
                 "printf '%s\\n' 'NAME=\"sdb\" TYPE=\"disk\" SIZE=\"1000\" "
                 "MOUNTPOINT=\"/mnt/my\\x20\\x22disk\\x22|1\" FSTYPE=\"ext4\" TRAN=\"sata\"'"
             ),
-            "findmnt": f"""[[ " $* " == *" -r "* ]] && printf '%s\\n' '/mnt/nfs\\x20share|1 srv:/ex\\x20port|1 nfs4 {options}'""",
+            "findmnt": f"""[[ " $* " == *" -r "* ]] && printf '%s\\n' '/mnt/nfs\\x20share|1\\nb\\x5cx20 srv:/ex\\x20port|1 nfs4 {options}'""",
             "df": "echo 'srv:/export 1G 0 1G 0% /mnt'",
             "mountpoint": "exit 1",
         }
@@ -672,11 +672,11 @@ class CollectorSafetyTests(unittest.TestCase):
                 self.assertEqual(devices[0]["mountpoint"], '/mnt/my "disk"|1')
                 self.assertEqual(
                     {k: mounts[0][k] for k in ("mountpoint", "source", "fstype", "options")},
-                    {"mountpoint": "/mnt/nfs share|1", "source": "srv:/ex port|1", "fstype": "nfs4",
+                    {"mountpoint": r"/mnt/nfs share|1\nb\x20", "source": "srv:/ex port|1", "fstype": "nfs4",
                      "options": options},
                 )
                 if scope != "WORKER":
-                    self.assertIn(["-Ph", "/mnt/nfs share|1"], run.calls("df"))
+                    self.assertIn(["-Ph", r"/mnt/nfs share|1\nb\x20"], run.calls("df"))
 
     def test_audit_json_is_published_only_as_one_object(self) -> None:
         good = '{"a": 1}'

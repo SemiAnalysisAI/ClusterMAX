@@ -2602,7 +2602,7 @@ if command -v findmnt >/dev/null 2>&1; then
     findmnt -t nfs,nfs4,lustre,gpfs,ceph,glusterfs,fuse.weka,fuse.lustre,fuse.ceph,fuse.beegfs,beegfs,wekafs,panfs \
         -n -r -o TARGET,SOURCE,FSTYPE,OPTIONS 2>/dev/null | while read -r tgt src fst opts; do
         [ -z "$tgt" ] && continue
-        printf -v DF_PATH "%b" "$tgt"
+        b=\\; t=${tgt//"$b"/"$b$b"}; printf -v DF_PATH "%b" "${t//"$b$b"x/"$b"x}"
         read -r _ DF_SZ DF_US DF_AV _ < <(df -Ph "$DF_PATH" 2>/dev/null | tail -1)
         echo "SHARED_MOUNT=${tgt//|/\\x7c}|${src//|/\\x7c}|${fst}|${DF_SZ}|${DF_US}|${DF_AV}|${opts}"
     done
@@ -2651,7 +2651,7 @@ fi
             [[ "$key" =~ ^BLKDEV_ ]] || continue
             devname="${key#BLKDEV_}"
             IFS='|' read -r btype bsize bmp bfs btran <<< "$val"
-            printf -v bmp '%b' "$bmp"
+            unhex bmp "$bmp"
             transport="${btran}"
             [[ -z "$transport" ]] && case "$devname" in nvme*) transport="nvme";; sd*) transport="sata";; vd*) transport="virtio";; *) transport="unknown";; esac
             classification="other"
@@ -2672,7 +2672,7 @@ fi
         while IFS='=' read -r key val; do
             [[ "$key" =~ ^SHARED_ ]] || continue
             IFS='|' read -r target src fstype df_sz df_us df_av opts <<< "$val"
-            printf -v target '%b' "$target"; printf -v src '%b' "$src"; printf -v opts '%b' "$opts"
+            unhex target "$target"; unhex src "$src"; unhex opts "$opts"
             [[ "$N_SHARED_FIRST" == "true" ]] && N_SHARED_FIRST="false" || N_SHARED_JSON+=","
             N_SHARED_JSON+=$(shared_mount_json "$target" "$fstype" "$src" "$df_sz" "$df_us" "$df_av" "$opts")
         done < <(echo "$CHECK_OUTPUT" | grep '^SHARED_')
