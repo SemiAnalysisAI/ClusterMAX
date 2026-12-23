@@ -1,7 +1,8 @@
-"""Grade NVLink fabric registration from invented `nvidia-smi -q` output."""
+"""Grade NVLink fabric registration from invented and captured `nvidia-smi -q` output."""
 
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -127,3 +128,12 @@ def test_slurm_path_labels_transport_errors(monkeypatch, capsys):
     assert fabric.main(["--harness", "slurm"]) == 0
     result = json.loads(capsys.readouterr().out)["gpu_fabric"]
     assert (result["status"], result["errors"]) == ("warning", ["srun GPU fabric check returned 1 of 2 host records"])
+
+
+@pytest.mark.parametrize("name", ["b300-driver-620.txt", "h200-driver-615.txt"])
+def test_captured_output(name):
+    """Real `nvidia-smi -q` from HGX nodes, trimmed to two GPUs with identifiers zeroed."""
+    text = (ROOT / "tests/audit/fixtures/gpu_fabric" / name).read_text()
+    assert fabric.grade_host(text)[:2] == ("pass", "2/2 fabric GPUs registered")
+    broken = re.sub(r"(    Fabric\n        State\s+: )Completed", r"\1Not Started", text, count=1)
+    assert fabric.grade_host(broken)[:2] == ("fail", "GPU 0 fabric state Not Started")
