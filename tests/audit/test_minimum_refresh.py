@@ -686,6 +686,19 @@ class ExtractorTest(unittest.TestCase):
             self.assertIs(sctp["allowUnfixed"], True)
         fr.verify(data, data)
 
+        real = fr.ubuntu_entry
+
+        def pending(cve, package, codename, fetch=None):
+            entry = real(cve, package, codename, fetch=fetch)
+            if (cve, codename) == ("CVE-2026-64378", "jammy"):
+                entry.update(status="pending", fixed="5.15.0-217.227i1", fixAvailability={"status": "unconfirmed"})
+            return entry
+
+        with mock.patch.object(fr, "ubuntu_entry", side_effect=pending):
+            cgroup = fr.build_minimums(generated=GENERATED, existing={}, fetch=self.stub)["components"]["ubuntuJammy"]["packages"]["linuxCgroupWriteback"]
+        self.assertEqual((cgroup["status"], cgroup["fixed"], cgroup["trackerNote"]), ("pending", "", "5.15.0-217.227i1"))
+        self.assertFalse({"abi", "fixAvailability"} & set(cgroup))
+
     def test_sctp_sendall_publishes_one_row_per_kernel_source_package(self) -> None:
         spec = fr.UBUNTU_ALL_KERNEL_CVE_PACKAGES[0]
         self.assertEqual(spec["key"], "linuxSctpSendall")
@@ -1114,6 +1127,9 @@ class ExtractorTest(unittest.TestCase):
         data["components"]["ubuntuNoble"]["packages"]["linuxOpenvswitchNestedActions"].update(status="needed", fixed="")
         with self.assertRaisesRegex(fr.MinimumRefreshError, "released fix 6.8.0-138.138"):
             fr.verify(data, old)
+        pending = copy.deepcopy(data)
+        pending["components"]["ubuntuNoble"]["packages"]["linuxOpenvswitchNestedActions"].update(status="pending", fixed="6.8.0-139.139")
+        fr.verify(data, pending)
 
     def test_ubuntu_noble_packages(self) -> None:
         osv_url = fr.ubuntu_osv_urls("CVE-2024-3446")[0]

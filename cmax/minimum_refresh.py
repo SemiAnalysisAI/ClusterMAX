@@ -2539,6 +2539,20 @@ def ubuntu_kernel_row_key(key: str, package: str) -> str:
     )
 
 
+def unfixed_tracker_note(entry: dict) -> None:
+    """Move an unreleased kernel row's tracker text from `fixed` to `trackerNote`.
+
+    A `pending` description names a build in progress, not a fixed floor.
+    """
+    if entry.get("status") == "released":
+        return
+    note = entry.get("fixed")
+    entry["fixed"] = ""
+    entry.pop("fixAvailability", None)
+    if note:
+        entry["trackerNote"] = note
+
+
 def ubuntu_kernel_cve_rows(
     spec: dict, codename: str, fetch: Fetcher | None = None
 ) -> dict[str, dict]:
@@ -2577,12 +2591,7 @@ def ubuntu_kernel_cve_rows(
         name, family, flavors = item
         entry = ubuntu_entry(cve, name, codename, fetch=fetch)
         state = str(entry.get("status") or "")
-        if state != "released":
-            note = entry.get("fixed")
-            entry["fixed"] = ""
-            entry.pop("fixAvailability", None)
-            if note:
-                entry["trackerNote"] = note
+        unfixed_tracker_note(entry)
         if state == "released":
             abi = kernel_abi(entry.get("fixed"))
             if abi is not None:
@@ -2961,6 +2970,8 @@ def ubuntu_minimums(
         entry = ubuntu_entry(spec["cve"], spec["package"], codename, fetch=fetch)
         if spec.get("relatedCves"):
             entry["relatedCves"] = list(spec["relatedCves"])
+        if spec.get("abi") and spec.get("allowUnfixed"):
+            unfixed_tracker_note(entry)
         if spec.get("abi"):
             abi = kernel_abi(entry.get("fixed"))
             if abi is not None:
@@ -4230,7 +4241,7 @@ def verify(doc: dict, existing: dict | None = None, dropped: set[str] = frozense
             # released fix must never regress.
             if entry.get("allowUnfixed") is True and not pwnescape:
                 state = entry.get("status")
-                if old_entry.get("fixed") and not entry.get("fixed"):
+                if old_entry.get("status") == "released" and old_entry.get("fixed") and not entry.get("fixed"):
                     problems.append(
                         f"{name}.{key}: released fix {old_entry.get('fixed')} for "
                         f"{entry.get('cve')} disappeared"
