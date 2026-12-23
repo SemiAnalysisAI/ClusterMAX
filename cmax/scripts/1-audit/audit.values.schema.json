@@ -106,6 +106,9 @@
         "hugepage_allocation": {
           "$ref": "#/definitions/hugepageCheck"
         },
+        "gpu_fabric": {
+          "$ref": "#/definitions/gpuFabricCheck"
+        },
         "securityVersions": {
           "$ref": "#/definitions/securityVersions"
         },
@@ -154,6 +157,82 @@
         "incomplete",
         "error"
       ]
+    },
+    "gpuFabricStatus": {
+      "enum": [
+        "pass",
+        "fail",
+        "warning",
+        "not_applicable",
+        "unknown"
+      ]
+    },
+    "gpuFabricCheck": {
+      "type": "object",
+      "required": [
+        "status",
+        "message",
+        "errors",
+        "hosts"
+      ],
+      "properties": {
+        "status": {
+          "$ref": "#/definitions/gpuFabricStatus"
+        },
+        "message": {
+          "type": "string"
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "coverageComplete": {
+          "type": "boolean"
+        },
+        "hosts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "status",
+              "message",
+              "gpus"
+            ],
+            "properties": {
+              "status": {
+                "$ref": "#/definitions/gpuFabricStatus"
+              },
+              "message": {
+                "type": "string"
+              },
+              "gpus": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "index",
+                    "state",
+                    "status"
+                  ],
+                  "properties": {
+                    "index": {
+                      "$ref": "#/definitions/count"
+                    },
+                    "state": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     },
     "hugepageCheck": {
       "type": "object",

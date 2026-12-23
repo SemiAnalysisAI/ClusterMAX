@@ -109,34 +109,83 @@ class AuditCommandTests(unittest.TestCase):
         self.checks = audit_review.load_checks(self.artifacts, RUNTIME_ROOT)
 
     def test_all_numbers_checks_and_show_uses_the_number(self) -> None:
-        listing, _ = audit_review.execute_command("all", self.artifacts, self.checks)
+        listing, _ = audit_review.execute_command("all", self.artifacts, self.checks, rules_root=RUNTIME_ROOT)
         self.assertIn("number  status", listing)
-        detail, _ = audit_review.execute_command("show 1", self.artifacts, self.checks)
+        detail, _ = audit_review.execute_command("show 1", self.artifacts, self.checks, rules_root=RUNTIME_ROOT)
         self.assertIn("status:", detail)
         self.assertIn("observed:", detail)
 
     def test_find_searches_check_keys(self) -> None:
         result, _ = audit_review.execute_command(
-            "find nvidiaContainerToolkit", self.artifacts, self.checks
+            "find nvidiaContainerToolkit", self.artifacts, self.checks, rules_root=RUNTIME_ROOT
         )
         self.assertIn("NVIDIA Container Toolkit", result)
 
     def test_raw_search_prints_matching_line_numbers(self) -> None:
         result, _ = audit_review.execute_command(
-            "raw runc", self.artifacts, self.checks
+            "raw runc", self.artifacts, self.checks, rules_root=RUNTIME_ROOT
         )
         self.assertEqual(result, "2: runc detail")
 
+    def test_diff_lists_status_changes_between_audits(self) -> None:
+        older = write_audit(Path(self.temp.name), "20260807-110000")
+        values = audit_values()
+        values["audit_data"]["containers"]["nvidiaContainerToolkit"] = True
+        del values["audit_data"]["securityVersions"]
+        (older / "audit.values.json").write_text(json.dumps(values))
+        older_artifacts = audit_review.resolve_source(older)
+        older_checks = audit_review.load_checks(older_artifacts, RUNTIME_ROOT)
+
+        def diff(artifacts, checks, other: Path) -> list[str]:
+            result, _ = audit_review.execute_command(
+                f"diff {other.as_posix()}", artifacts, checks, rules_root=RUNTIME_ROOT
+            )
+            return result.splitlines()
+
+        newer = diff(self.artifacts, self.checks, older)
+        self.assertEqual(
+            [line.split(None, 3)[1:] for line in newer[2:]],
+            [
+                ["absent", "pass", "Security Versions / NVIDIA Driver"],
+                ["pass", "fail", "Containers / NVIDIA Container Toolkit"],
+            ],
+        )
+        self.assertEqual(
+            diff(older_artifacts, older_checks, self.audit_dir)[-1].split(None, 2),
+            ["pass", "absent", "Security Versions / NVIDIA Driver"],
+        )
+        self.assertIn("No status changes", diff(self.artifacts, self.checks, self.audit_dir)[0])
+        for text, error in (("[]", "not a JSON object"), ('{"audit_data": []}', "not a ClusterMAX audit")):
+            (older / "audit.values.json").write_text(text)
+            with self.assertRaisesRegex(audit_review.AuditReviewError, error):
+                diff(self.artifacts, self.checks, older)
+
+    def test_diff_errors_fail_batch_and_keep_prompt(self) -> None:
+        missing = f"diff {Path(self.temp.name) / 'missing'}"
+        with self.assertRaisesRegex(audit_review.AuditReviewError, "does not exist"):
+            audit_review.run(self.artifacts, RUNTIME_ROOT, commands=[missing], output=io.StringIO())
+        output = io.StringIO()
+        rc = audit_review.run(
+            self.artifacts,
+            RUNTIME_ROOT,
+            interactive=True,
+            input_fn=mock.Mock(side_effect=[missing, "paths", EOFError]),
+            output=output,
+        )
+        self.assertEqual(rc, 0)
+        self.assertIn("does not exist", output.getvalue())
+        self.assertIn("values: ", output.getvalue())
+
     def test_summary_variants(self) -> None:
-        result, _ = audit_review.execute_command("summary", self.artifacts, self.checks)
+        result, _ = audit_review.execute_command("summary", self.artifacts, self.checks, rules_root=RUNTIME_ROOT)
         self.assertIn("run 'cmax audit review -vv'", result)
         self.assertNotIn("run 'cmax audit -vv'", result)
 
-        empty, _ = audit_review.execute_command("summary", self.artifacts, [])
+        empty, _ = audit_review.execute_command("summary", self.artifacts, [], rules_root=RUNTIME_ROOT)
         self.assertIn("No classifiable audit checks were found.", empty)
 
         raw_only = audit_review.AuditArtifacts(None, self.artifacts.raw)
-        missing, _ = audit_review.execute_command("summary", raw_only, [])
+        missing, _ = audit_review.execute_command("summary", raw_only, [], rules_root=RUNTIME_ROOT)
         self.assertEqual(missing, "Structured audit values are unavailable. Use 'raw'.")
 
     def test_scripted_commands_do_not_start_the_prompt(self) -> None:

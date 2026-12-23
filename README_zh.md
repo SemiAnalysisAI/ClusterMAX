@@ -106,7 +106,7 @@ tools/                       公开数据检查脚本
 | 选项 | 说明 |
 |---|---|
 | `-v`, `--verbose` | 提高报告详细程度（默认 `-v`，可重复至 `-vvv`）。 |
-| `--command COMMAND` | 执行 `summary`、`all`、`passes`、`show`、`find`、`raw` 或 `paths` 后退出，可重复指定。 |
+| `--command COMMAND` | 执行 `summary`、`all`、`passes`、`show`、`find`、`raw`、`diff PATH` 或 `paths` 后退出，可重复指定。 |
 | `--no-interactive` | 打印已保存的审计报告并退出，不进入交互式提示符。 |
 
 ## 安全审计版本表

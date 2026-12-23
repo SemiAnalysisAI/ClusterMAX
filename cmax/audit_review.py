@@ -128,6 +128,10 @@ def load_checks(artifacts: AuditArtifacts, rules_root: Path):
         raise AuditReviewError(
             f"could not read audit values from {artifacts.values}: {exc}"
         ) from exc
+    if not isinstance(values, dict):
+        raise AuditReviewError(f"audit values in {artifacts.values} are not a JSON object")
+    if not isinstance(values.get("audit_data"), dict):
+        raise AuditReviewError(f"{artifacts.values} is not a ClusterMAX audit")
     return audit_report.evaluate(values, rules_root)
 
 
@@ -152,6 +156,25 @@ def _show_check(check, number: int) -> str:
     )
 
 
+def _diff(checks, other: str, rules_root: Path) -> str:
+    before = resolve_source(Path(other))
+    if before.values is None:
+        raise AuditReviewError(f"structured audit values are unavailable in {before.source}")
+    old = {check.key: check for check in load_checks(before, rules_root)}
+    lines = []
+    for index, check in enumerate(checks):
+        previous = old.pop(check.key, None)
+        status = previous.status if previous else "absent"
+        if status != check.status:
+            lines.append(f"{index + 1:>6}  {status:<7}  {check.status:<7}  {check.title}")
+    lines.extend(
+        f"{'':>6}  {check.status:<7}  {'absent':<7}  {check.title}" for check in old.values()
+    )
+    if not lines:
+        return f"No status changes since {before.source}."
+    return "\n".join([f"Changes since {before.source}:", "number  before   now      check", *lines])
+
+
 HELP = """Audit review commands:
   summary              Show warnings, failures, and totals.
   all                  List every classified check with a number.
@@ -159,6 +182,7 @@ HELP = """Audit review commands:
   show <number|key>    Show one check and its observed value.
   find <text>          Find checks by title, key, or observed value.
   raw [text]           Show the raw log, or matching raw-log lines.
+  diff <path>          Show checks whose status changed since another audit.
   paths                Show the selected artifact paths.
   help                 Show these commands.
   quit                 Exit the audit review."""
@@ -170,6 +194,7 @@ def execute_command(
     checks,
     *,
     color: bool = False,
+    rules_root: Path,
 ) -> tuple[str, bool]:
     """Execute one review command and return its output and exit state."""
     try:
@@ -243,6 +268,12 @@ def execute_command(
             if query in line.lower()
         ]
         return "\n".join(lines) if lines else "No matching raw-log lines.", False
+    if name == "diff":
+        if not args:
+            raise AuditReviewError("usage: diff <path>")
+        if artifacts.values is None:
+            raise AuditReviewError("structured audit values are unavailable; use 'raw'")
+        return _diff(checks, " ".join(args), rules_root), False
     return f"unknown command: {name}. Use 'help'.", False
 
 
@@ -280,11 +311,11 @@ def run(
             file=output,
         )
         if verbosity >= 3:
-            raw_text, _ = execute_command("raw", artifacts, checks, color=color)
+            raw_text, _ = execute_command("raw", artifacts, checks, color=color, rules_root=rules_root)
             print(raw_text, file=output)
     for command in commands or []:
         rendered, should_exit = execute_command(
-            command, artifacts, checks, color=color
+            command, artifacts, checks, color=color, rules_root=rules_root
         )
         if rendered:
             print(rendered, file=output)
@@ -306,9 +337,13 @@ def run(
         except (EOFError, KeyboardInterrupt):
             print(file=output)
             return 0
-        rendered, should_exit = execute_command(
-            command, artifacts, checks, color=color
-        )
+        # Batch commands exit through the CLI on errors; the prompt keeps going.
+        try:
+            rendered, should_exit = execute_command(
+                command, artifacts, checks, color=color, rules_root=rules_root
+            )
+        except AuditReviewError as exc:
+            rendered, should_exit = str(exc), False
         if rendered:
             print(rendered, file=output)
         if should_exit:
