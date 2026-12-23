@@ -2600,11 +2600,10 @@ echo "NVME_DEVICES=${NVME_LIST}"
 
 if command -v findmnt >/dev/null 2>&1; then
     findmnt -t nfs,nfs4,lustre,gpfs,ceph,glusterfs,fuse.weka,fuse.lustre,fuse.ceph,fuse.beegfs,beegfs,wekafs,panfs \
-        -n -o TARGET,SOURCE,FSTYPE,OPTIONS 2>/dev/null | while read -r tgt src fst opts; do
+        -n -r -o TARGET,SOURCE,FSTYPE,OPTIONS 2>/dev/null | while read -r tgt src fst opts; do
         [ -z "$tgt" ] && continue
-        SAFE=$(echo "$tgt" | tr "/" "_" | sed "s/^_//")
-        read -r _ DF_SZ DF_US DF_AV _ < <(df -Ph "$tgt" 2>/dev/null | tail -1)
-        echo "SHARED_${SAFE}=${src}|${fst}|${DF_SZ}|${DF_US}|${DF_AV}|${opts}"
+        read -r _ DF_SZ DF_US DF_AV _ < <(df -Ph "$(printf "%b" "$tgt")" 2>/dev/null | tail -1)
+        echo "SHARED_MOUNT=${tgt}|${src}|${fst}|${DF_SZ}|${DF_US}|${DF_AV}|${opts}"
     done
 fi
 '
@@ -2651,6 +2650,7 @@ fi
             [[ "$key" =~ ^BLKDEV_ ]] || continue
             devname="${key#BLKDEV_}"
             IFS='|' read -r btype bsize bmp bfs btran <<< "$val"
+            printf -v bmp '%b' "$bmp"
             transport="${btran}"
             [[ -z "$transport" ]] && case "$devname" in nvme*) transport="nvme";; sd*) transport="sata";; vd*) transport="virtio";; *) transport="unknown";; esac
             classification="other"
@@ -2661,7 +2661,7 @@ fi
                 size_human=$(numfmt --to=iec --suffix=B "$bsize" 2>/dev/null || echo "$bsize")
             fi
             [[ "$N_BLKDEV_FIRST" == "true" ]] && N_BLKDEV_FIRST="false" || N_BLKDEV_JSON+=","
-            N_BLKDEV_JSON+="{\"name\":\"${devname}\",\"type\":\"${btype}\",\"size\":\"${size_human}\",\"sizeBytes\":${bsize:-0},\"transport\":\"${transport}\",\"mountpoint\":\"${bmp}\",\"fstype\":\"${bfs}\",\"classification\":\"${classification}\"}"
+            N_BLKDEV_JSON+=$(block_device_json "$devname" "$btype" "$size_human" "$bsize" "$transport" "$bmp" "$bfs" "$classification")
         done < <(echo "$CHECK_OUTPUT" | grep '^BLKDEV_')
         N_BLKDEV_JSON+="]"
 
@@ -2670,11 +2670,10 @@ fi
         N_SHARED_FIRST="true"
         while IFS='=' read -r key val; do
             [[ "$key" =~ ^SHARED_ ]] || continue
-            safe_target="${key#SHARED_}"
-            target=$(echo "$safe_target" | sed 's/^_*/\//;s/_/\//g')
-            IFS='|' read -r src fstype df_sz df_us df_av opts <<< "$val"
+            IFS='|' read -r target src fstype df_sz df_us df_av opts <<< "$val"
+            printf -v target '%b' "$target"; printf -v src '%b' "$src"; printf -v opts '%b' "$opts"
             [[ "$N_SHARED_FIRST" == "true" ]] && N_SHARED_FIRST="false" || N_SHARED_JSON+=","
-            N_SHARED_JSON+="{\"mountpoint\":\"${target}\",\"fstype\":\"${fstype}\",\"source\":\"${src}\",\"size\":\"${df_sz}\",\"used\":\"${df_us}\",\"available\":\"${df_av}\",\"options\":\"${opts}\"}"
+            N_SHARED_JSON+=$(shared_mount_json "$target" "$fstype" "$src" "$df_sz" "$df_us" "$df_av" "$opts")
         done < <(echo "$CHECK_OUTPUT" | grep '^SHARED_')
         N_SHARED_JSON+="]"
 

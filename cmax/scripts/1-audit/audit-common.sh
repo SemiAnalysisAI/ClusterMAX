@@ -910,6 +910,21 @@ sum_k8s_quantities() {
     printf '%s\n' "$total"
 }
 
+# Storage items carry host strings (mountpoints, mount options); jq escapes them.
+block_device_json() {
+    jq -cn --arg name "$1" --arg type "$2" --arg size "$3" --argjson sizeBytes "${4:-0}" \
+        --arg transport "$5" --arg mountpoint "$6" --arg fstype "$7" --arg classification "$8" \
+        '{name: $name, type: $type, size: $size, sizeBytes: $sizeBytes, transport: $transport,
+          mountpoint: $mountpoint, fstype: $fstype, classification: $classification}'
+}
+
+shared_mount_json() {
+    jq -cn --arg mountpoint "$1" --arg fstype "$2" --arg source "$3" --arg size "$4" \
+        --arg used "$5" --arg available "$6" --arg options "$7" \
+        '{mountpoint: $mountpoint, fstype: $fstype, source: $source, size: $size,
+          used: $used, available: $available, options: $options}'
+}
+
 classify_nic_fabric() {
     local ll="$1" rate_raw="$2" vendor="$3" roce_flag="$4"
     local gb gen

@@ -634,6 +634,45 @@ class CollectorSafetyTests(unittest.TestCase):
                     self.assertEqual(call[call.index("-p") + 1], "mixed")
                 self.assertEqual(run.stdout.strip(), "true" if fallback_rc == 0 else "unknown")
 
+    def test_storage_json_decodes_escaped_mount_strings(self) -> None:
+        # lsblk -P and findmnt -r hex-escape spaces, quotes and backslashes; the
+        # kernel quotes an SELinux context that contains a comma.
+        options = 'rw,context="system_u:object_r:nfs_t:s0:c1,c2"'
+        stubs = {
+            "lsblk": (
+                "printf '%s\\n' 'NAME=\"sdb\" TYPE=\"disk\" SIZE=\"1000\" "
+                "MOUNTPOINT=\"/mnt/my\\x20\\x22disk\\x22\" FSTYPE=\"ext4\" TRAN=\"sata\"'"
+            ),
+            "findmnt": f"""[[ " $* " == *" -r "* ]] && printf '%s\\n' '/mnt/nfs\\x20share srv:/ex\\x20port nfs4 {options}'""",
+            "df": "echo 'srv:/export 1G 0 1G 0% /mnt'",
+            "mountpoint": "exit 1",
+        }
+        host_check = bashtest.extract_block(
+            AUDIT_SCRIPTS / "host-check.sh", "# Block devices (WORKER_BLKDEV_", "# df for well-known shared paths"
+        )
+        k8s_check = bashtest.extract_block(self.K8S_SCRIPT, "STORAGE_CHECK_SCRIPT='", "\nfi\n'")
+        cases = [(script, scope, f'WORKER_CHECK_OUTPUT=$({{\n{host_check}}})\n', f'{scope}_BLKDEV_JSON="["',
+                  f'{scope}_SHARED_MOUNTS_JSON+="]"', f"{scope}_BLKDEV_JSON", f"{scope}_SHARED_MOUNTS_JSON")
+                 for script in (self.SLURM_SCRIPT, AUDIT_SCRIPTS / "cluster-audit-standalone.sh")
+                 for scope in ("WORKER", "HEAD")]
+        cases.append((self.K8S_SCRIPT, "NODE", k8s_check + 'CHECK_OUTPUT=$(bash <<< "$STORAGE_CHECK_SCRIPT")\n',
+                      'N_BLKDEV_JSON="["', 'N_SHARED_JSON+="]"', "N_BLKDEV_JSON", "N_SHARED_JSON"))
+        for script, scope, setup, start, end, devices_var, mounts_var in cases:
+            with self.subTest(collector=script.name, scope=scope):
+                run = bashtest.run_bash(
+                    f'source "{COMMON_PATH}"\n' + self.PRINT_STUBS + setup
+                    + bashtest.extract_block(script, start, end)
+                    + f'printf "%s\\n" "${devices_var}" "${mounts_var}"',
+                    stubs=stubs,
+                )
+                self.assertEqual(run.returncode, 0, run.stderr)
+                devices, mounts = (json.loads(line) for line in run.stdout.splitlines())
+                self.assertEqual(devices[0]["mountpoint"], '/mnt/my "disk"')
+                self.assertEqual(
+                    {k: mounts[0][k] for k in ("mountpoint", "source", "options")},
+                    {"mountpoint": "/mnt/nfs share", "source": "srv:/ex port", "options": options},
+                )
+
     def test_runtime_scope_fails_closed_without_findmnt(self) -> None:
         blocks = {
             "container": (
