@@ -65,7 +65,7 @@ def test_host_grade(monkeypatch, result, driver, status, message):
         return subprocess.CompletedProcess(argv, result[0], result[1], "")
 
     monkeypatch.setattr(fabric.subprocess, "run", run)
-    monkeypatch.setattr(fabric.os.path, "exists", lambda path: driver and path == "/dev/nvidiactl")
+    monkeypatch.setattr(fabric.os.path, "exists", lambda path: driver and path == "/proc/driver/nvidia")
     monkeypatch.setenv("SLURMD_NODENAME", "node-a")
     report = fabric.collect_host()
     assert (report["host"], report["status"]) == ("node-a", status)

@@ -104,8 +104,8 @@ def collect_host() -> dict:
     except (OSError, subprocess.TimeoutExpired) as exc:
         return {**host, "status": "unknown", "message": f"nvidia-smi -q failed: {exc}", "gpus": []}
     if proc is None or proc.returncode != 0:
-        # nvidia-smi can be installed without a loaded driver (exit 9).
-        if not any(os.path.exists(p) for p in ("/dev/nvidiactl", "/proc/driver/nvidia")):
+        # /dev/nvidiactl can outlive an unloaded module; nvidia-smi then exits 9.
+        if not os.path.exists("/proc/driver/nvidia"):
             return {**host, "status": "not_applicable", "message": "no NVIDIA driver on this node", "gpus": []}
         message = "nvidia-smi not found" if proc is None else f"nvidia-smi -q exited {proc.returncode}"
         return {**host, "status": "unknown", "message": f"{message}; fabric state unknown", "gpus": []}
