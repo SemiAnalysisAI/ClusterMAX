@@ -1127,6 +1127,9 @@ class ExtractorTest(unittest.TestCase):
         data["components"]["ubuntuNoble"]["packages"]["linuxOpenvswitchNestedActions"].update(status="needed", fixed="")
         with self.assertRaisesRegex(fr.MinimumRefreshError, "released fix 6.8.0-138.138"):
             fr.verify(data, old)
+        pending = copy.deepcopy(data)
+        pending["components"]["ubuntuNoble"]["packages"]["linuxOpenvswitchNestedActions"].update(status="pending", fixed="6.8.0-139.139")
+        fr.verify(data, pending)
 
     def test_ubuntu_noble_packages(self) -> None:
         osv_url = fr.ubuntu_osv_urls("CVE-2024-3446")[0]

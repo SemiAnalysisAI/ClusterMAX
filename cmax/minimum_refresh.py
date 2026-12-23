@@ -4241,7 +4241,7 @@ def verify(doc: dict, existing: dict | None = None, dropped: set[str] = frozense
             # released fix must never regress.
             if entry.get("allowUnfixed") is True and not pwnescape:
                 state = entry.get("status")
-                if old_entry.get("fixed") and not entry.get("fixed"):
+                if old_entry.get("status") == "released" and old_entry.get("fixed") and not entry.get("fixed"):
                     problems.append(
                         f"{name}.{key}: released fix {old_entry.get('fixed')} for "
                         f"{entry.get('cve')} disappeared"
