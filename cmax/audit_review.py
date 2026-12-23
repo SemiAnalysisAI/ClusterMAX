@@ -194,7 +194,7 @@ def execute_command(
     checks,
     *,
     color: bool = False,
-    rules_root: Path | None = None,
+    rules_root: Path,
 ) -> tuple[str, bool]:
     """Execute one review command and return its output and exit state."""
     try:
@@ -311,7 +311,7 @@ def run(
             file=output,
         )
         if verbosity >= 3:
-            raw_text, _ = execute_command("raw", artifacts, checks, color=color)
+            raw_text, _ = execute_command("raw", artifacts, checks, color=color, rules_root=rules_root)
             print(raw_text, file=output)
     for command in commands or []:
         rendered, should_exit = execute_command(

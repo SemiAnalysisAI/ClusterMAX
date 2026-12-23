@@ -109,21 +109,21 @@ class AuditCommandTests(unittest.TestCase):
         self.checks = audit_review.load_checks(self.artifacts, RUNTIME_ROOT)
 
     def test_all_numbers_checks_and_show_uses_the_number(self) -> None:
-        listing, _ = audit_review.execute_command("all", self.artifacts, self.checks)
+        listing, _ = audit_review.execute_command("all", self.artifacts, self.checks, rules_root=RUNTIME_ROOT)
         self.assertIn("number  status", listing)
-        detail, _ = audit_review.execute_command("show 1", self.artifacts, self.checks)
+        detail, _ = audit_review.execute_command("show 1", self.artifacts, self.checks, rules_root=RUNTIME_ROOT)
         self.assertIn("status:", detail)
         self.assertIn("observed:", detail)
 
     def test_find_searches_check_keys(self) -> None:
         result, _ = audit_review.execute_command(
-            "find nvidiaContainerToolkit", self.artifacts, self.checks
+            "find nvidiaContainerToolkit", self.artifacts, self.checks, rules_root=RUNTIME_ROOT
         )
         self.assertIn("NVIDIA Container Toolkit", result)
 
     def test_raw_search_prints_matching_line_numbers(self) -> None:
         result, _ = audit_review.execute_command(
-            "raw runc", self.artifacts, self.checks
+            "raw runc", self.artifacts, self.checks, rules_root=RUNTIME_ROOT
         )
         self.assertEqual(result, "2: runc detail")
 
@@ -177,15 +177,15 @@ class AuditCommandTests(unittest.TestCase):
         self.assertIn("values: ", output.getvalue())
 
     def test_summary_variants(self) -> None:
-        result, _ = audit_review.execute_command("summary", self.artifacts, self.checks)
+        result, _ = audit_review.execute_command("summary", self.artifacts, self.checks, rules_root=RUNTIME_ROOT)
         self.assertIn("run 'cmax audit review -vv'", result)
         self.assertNotIn("run 'cmax audit -vv'", result)
 
-        empty, _ = audit_review.execute_command("summary", self.artifacts, [])
+        empty, _ = audit_review.execute_command("summary", self.artifacts, [], rules_root=RUNTIME_ROOT)
         self.assertIn("No classifiable audit checks were found.", empty)
 
         raw_only = audit_review.AuditArtifacts(None, self.artifacts.raw)
-        missing, _ = audit_review.execute_command("summary", raw_only, [])
+        missing, _ = audit_review.execute_command("summary", raw_only, [], rules_root=RUNTIME_ROOT)
         self.assertEqual(missing, "Structured audit values are unavailable. Use 'raw'.")
 
     def test_scripted_commands_do_not_start_the_prompt(self) -> None:
