@@ -3449,7 +3449,9 @@ fi
 
 AUDIT_TYPE="slurm"
 JSON_OUTPUT=$(build_audit_json)
-merge_security_fleet slurm "$WORKER_CHECK_OUTPUT"
+if jq -e . >/dev/null 2>&1 <<< "$JSON_OUTPUT"; then
+    merge_security_fleet slurm "$WORKER_CHECK_OUTPUT"
+fi
 
 if [[ "$JSON_ONLY" == "true" ]]; then
     echo "$JSON_OUTPUT" | jq .
