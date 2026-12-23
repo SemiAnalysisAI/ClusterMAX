@@ -2570,7 +2570,7 @@ if command -v findmnt &>/dev/null; then
         [[ -z "$target" ]] && continue
         unhex target "$target"; unhex source "$source"; unhex opts "$opts"
         SHARED_FS+=("${target}:${fstype}")
-        read -r _ df_size df_used df_avail _ < <(df -Ph "$target" 2>/dev/null | tail -1)
+        read -r df_size df_used df_avail < <(df_sizes "$target")
         print_info "${target}: ${fstype} (${df_size})"
         print_detail "Source: ${source}"
         [[ "$HEAD_SMNT_FIRST" == "true" ]] && HEAD_SMNT_FIRST="false" || HEAD_SHARED_MOUNTS_JSON+=","
