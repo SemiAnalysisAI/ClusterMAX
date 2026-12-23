@@ -913,8 +913,8 @@ sum_k8s_quantities() {
 # lsblk/findmnt escape bytes as \xHH but leave other backslashes literal; decode only \xHH.
 unhex() { local b=\\ s; s=${2//"$b"/"$b$b"}; printf -v "$1" '%b' "${s//"$b$b"x/"$b"x}"; }
 
-# df -P size, used and avail; the filesystem column may contain spaces.
-df_sizes() { [[ $(df -Ph "$1" 2>/dev/null | tail -1) =~ \ ([^ ]+)\ +([^ ]+)\ +([^ ]+)\ +[0-9]+%\  ]] && echo "${BASH_REMATCH[@]:1:3}"; }
+# df -P size, used and avail ("-" when unknown); the filesystem column may contain spaces.
+df_sizes() { [[ $(df -Ph "$1" 2>/dev/null | tail -1) =~ \ ([0-9][^ ]*|-)\ +([0-9][^ ]*|-)\ +([0-9][^ ]*|-)\ +([0-9]+%|-)\  ]] && echo "${BASH_REMATCH[@]:1:3}"; }
 
 # Storage items carry host strings (mountpoints, mount options); jq escapes them.
 block_device_json() {

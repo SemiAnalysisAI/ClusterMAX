@@ -678,6 +678,10 @@ class CollectorSafetyTests(unittest.TestCase):
                 if scope != "WORKER":
                     self.assertEqual([mounts[0][k] for k in ("size", "used", "available")], ["1G", "0", "2G"])
                     self.assertIn(["-Ph", r"/mnt/nfs share|1\nb\x20"], run.calls("df"))
+        unknown = bashtest.run_bash(
+            f'source "{COMMON_PATH}"\ndf_sizes /mnt', stubs={"df": "echo 'srv:/ex port - - - - /mnt'"}
+        )
+        self.assertEqual(unknown.stdout, "- - -\n")
 
     def test_audit_json_is_published_only_as_one_object(self) -> None:
         good = '{"a": 1}'
