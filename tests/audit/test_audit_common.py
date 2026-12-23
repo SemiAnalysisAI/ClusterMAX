@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -635,6 +637,84 @@ class CollectorSafetyTests(unittest.TestCase):
                     self.assertEqual(call[call.index("-p") + 1], "mixed")
                 self.assertEqual(run.stdout.strip(), "true" if fallback_rc == 0 else "unknown")
 
+    def test_storage_json_decodes_escaped_mount_strings(self) -> None:
+        # lsblk -P and findmnt -r hex-escape spaces, quotes and a backslash before x, but not "|" or
+        # other backslashes; the kernel quotes an SELinux context that contains a comma.
+        options = 'rw,context="system_u:object_r:nfs_t:s0:c1,c2"'
+        stubs = {
+            "lsblk": (
+                "printf '%s\\n' 'NAME=\"sdb\" TYPE=\"disk\" SIZE=\"1000\" "
+                "MOUNTPOINT=\"/mnt/my\\x20\\x22disk\\x22|1\" FSTYPE=\"ext4\" TRAN=\"sata\"'"
+            ),
+            "findmnt": f"""[[ " $* " == *" -r "* ]] && printf '%s\\n' '/mnt/nfs\\x20share|1\\nb\\x5cx20 srv:/ex\\x20port|1 nfs4 {options}'""",
+            "df": "printf '%s\\n' ' Size  Used Avail' '1G 0 2G'",
+            "mountpoint": "exit 1",
+        }
+        host_check = bashtest.extract_block(
+            AUDIT_SCRIPTS / "host-check.sh", "# Block devices (WORKER_BLKDEV_", "# df for well-known shared paths"
+        )
+        k8s_check = bashtest.extract_block(self.K8S_SCRIPT, "STORAGE_CHECK_SCRIPT='", "\nfi\n'")
+        cases = [(script, scope, f'WORKER_CHECK_OUTPUT=$({{\n{host_check}}})\n', f'{scope}_BLKDEV_JSON="["',
+                  f'{scope}_SHARED_MOUNTS_JSON+="]"', f"{scope}_BLKDEV_JSON", f"{scope}_SHARED_MOUNTS_JSON")
+                 for script in (self.SLURM_SCRIPT, AUDIT_SCRIPTS / "cluster-audit-standalone.sh")
+                 for scope in ("WORKER", "HEAD")]
+        cases.append((self.K8S_SCRIPT, "NODE", k8s_check + 'CHECK_OUTPUT=$(bash <<< "$STORAGE_CHECK_SCRIPT")\n',
+                      'N_BLKDEV_JSON="["', 'N_SHARED_JSON+="]"', "N_BLKDEV_JSON", "N_SHARED_JSON"))
+        for script, scope, setup, start, end, devices_var, mounts_var in cases:
+            with self.subTest(collector=script.name, scope=scope):
+                run = bashtest.run_bash(
+                    f'source "{COMMON_PATH}"\n' + self.PRINT_STUBS + setup
+                    + bashtest.extract_block(script, start, end)
+                    + f'printf "%s\\n" "${devices_var}" "${mounts_var}"',
+                    stubs=stubs,
+                )
+                self.assertEqual(run.returncode, 0, run.stderr)
+                devices, mounts = (json.loads(line) for line in run.stdout.splitlines())
+                self.assertEqual(devices[0]["mountpoint"], '/mnt/my "disk"|1')
+                self.assertEqual(
+                    {k: mounts[0][k] for k in ("mountpoint", "source", "fstype", "options")},
+                    {"mountpoint": r"/mnt/nfs share|1\nb\x20", "source": "srv:/ex port|1", "fstype": "nfs4",
+                     "options": options},
+                )
+                if scope != "WORKER":
+                    self.assertEqual([mounts[0][k] for k in ("size", "used", "available")], ["1G", "0", "2G"])
+                    self.assertIn(["-h", "--output=size,used,avail", r"/mnt/nfs share|1\nb\x20"], run.calls("df"))
+
+    def test_audit_json_is_published_only_as_one_object(self) -> None:
+        good = '{"a": 1}'
+        cases = [  # built, merged, expected output or None for exit 5 with the built text kept
+            (good, '{"a": 1, "b": 2}', {"a": 1, "b": 2}),
+            ("", "", None),
+            ("{", "", None),
+            ("{}{}", "", None),
+            ("[]", "", None),
+            (good, "", None),
+        ]
+        for script in (self.SLURM_SCRIPT, AUDIT_SCRIPTS / "cluster-audit-standalone.sh", self.K8S_SCRIPT):
+            block = bashtest.extract_block(script, "PREMERGE_JSON=$JSON_OUTPUT", "JSON saved:")
+            for (built, merged, expected), json_only in itertools.product(cases, ("true", "false")):
+                with self.subTest(collector=script.name, built=built, merged=merged, json_only=json_only):
+                    with tempfile.TemporaryDirectory() as tmp:
+                        run = bashtest.run_bash(
+                            f'source "{COMMON_PATH}"\n' + self.PRINT_STUBS
+                            + f"JSON_OUTPUT={shlex.quote(built)}\n"
+                            + f"merge_security_fleet() {{ JSON_OUTPUT={shlex.quote(merged)}; }}\n"
+                            + f"JSON_ONLY={json_only} OUTPUT_DIR={tmp} AUDIT_TIMESTAMP_FILE=t AUDIT_CLUSTER_NAME=c\n"
+                            + block + "fi\n",
+                            env={"TMPDIR": tmp},
+                        )
+                        saved = Path(tmp, "t_c.json")
+                        raw = list(Path(tmp).glob("clustermax-audit-invalid.*"))
+                        if expected is None:
+                            self.assertEqual(run.returncode, 5, run.stderr)
+                            self.assertEqual((run.stdout.strip(), saved.exists()), ("", False))
+                            self.assertEqual([p.read_text() for p in raw], [built + "\n"])
+                        else:
+                            self.assertEqual(run.returncode, 0, run.stderr)
+                            self.assertEqual(raw, [])
+                            out = run.stdout if json_only == "true" else saved.read_text()
+                            self.assertEqual(json.loads(out), expected)
+
     def test_runtime_scope_fails_closed_without_findmnt(self) -> None:
         blocks = {
             "container": (
@@ -1165,6 +1245,24 @@ class ContainerWorkerCheckTests(unittest.TestCase):
                     self.assertEqual(run.returncode, 0, run.stderr)
                     facts = dict(line.split("=", 1) for line in run.stdout.splitlines() if "=" in line)
                     self.assertEqual(facts["WORKER_CONTAINER_SECURITY_NCT_VERSION"], expected)
+
+    def test_enroot_import_probe_writes_to_a_new_path(self) -> None:
+        check = COMMON_PATH.parent / "container-check.sh"
+        # Enroot refuses to overwrite an existing output file.
+        enroot = (
+            '[[ "$1" == version ]] && { echo 4.2.1; exit 0; }\n'
+            '[[ -e "$3" ]] && { echo "[ERROR] File already exists: $3" >&2; exit 1; }\n'
+            ': > "$3"\n'
+        )
+        run = bashtest.run_bash(
+            f'bash "{check}"',
+            stubs={"enroot": enroot, "find": "exit 0", "hostname": "echo worker"},
+            env={"CLUSTERMAX_CONTAINER_RUNTIME_SCOPE": "host"},
+        )
+
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("WORKER_CONTAINER_ENROOT_IMPORT=pass", run.stdout)
+        self.assertFalse(Path(run.calls("enroot")[1][2]).parent.exists())
 
     def test_nerdctl_docker_compatibility_link_is_not_docker_engine(self) -> None:
         check = COMMON_PATH.parent / "container-check.sh"
