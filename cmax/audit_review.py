@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, TextIO
 
-from cmax import audit_report, runtime_paths
+from cmax import audit_report
 
 
 class AuditReviewError(RuntimeError):
@@ -130,6 +130,8 @@ def load_checks(artifacts: AuditArtifacts, rules_root: Path):
         ) from exc
     if not isinstance(values, dict):
         raise AuditReviewError(f"audit values in {artifacts.values} are not a JSON object")
+    if not isinstance(values.get("audit_data"), dict):
+        raise AuditReviewError(f"{artifacts.values} is not a ClusterMAX audit")
     return audit_report.evaluate(values, rules_root)
 
 
@@ -155,16 +157,10 @@ def _show_check(check, number: int) -> str:
 
 
 def _diff(checks, other: str, rules_root: Path) -> str:
-    try:
-        before = resolve_source(Path(other))
-    except AuditReviewError as exc:
-        return str(exc)
+    before = resolve_source(Path(other))
     if before.values is None:
-        return f"Structured audit values are unavailable in {before.source}."
-    try:
-        old = {check.key: check for check in load_checks(before, rules_root)}
-    except AuditReviewError as exc:
-        return str(exc)
+        raise AuditReviewError(f"structured audit values are unavailable in {before.source}")
+    old = {check.key: check for check in load_checks(before, rules_root)}
     lines = []
     for index, check in enumerate(checks):
         previous = old.pop(check.key, None)
@@ -274,11 +270,10 @@ def execute_command(
         return "\n".join(lines) if lines else "No matching raw-log lines.", False
     if name == "diff":
         if not args:
-            return "usage: diff <path>", False
+            raise AuditReviewError("usage: diff <path>")
         if artifacts.values is None:
-            return "Structured audit values are unavailable. Use 'raw'.", False
-        root = rules_root or runtime_paths.package_runtime_root()
-        return _diff(checks, " ".join(args), root), False
+            raise AuditReviewError("structured audit values are unavailable; use 'raw'")
+        return _diff(checks, " ".join(args), rules_root), False
     return f"unknown command: {name}. Use 'help'.", False
 
 
@@ -342,9 +337,13 @@ def run(
         except (EOFError, KeyboardInterrupt):
             print(file=output)
             return 0
-        rendered, should_exit = execute_command(
-            command, artifacts, checks, color=color, rules_root=rules_root
-        )
+        # Batch commands exit through the CLI on errors; the prompt keeps going.
+        try:
+            rendered, should_exit = execute_command(
+                command, artifacts, checks, color=color, rules_root=rules_root
+            )
+        except AuditReviewError as exc:
+            rendered, should_exit = str(exc), False
         if rendered:
             print(rendered, file=output)
         if should_exit:

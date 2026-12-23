@@ -155,9 +155,26 @@ class AuditCommandTests(unittest.TestCase):
             ["pass", "absent", "Security Versions / NVIDIA Driver"],
         )
         self.assertIn("No status changes", diff(self.artifacts, self.checks, self.audit_dir)[0])
-        self.assertIn("does not exist", diff(self.artifacts, self.checks, older / "missing")[0])
-        (older / "audit.values.json").write_text("[]")
-        self.assertIn("not a JSON object", diff(self.artifacts, self.checks, older)[0])
+        for text, error in (("[]", "not a JSON object"), ('{"audit_data": []}', "not a ClusterMAX audit")):
+            (older / "audit.values.json").write_text(text)
+            with self.assertRaisesRegex(audit_review.AuditReviewError, error):
+                diff(self.artifacts, self.checks, older)
+
+    def test_diff_errors_fail_batch_and_keep_prompt(self) -> None:
+        missing = f"diff {Path(self.temp.name) / 'missing'}"
+        with self.assertRaisesRegex(audit_review.AuditReviewError, "does not exist"):
+            audit_review.run(self.artifacts, RUNTIME_ROOT, commands=[missing], output=io.StringIO())
+        output = io.StringIO()
+        rc = audit_review.run(
+            self.artifacts,
+            RUNTIME_ROOT,
+            interactive=True,
+            input_fn=mock.Mock(side_effect=[missing, "paths", EOFError]),
+            output=output,
+        )
+        self.assertEqual(rc, 0)
+        self.assertIn("does not exist", output.getvalue())
+        self.assertIn("values: ", output.getvalue())
 
     def test_summary_variants(self) -> None:
         result, _ = audit_review.execute_command("summary", self.artifacts, self.checks)
