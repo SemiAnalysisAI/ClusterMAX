@@ -273,15 +273,6 @@
       ]
     },
     {
-      "id": "security-kubernetes-nodes-proxy",
-      "label": "Kubernetes nodes/proxy GET permission",
-      "category": "Security",
-      "coverage": "audit",
-      "harnesses": [
-        "k8s"
-      ]
-    },
-    {
       "id": "security-ingress-nginx-cve-2025-1974",
       "label": "ingress-nginx CVE-2025-1974",
       "category": "Security",

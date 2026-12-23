@@ -46,7 +46,6 @@ AUDIT_CATEGORIES = (
         keys=frozenset(
             {
                 "bmc-ipmi",
-                "kubernetes-nodes-proxy",
                 "ingress-nginx-cve-2025-1974",
                 "nvlink-boundary",
                 "observability-isolation",

@@ -686,6 +686,19 @@ class ExtractorTest(unittest.TestCase):
             self.assertIs(sctp["allowUnfixed"], True)
         fr.verify(data, data)
 
+        real = fr.ubuntu_entry
+
+        def pending(cve, package, codename, fetch=None):
+            entry = real(cve, package, codename, fetch=fetch)
+            if (cve, codename) == ("CVE-2026-64378", "jammy"):
+                entry.update(status="pending", fixed="5.15.0-217.227i1", fixAvailability={"status": "unconfirmed"})
+            return entry
+
+        with mock.patch.object(fr, "ubuntu_entry", side_effect=pending):
+            cgroup = fr.build_minimums(generated=GENERATED, existing={}, fetch=self.stub)["components"]["ubuntuJammy"]["packages"]["linuxCgroupWriteback"]
+        self.assertEqual((cgroup["status"], cgroup["fixed"], cgroup["trackerNote"]), ("pending", "", "5.15.0-217.227i1"))
+        self.assertFalse({"abi", "fixAvailability"} & set(cgroup))
+
     def test_sctp_sendall_publishes_one_row_per_kernel_source_package(self) -> None:
         spec = fr.UBUNTU_ALL_KERNEL_CVE_PACKAGES[0]
         self.assertEqual(spec["key"], "linuxSctpSendall")
@@ -1114,6 +1127,9 @@ class ExtractorTest(unittest.TestCase):
         data["components"]["ubuntuNoble"]["packages"]["linuxOpenvswitchNestedActions"].update(status="needed", fixed="")
         with self.assertRaisesRegex(fr.MinimumRefreshError, "released fix 6.8.0-138.138"):
             fr.verify(data, old)
+        pending = copy.deepcopy(data)
+        pending["components"]["ubuntuNoble"]["packages"]["linuxOpenvswitchNestedActions"].update(status="pending", fixed="6.8.0-139.139")
+        fr.verify(data, pending)
 
     def test_ubuntu_noble_packages(self) -> None:
         osv_url = fr.ubuntu_osv_urls("CVE-2024-3446")[0]
@@ -1328,6 +1344,26 @@ class LinuxKernelCveTest(unittest.TestCase):
         existing["components"][self.SPEC["key"]]["branches"]["6.12"] = "6.12.119"
         with self.assertRaisesRegex(fr.MinimumRefreshError, "linuxKvmSvm.6.12"):
             fr.build_minimums(generated=GENERATED, existing=existing, fetch=StubFetcher())
+
+    def test_restated_later_fix_keeps_the_earlier_confirmed_one(self) -> None:
+        existing = baseline()
+        earlier = existing["components"][self.SPEC["key"]]["mainline"]
+        stub = StubFetcher()
+        for product in stub.json_by_url[self.RECORD]["containers"]["cna"]["affected"]:
+            for entry in product["versions"]:
+                if entry.get("versionType") == "original_commit_for_fix":
+                    entry["version"] = earlier.split("-rc")[0]
+        doc = fr.build_minimums(generated=GENERATED, existing=existing, fetch=stub)
+        self.assertEqual(doc["components"][self.SPEC["key"]]["mainline"], earlier)
+
+        confirmed = {"status": "confirmed", "available": "2026-11-10T09:09:50Z", "id": "USN-1-1"}
+        prior = {"cve": "CVE-1", "status": "released", "fixed": "6.8.0-10.10", "abi": 10, "fixAvailability": confirmed}
+        for availability, expected in (({"status": "unconfirmed"}, "6.8.0-10.10"), (confirmed, "6.8.0-11.11")):
+            with self.subTest(availability=availability["status"]):
+                package = {**prior, "fixed": "6.8.0-11.11", "abi": 11, "fixAvailability": availability}
+                doc = {"components": {"u": {"kind": "distroPackages", "packages": {"k": package}}}}
+                fr.keep_earlier_fixes(doc, {"components": {"u": {"packages": {"k": prior}}}})
+                self.assertEqual(package["fixed"], expected)
 
 
 class DockerMinimumTest(unittest.TestCase):

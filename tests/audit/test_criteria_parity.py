@@ -52,7 +52,6 @@ class CriteriaParityTests(unittest.TestCase):
             "vmscape",
             "observability-isolation",
             "bmc-ipmi",
-            "kubernetes-nodes-proxy",
             "ingress-nginx-cve-2025-1974",
             "nvlink-boundary",
             "pcie-passthrough",

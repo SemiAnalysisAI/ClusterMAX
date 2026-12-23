@@ -85,6 +85,12 @@ tools/                       公开数据检查脚本
 | `--no-fetch-minimums` | 启动时不拉取线上最低版本表，改用本地缓存或内置版本表评分。 |
 | `-v`, `--verbose` | 提高报告详细程度（默认 `-v`，可重复至 `-vvv`）。 |
 
+### NVIDIA GPU 诊断
+
+当工作节点的搜索路径中有 `dcgmi` 时，Slurm 和独立主机审计会运行 `dcgmi diag -r 1`，超时时间为 60 秒。
+将 `AUDIT_DCGM_DIAG_R2` 设为 `true` 或 `1` 还会运行 `dcgmi diag -r 2`，超时时间为 15 分钟。
+启用二级诊断后，Slurm 为工作节点上的作业步申请的时间从 5 分钟增至 20 分钟。现有作业分配须有足够的剩余时间。
+
 ### `cmax audit security` 附加选项
 
 | 选项 | 说明 |
@@ -171,7 +177,6 @@ audit_profile:
   - vmscape
   - observability-isolation
   - bmc-ipmi
-  - kubernetes-nodes-proxy
   - ingress-nginx-cve-2025-1974
   - ufm-profile
   - pcie-passthrough

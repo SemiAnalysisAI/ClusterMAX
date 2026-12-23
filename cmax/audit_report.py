@@ -31,7 +31,6 @@ _SECURITY_EXTENSION_IDS = frozenset(
         "ufm-profile",
         "pcie-passthrough",
         "nvlink-boundary",
-        "kubernetes-nodes-proxy",
         "ingress-nginx-cve-2025-1974",
         "observability-isolation",
         "qemu-virtio-serial",
@@ -49,7 +48,6 @@ _SECURITY_EXTENSION_IDS = frozenset(
 )
 _SECURITY_EXTENSION_HARNESSES = {
     "ufm-profile": frozenset({"slurm", "k8s"}),
-    "kubernetes-nodes-proxy": frozenset({"k8s"}),
     "ingress-nginx-cve-2025-1974": frozenset({"k8s"}),
 }
 
@@ -533,10 +531,6 @@ _REPRODUCTION_COMMANDS = {
         "on the physical host: inspect `find /sys/kernel/iommu_groups -type l` "
         "and `lspci -vv`; then verify reset isolation and VRAM clearing with "
         "provider host evidence"
-    ),
-    "kubernetes-nodes-proxy": (
-        "with the selected Kubernetes context: review ClusterRoles and "
-        "ClusterRoleBindings that grant `get` on the core `nodes/proxy` resource"
     ),
     "ingress-nginx-cve-2025-1974": (
         "with the selected Kubernetes context: `kubectl get pods --all-namespaces -o json`; "

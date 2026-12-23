@@ -38,8 +38,24 @@ def node(name: str, model: str | None, gpus: int, cpu: str, memory: str) -> dict
 
 class GpuProfileTests(unittest.TestCase):
     def test_uses_shared_kubernetes_memory_quantity_parser(self) -> None:
-        self.assertEqual(gpu_profiles.kubernetes_memory_gib("1024Mi"), 1.0)
-        self.assertEqual(gpu_profiles.kubernetes_memory_gib("2Ti"), 2048.0)
+        cases = [
+            ("1024Mi", 1.0),
+            ("2Ti", 2048.0),
+            ("1Pi", 1024.0**2),
+            ("1Ei", 1024.0**3),
+            ("16G", 16e9 / 1024**3),
+            ("16e9", 16e9 / 1024**3),
+            ("1E", 1e18 / 1024**3),
+            ("2147483648000m", 2.0),
+            ("8gi", 8.0),
+            ("16g", 0.0),
+            ("1e400", 0.0),
+            ("9" * 400, 0.0),
+            ("abc", 0.0),
+        ]
+        for quantity, expected in cases:
+            with self.subTest(quantity=quantity):
+                self.assertEqual(gpu_profiles.kubernetes_memory_gib(quantity), expected)
 
     def test_selects_profile_with_most_installed_gpus(self) -> None:
         nodes = [

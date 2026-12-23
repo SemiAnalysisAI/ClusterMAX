@@ -3,3 +3,5 @@ pytest-xdist
 prompt-toolkit
 pyyaml
 jsonschema
+# referencing needs it below Python 3.13; listed so Dependabot keeps it.
+typing-extensions
