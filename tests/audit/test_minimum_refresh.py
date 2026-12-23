@@ -686,6 +686,19 @@ class ExtractorTest(unittest.TestCase):
             self.assertIs(sctp["allowUnfixed"], True)
         fr.verify(data, data)
 
+        real = fr.ubuntu_entry
+
+        def pending(cve, package, codename, fetch=None):
+            entry = real(cve, package, codename, fetch=fetch)
+            if (cve, codename) == ("CVE-2026-64378", "jammy"):
+                entry.update(status="pending", fixed="5.15.0-217.227i1", fixAvailability={"status": "unconfirmed"})
+            return entry
+
+        with mock.patch.object(fr, "ubuntu_entry", side_effect=pending):
+            cgroup = fr.build_minimums(generated=GENERATED, existing={}, fetch=self.stub)["components"]["ubuntuJammy"]["packages"]["linuxCgroupWriteback"]
+        self.assertEqual((cgroup["status"], cgroup["fixed"], cgroup["trackerNote"]), ("pending", "", "5.15.0-217.227i1"))
+        self.assertFalse({"abi", "fixAvailability"} & set(cgroup))
+
     def test_sctp_sendall_publishes_one_row_per_kernel_source_package(self) -> None:
         spec = fr.UBUNTU_ALL_KERNEL_CVE_PACKAGES[0]
         self.assertEqual(spec["key"], "linuxSctpSendall")
