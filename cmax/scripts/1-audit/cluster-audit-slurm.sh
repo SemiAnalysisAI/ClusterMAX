@@ -515,6 +515,7 @@ while IFS='=' read -r key val; do
     [[ "$key" =~ ^WORKER_BLKDEV_ ]] || continue
     devname="${key#WORKER_BLKDEV_}"
     IFS='|' read -r btype bsize bmp bfs btran <<< "$val"
+    unhex bmp "$bmp"
     # Classify
     classification="other"
     case "$devname" in
@@ -533,7 +534,7 @@ while IFS='=' read -r key val; do
         size_human="${bsize}"
     fi
     [[ "$WORKER_BLKDEV_FIRST" == "true" ]] && WORKER_BLKDEV_FIRST="false" || WORKER_BLKDEV_JSON+=","
-    WORKER_BLKDEV_JSON+="{\"name\":\"${devname}\",\"type\":\"${btype}\",\"size\":\"${size_human}\",\"sizeBytes\":${bsize:-0},\"transport\":\"${transport}\",\"mountpoint\":\"${bmp}\",\"fstype\":\"${bfs}\",\"classification\":\"${classification}\"}"
+    WORKER_BLKDEV_JSON+=$(block_device_json "$devname" "$btype" "$size_human" "$bsize" "$transport" "$bmp" "$bfs" "$classification")
 done < <(echo "$WORKER_CHECK_OUTPUT" | grep '^WORKER_BLKDEV_' 2>/dev/null || true)
 WORKER_BLKDEV_JSON+="]"
 
@@ -544,6 +545,7 @@ while IFS='=' read -r key val; do
     [[ "$key" =~ ^WORKER_SHAREDMNT_ ]] || continue
     safe_target="${key#WORKER_SHAREDMNT_}"
     IFS='|' read -r target src fstype opts <<< "$val"
+    unhex target "$target"; unhex src "$src"; unhex opts "$opts"
     # Look for matching df data
     df_size="" df_used="" df_avail=""
     df_key="WORKER_MNTDF_${safe_target}"
@@ -555,7 +557,7 @@ while IFS='=' read -r key val; do
         IFS='|' read -r _dfs df_size df_used df_avail <<< "$df_val"
     fi
     [[ "$WORKER_SMNT_FIRST" == "true" ]] && WORKER_SMNT_FIRST="false" || WORKER_SHARED_MOUNTS_JSON+=","
-    WORKER_SHARED_MOUNTS_JSON+="{\"mountpoint\":\"${target}\",\"fstype\":\"${fstype}\",\"source\":\"${src}\",\"size\":\"${df_size}\",\"used\":\"${df_used}\",\"available\":\"${df_avail}\",\"options\":\"${opts}\"}"
+    WORKER_SHARED_MOUNTS_JSON+=$(shared_mount_json "$target" "$fstype" "$src" "$df_size" "$df_used" "$df_avail" "$opts")
 done < <(echo "$WORKER_CHECK_OUTPUT" | grep '^WORKER_SHAREDMNT_' 2>/dev/null || true)
 # Also add any MNTDF entries that were not captured by findmnt (well-known paths)
 while IFS='=' read -r key val; do
@@ -571,7 +573,7 @@ while IFS='=' read -r key val; do
         *) continue ;;
     esac
     [[ "$WORKER_SMNT_FIRST" == "true" ]] && WORKER_SMNT_FIRST="false" || WORKER_SHARED_MOUNTS_JSON+=","
-    WORKER_SHARED_MOUNTS_JSON+="{\"mountpoint\":\"${target}\",\"fstype\":\"${fstype}\",\"source\":\"\",\"size\":\"${df_size}\",\"used\":\"${df_used}\",\"available\":\"${df_avail}\",\"options\":\"\"}"
+    WORKER_SHARED_MOUNTS_JSON+=$(shared_mount_json "$target" "$fstype" "" "$df_size" "$df_used" "$df_avail" "")
 done < <(echo "$WORKER_CHECK_OUTPUT" | grep '^WORKER_MNTDF_' 2>/dev/null || true)
 WORKER_SHARED_MOUNTS_JSON+="]"
 
@@ -2518,6 +2520,7 @@ if command -v lsblk &>/dev/null; then
         NAME="" TYPE="" SIZE="" MOUNTPOINT="" FSTYPE="" TRAN=""
         eval "$line" 2>/dev/null || continue
         [[ -z "$NAME" ]] && continue
+        unhex MOUNTPOINT "$MOUNTPOINT"
 
         transport="${TRAN}"
         [[ -z "$transport" ]] && case "$NAME" in nvme*) transport="nvme";; sd*) transport="sata";; vd*) transport="virtio";; *) transport="unknown";; esac
@@ -2535,7 +2538,7 @@ if command -v lsblk &>/dev/null; then
         [[ -n "$MOUNTPOINT" ]] && print_detail "Mounted at: ${MOUNTPOINT} (${FSTYPE})"
 
         [[ "$HEAD_BLKDEV_FIRST" == "true" ]] && HEAD_BLKDEV_FIRST="false" || HEAD_BLKDEV_JSON+=","
-        HEAD_BLKDEV_JSON+="{\"name\":\"${NAME}\",\"type\":\"${TYPE}\",\"size\":\"${size_human}\",\"sizeBytes\":${SIZE:-0},\"transport\":\"${transport}\",\"mountpoint\":\"${MOUNTPOINT}\",\"fstype\":\"${FSTYPE}\",\"classification\":\"${classification}\"}"
+        HEAD_BLKDEV_JSON+=$(block_device_json "$NAME" "$TYPE" "$size_human" "$SIZE" "$transport" "$MOUNTPOINT" "$FSTYPE" "$classification")
 
         if [[ "$NAME" == nvme* ]]; then
             HEAD_NVME_COUNT=$(( HEAD_NVME_COUNT + 1 ))
@@ -2565,14 +2568,15 @@ HEAD_SMNT_FIRST="true"
 if command -v findmnt &>/dev/null; then
     while read -r target source fstype opts; do
         [[ -z "$target" ]] && continue
+        unhex target "$target"; unhex source "$source"; unhex opts "$opts"
         SHARED_FS+=("${target}:${fstype}")
         read -r _ df_size df_used df_avail _ < <(df -Ph "$target" 2>/dev/null | tail -1)
         print_info "${target}: ${fstype} (${df_size})"
         print_detail "Source: ${source}"
         [[ "$HEAD_SMNT_FIRST" == "true" ]] && HEAD_SMNT_FIRST="false" || HEAD_SHARED_MOUNTS_JSON+=","
-        HEAD_SHARED_MOUNTS_JSON+="{\"mountpoint\":\"${target}\",\"fstype\":\"${fstype}\",\"source\":\"${source}\",\"size\":\"${df_size}\",\"used\":\"${df_used}\",\"available\":\"${df_avail}\",\"options\":\"${opts}\"}"
+        HEAD_SHARED_MOUNTS_JSON+=$(shared_mount_json "$target" "$fstype" "$source" "$df_size" "$df_used" "$df_avail" "$opts")
     done < <(findmnt -t nfs,nfs4,lustre,gpfs,ceph,glusterfs,fuse.weka,fuse.lustre,fuse.ceph,fuse.beegfs,beegfs,wekafs,panfs \
-        -n -o TARGET,SOURCE,FSTYPE,OPTIONS 2>/dev/null || true)
+        -n -r -o TARGET,SOURCE,FSTYPE,OPTIONS 2>/dev/null || true)
 fi
 
 declare -A HEAD_SEEN_MOUNTS=()
@@ -2592,7 +2596,7 @@ for mnt in /home /scratch /data /shared /work /projects /lustre /gpfs /weka /bee
                 print_info "${mnt}: ${fstype} (${df_size})"
                 SHARED_FS+=("${mnt}:${fstype}")
                 [[ "$HEAD_SMNT_FIRST" == "true" ]] && HEAD_SMNT_FIRST="false" || HEAD_SHARED_MOUNTS_JSON+=","
-                HEAD_SHARED_MOUNTS_JSON+="{\"mountpoint\":\"${mnt}\",\"fstype\":\"${fstype}\",\"source\":\"${source_dev}\",\"size\":\"${df_size}\",\"used\":\"${df_used}\",\"available\":\"${df_avail}\",\"options\":\"${opts}\"}"
+                HEAD_SHARED_MOUNTS_JSON+=$(shared_mount_json "$mnt" "$fstype" "$source_dev" "$df_size" "$df_used" "$df_avail" "$opts")
                 ;;
         esac
     fi
@@ -3445,17 +3449,21 @@ fi
 
 AUDIT_TYPE="slurm"
 JSON_OUTPUT=$(build_audit_json)
-merge_security_fleet slurm "$WORKER_CHECK_OUTPUT"
+PREMERGE_JSON=$JSON_OUTPUT
+if audit_json_valid "$JSON_OUTPUT"; then
+    merge_security_fleet slurm "$WORKER_CHECK_OUTPUT"
+fi
+audit_json_valid "$JSON_OUTPUT" || fail_invalid_audit_json "$PREMERGE_JSON"
 
 if [[ "$JSON_ONLY" == "true" ]]; then
-    echo "$JSON_OUTPUT" | jq .
+    jq . <<< "$JSON_OUTPUT"
 else
     RESULTS_DIR="${OUTPUT_DIR:-${WORKLOAD_DIR}/audit-results}"
 
     mkdir -p "$RESULTS_DIR"
     OUTPUT_FILE="${RESULTS_DIR}/${AUDIT_TIMESTAMP_FILE}_${AUDIT_CLUSTER_NAME}.json"
 
-    echo "$JSON_OUTPUT" | jq . > "$OUTPUT_FILE"
+    jq . <<< "$JSON_OUTPUT" > "$OUTPUT_FILE"
 
     print_section "Saving Results"
     print_info "JSON saved: ${OUTPUT_FILE}"

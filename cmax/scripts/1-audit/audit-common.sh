@@ -910,6 +910,36 @@ sum_k8s_quantities() {
     printf '%s\n' "$total"
 }
 
+# lsblk/findmnt escape bytes as \xHH but leave other backslashes literal; decode only \xHH.
+unhex() { local b=\\ s; s=${2//"$b"/"$b$b"}; printf -v "$1" '%b' "${s//"$b$b"x/"$b"x}"; }
+
+# Storage items carry host strings (mountpoints, mount options); jq escapes them.
+block_device_json() {
+    jq -cn --arg name "$1" --arg type "$2" --arg size "$3" --argjson sizeBytes "${4:-0}" \
+        --arg transport "$5" --arg mountpoint "$6" --arg fstype "$7" --arg classification "$8" \
+        '{name: $name, type: $type, size: $size, sizeBytes: $sizeBytes, transport: $transport,
+          mountpoint: $mountpoint, fstype: $fstype, classification: $classification}'
+}
+
+# The audit JSON must be exactly one object. Otherwise keep the given text and exit 5.
+audit_json_valid() {
+    jq -se 'length == 1 and (.[0] | type == "object")' >/dev/null 2>&1 <<< "$1"
+}
+
+fail_invalid_audit_json() {
+    local raw
+    raw=$(mktemp "${TMPDIR:-/tmp}/clustermax-audit-invalid.XXXXXX") && printf '%s\n' "$1" > "$raw"
+    echo "ERROR: collector produced invalid audit JSON; raw output saved to ${raw:-nowhere}" >&2
+    exit 5
+}
+
+shared_mount_json() {
+    jq -cn --arg mountpoint "$1" --arg fstype "$2" --arg source "$3" --arg size "$4" \
+        --arg used "$5" --arg available "$6" --arg options "$7" \
+        '{mountpoint: $mountpoint, fstype: $fstype, source: $source, size: $size,
+          used: $used, available: $available, options: $options}'
+}
+
 classify_nic_fabric() {
     local ll="$1" rate_raw="$2" vendor="$3" roce_flag="$4"
     local gb gen
