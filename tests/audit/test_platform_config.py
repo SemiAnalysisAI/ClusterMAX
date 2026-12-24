@@ -1302,13 +1302,18 @@ def test_a_slurm_host_topology_file_still_starts_the_container_check(tmp_path: P
 
 
 @pytest.mark.parametrize("pci_class", ["0x038000", "0x120000"])
-@pytest.mark.parametrize("cmdline,status", [("amd_iommu=on", "warning"), ("iommu=pt", "pass")])
-def test_amd_gpus_get_an_iommu_verdict(tmp_path: Path, pci_class: str, cmdline: str, status: str) -> None:
+@pytest.mark.parametrize("cmdline,group_type,status", [
+    ("amd_iommu=on", "DMA-FQ", "warning"), ("amd_iommu=on", "identity", "pass"), ("iommu=pt", "", "pass"),
+])
+def test_amd_gpus_get_an_iommu_verdict(
+    tmp_path: Path, pci_class: str, cmdline: str, group_type: str, status: str
+) -> None:
     write_bare_metal(tmp_path)
     write(tmp_path / "proc/cmdline", f"ro {cmdline}\n")
     (tmp_path / "sys/class/iommu/ivhd0").mkdir(parents=True)
     write_pci_device(tmp_path, "0000:01:00.0", vendor="0x1002", pci_class="0x060400", group=None)
-    write_pci_device(tmp_path, "0000:03:00.0", vendor="0x1002", pci_class=pci_class, group=None)
+    write_pci_device(tmp_path, "0000:03:00.0", vendor="0x1002", pci_class=pci_class, group="7")
+    write(tmp_path / "sys/kernel/iommu_groups/7/type", f"{group_type}\n")
     report = collect(tmp_path, include_rdma_iommu=False)
     assert [device["bdf"] for device in report["iommu"]["devices"]] == ["0000:03:00.0"]
     assert report["summaries"]["vm_iommu"]["status"] == status

@@ -447,6 +447,7 @@ def collect_pci_devices(root: Path, *, include_rdma: bool = True) -> tuple[list[
                 "class": pci_class,
                 "device": read_text(entry / "device").strip(),
                 "iommu_group": group,
+                "iommu_type": read_text(group_path / "type").strip(),
             }
         )
     return devices, True
@@ -484,6 +485,9 @@ def collect_iommu(root: Path, *, include_rdma: bool = True) -> dict[str, Any]:
         iommu_units=iommu_units,
         grouped_devices=len(grouped),
     )
+    # The kernel can identity-map a device without a passthrough parameter.
+    if mode == "translated" and devices and all(device["iommu_type"] == "identity" for device in devices):
+        mode = "passthrough"
 
     return {
         "mode": mode,
