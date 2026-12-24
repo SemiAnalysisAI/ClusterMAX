@@ -47,6 +47,11 @@ GPU_OPERATOR_NAMESPACES = (
     "gpu",
 )
 
+RESOURCE_ABSENT_ERRORS = (
+    "the server doesn't have a resource type",
+    "the server could not find the requested resource",
+)
+
 Runner = Callable[..., subprocess.CompletedProcess[str]]
 Which = Callable[[str], Optional[str]]
 
@@ -504,7 +509,8 @@ def k8s_results(env: dict[str, str], runner: Runner) -> tuple[list[dict[str, Any
         if payload is None and name != "clusterpolicies":
             errors.append(error)
         # A cluster without the GPU Operator has no ClusterPolicy resource type.
-        if payload is None and "the server doesn't have a resource type" not in error:
+        absent = name == "clusterpolicies" and any(text in error for text in RESOURCE_ABSENT_ERRORS)
+        if payload is None and not absent:
             unread.add(name)
         payloads[name] = payload or {}
     summary = {**k8s_facts(payloads), "unread": unread}
@@ -816,7 +822,7 @@ def grade_aistore(hosts: list[dict[str, Any]], k8s: dict[str, Any] | None) -> di
     return _verdict("not_applicable", "No AIStore node was found.")
 
 
-# Kubernetes lists that must be readable before a topic can be clear.
+# Kubernetes lists that must be readable before a topic can be not applicable.
 K8S_TOPIC_SOURCES = {"cdiHooks": ("clusterpolicies",), "ray": ("pods", "services"), "aistore": ("pods",)}
 
 
@@ -856,9 +862,11 @@ def build_payload(
         "ray": grade_ray(hosts, k8s),
         "aistore": grade_aistore(hosts, k8s),
     }
+    # On Kubernetes, a pass already rests on the lists that were read.
+    clear = {"not_applicable"} if k8s else {"pass", "not_applicable"}
     for name, sources in K8S_TOPIC_SOURCES.items():
         missing = [f"{source} not read" for source in sources if source in k8s["unread"]] if k8s else errors
-        if missing and topics[name]["status"] in {"pass", "not_applicable"}:
+        if missing and topics[name]["status"] in clear:
             topics[name] = _verdict("unknown", f"The evidence is incomplete: {'; '.join(missing)}")
     order = {"fail": 0, "warning": 1, "unknown": 2, "present": 3, "pass": 4, "not_applicable": 5}
     statuses = [item["status"] for item in topics.values()]
