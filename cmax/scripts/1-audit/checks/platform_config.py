@@ -100,6 +100,7 @@ GRACE_DEVICETREE_MARKERS = (
 GRACE_DMI_MARKERS = ("grace", "tegra241", "gh200", "gb200", "gb300")
 
 NVIDIA_VENDOR_ID = "0x10de"
+AMD_VENDOR_ID = "0x1002"
 MELLANOX_VENDOR_ID = "0x15b3"
 
 # Same pin the Slurm networking benchmarks default to
@@ -408,6 +409,9 @@ def pci_device_kind(vendor: str, pci_class: str) -> str:
     vendor = (vendor or "").lower()
     pci_class = (pci_class or "").lower()
     if vendor == NVIDIA_VENDOR_ID and pci_class.startswith("0x03"):
+        return "gpu"
+    # Instinct GPUs report a display or a processing accelerator class.
+    if vendor == AMD_VENDOR_ID and pci_class.startswith(("0x03", "0x12")):
         return "gpu"
     if pci_class.startswith("0x0207"):
         return "rdma_nic"
