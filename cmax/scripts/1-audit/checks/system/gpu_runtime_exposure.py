@@ -371,7 +371,7 @@ def kubectl_json(args: list[str], runner: Runner) -> tuple[Any, str]:
     except (OSError, subprocess.SubprocessError) as exc:
         return None, f"kubectl {' '.join(args)} failed: {exc}"
     if proc.returncode != 0:
-        return None, f"kubectl {' '.join(args)} failed: {(proc.stderr or '').strip()[:300]}"
+        return None, f"kubectl {' '.join(args)} failed: {(proc.stderr or '').strip()[-300:]}"
     try:
         return json.loads(proc.stdout), ""
     except (TypeError, ValueError) as exc:
@@ -492,6 +492,7 @@ def k8s_gpu_query(namespace: str, node: str, runner: Runner) -> tuple[dict[str, 
 
 def k8s_results(env: dict[str, str], runner: Runner) -> tuple[list[dict[str, Any]], dict[str, Any], list[str]]:
     errors: list[str] = []
+    unread: set[str] = set()
     payloads: dict[str, Any] = {}
     for name, args in (
         ("nodes", ["get", "nodes"]),
@@ -502,8 +503,11 @@ def k8s_results(env: dict[str, str], runner: Runner) -> tuple[list[dict[str, Any
         payload, error = kubectl_json(args, runner)
         if payload is None and name != "clusterpolicies":
             errors.append(error)
+        # A cluster without the GPU Operator has no ClusterPolicy resource type.
+        if payload is None and "the server doesn't have a resource type" not in error:
+            unread.add(name)
         payloads[name] = payload or {}
-    summary = k8s_facts(payloads)
+    summary = {**k8s_facts(payloads), "unread": unread}
     hosts: list[dict[str, Any]] = []
     nodes = [node for node in summary["nodes"] if node["host"]]
     namespace = env.get("CLUSTERMAX_GPU_OPERATOR_NAMESPACE") or next(
@@ -812,6 +816,10 @@ def grade_aistore(hosts: list[dict[str, Any]], k8s: dict[str, Any] | None) -> di
     return _verdict("not_applicable", "No AIStore node was found.")
 
 
+# Kubernetes lists that must be readable before a topic can be clear.
+K8S_TOPIC_SOURCES = {"cdiHooks": ("clusterpolicies",), "ray": ("pods", "services"), "aistore": ("pods",)}
+
+
 def build_payload(
     *,
     harness: str,
@@ -848,6 +856,10 @@ def build_payload(
         "ray": grade_ray(hosts, k8s),
         "aistore": grade_aistore(hosts, k8s),
     }
+    for name, sources in K8S_TOPIC_SOURCES.items():
+        missing = [f"{source} not read" for source in sources if source in k8s["unread"]] if k8s else errors
+        if missing and topics[name]["status"] in {"pass", "not_applicable"}:
+            topics[name] = _verdict("unknown", f"The evidence is incomplete: {'; '.join(missing)}")
     order = {"fail": 0, "warning": 1, "unknown": 2, "present": 3, "pass": 4, "not_applicable": 5}
     statuses = [item["status"] for item in topics.values()]
     version_status = ""
