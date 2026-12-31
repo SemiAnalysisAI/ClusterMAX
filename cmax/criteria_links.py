@@ -23,7 +23,7 @@ _SECURITY_ISOLATION = (
 _SECURITY_SSH_PQ = (
     "security-ssh-servers-offer-only-post-quantum-key-exchange-ml-kem-or-"
     "sntrup761-hybrids-and-host-key-ml-dsa-hybrid-methods-a-method-nist-"
-    "deprecated-on-december-31-2026-x25519-ed25519-p-256-dsa-sha-1-fails-"
+    "deprecated-on-december-30-2026-x25519-ed25519-p-256-dsa-sha-1-fails-"
     "and-other-classical-methods-warn"
 )
 _SECURITY_UFM = (

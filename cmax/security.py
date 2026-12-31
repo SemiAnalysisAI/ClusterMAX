@@ -2598,7 +2598,7 @@ CHECK_SPECS: tuple[CheckSpec, ...] = (
         "SSH post-quantum key exchange only",
         "A recorded SSH session that used a classical key exchange can be decrypted later by a "
         "quantum computer. sshd should offer only hybrid post-quantum methods. X25519, P-256 and SHA-1 methods, "
-        "deprecated by NIST on 2026-12-31, fail; other classical methods warn.",
+        "deprecated by NIST on 2026-12-30, fail; other classical methods warn.",
         "Set KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512 in sshd_config "
         "(sntrup761x25519-sha512 alone before OpenSSH 9.9) and restart sshd.",
         _references(
@@ -2613,7 +2613,7 @@ CHECK_SPECS: tuple[CheckSpec, ...] = (
         "SSH post-quantum host keys only",
         "A quantum computer can forge a classical host key signature and impersonate the node. "
         "sshd should offer only hybrid post-quantum host keys. Ed25519, P-256, DSA and SHA-1 RSA keys, "
-        "deprecated by NIST on 2026-12-31, fail; other classical keys warn.",
+        "deprecated by NIST on 2026-12-30, fail; other classical keys warn.",
         "Install OpenSSH 10.6 or newer, generate an ssh-mldsa44-ed25519 host key, and set "
         "HostKeyAlgorithms ssh-mldsa44-ed25519 in sshd_config. Clients older than OpenSSH 10.6 cannot connect.",
         _references(

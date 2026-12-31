@@ -74,6 +74,7 @@ class SshPqKexTests(unittest.TestCase):
             ({"kex": PQ_ONLY, "hostKeys": ["x509v3-sign-rsa"]}, "pass", "fail"),
             ({"kex": PQ_ONLY, "hostKeys": ["x509v3-ssh-dss"]}, "pass", "fail"),
             ({"kex": PQ_ONLY, "hostKeys": ["x509v3-rsa2048-sha256"]}, "pass", "warning"),
+            ({"kex": PQ_ONLY + ["ecdh-sha2-1.3.132.0.33"], "hostKeys": ["ecdsa-sha2-1.3.132.0.34"]}, "fail", "warning"),
             ({"kex": ["ext-info-s"]}, "warning", "unknown"),
             ({"listening": False, "sshdRunning": False}, "not_applicable", "not_applicable"),
             ({"listening": False, "sshdRunning": True}, "unknown", "unknown"),
