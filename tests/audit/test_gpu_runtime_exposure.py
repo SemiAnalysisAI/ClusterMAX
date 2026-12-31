@@ -279,6 +279,49 @@ class PayloadTests(unittest.TestCase):
         self.assertEqual(unread["aistore"]["versionStatus"], "unknown")
         self.assertEqual(unread["status"], "unknown")
 
+    def test_an_unread_source_does_not_clear_its_topics(self) -> None:
+        node = {"metadata": {"name": "k1", "labels": {"nvidia.com/gpu.product": "NVIDIA-H100-80GB-HBM3"}}}
+        driver = {"metadata": {"name": "nvidia-driver-a", "namespace": "gpu-operator"}, "status": {"phase": "Running"}}
+        token_head = {
+            "metadata": {"name": "ray-head", "namespace": "ml", "labels": {"ray.io/node-type": "head"}},
+            "spec": {"containers": [{"image": "rayproject/ray:2.52.0",
+                                     "env": [{"name": "RAY_AUTH_MODE", "value": "token"}]}]},
+        }
+        forbidden = "Error from server (Forbidden)"
+        stale_crd = "Error from server (NotFound): the server could not find the requested resource"
+        no_crd = "E1224 memcache.go:287] discovery failed\n" * 10 + \
+            'error: the server doesn\'t have a resource type "clusterpolicies"'
+
+        def statuses(failed: dict[str, str], pods: list[dict]) -> list[str]:
+            def runner(command, **_kwargs):
+                if "exec" in command:
+                    return subprocess.CompletedProcess(command, 0, "0, NVIDIA H100, Disabled, Enabled\n", "")
+                kind = command[2].split(".")[0]
+                if kind in failed and "-n" not in command:
+                    return subprocess.CompletedProcess(command, 1, "", failed[kind])
+                body = {"items": {"nodes": [node], "pods": [driver, *pods]}.get(kind, [])}
+                return subprocess.CompletedProcess(command, 0, json.dumps(body), "")
+
+            payload = exposure.build_payload(harness="k8s", env={}, runner=runner)[exposure.KEY]
+            return [payload[topic]["status"] for topic in ("ray", "aistore", "cdiHooks", "mig")]
+
+        clear, unknown = "not_applicable", "unknown"
+        for failed, pods, expected in (
+            ({"clusterpolicies": no_crd}, [], [clear, clear, clear, clear]),
+            ({"clusterpolicies": stale_crd}, [], [clear, clear, clear, clear]),
+            ({"clusterpolicies": forbidden}, [], [clear, clear, unknown, clear]),
+            ({"services": forbidden}, [], [unknown, clear, clear, unknown]),
+            ({"services": forbidden}, [token_head], ["pass", clear, clear, unknown]),
+            ({"pods": forbidden}, [], [unknown, unknown, clear, unknown]),
+        ):
+            with self.subTest(failed=failed, expected=expected):
+                self.assertEqual(statuses(failed, pods), expected)
+
+        host = {"host": "n1", "gpu": {"status": "ok", "gpus": []}}
+        with mock.patch.object(exposure, "slurm_results", return_value=([host], ["only 1 of 2 nodes reported"])):
+            payload = exposure.build_payload(harness="slurm")[exposure.KEY]
+        self.assertEqual({payload[topic]["status"] for topic in ("ray", "aistore", "cdiHooks")}, {unknown})
+
     def test_worker_runs_from_stdin_and_script_is_executable(self) -> None:
         self.assertTrue(os.access(CHECK, os.X_OK))
         proc = subprocess.run(
