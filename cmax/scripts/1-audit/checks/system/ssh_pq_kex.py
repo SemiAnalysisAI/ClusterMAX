@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Read the key exchange and host key methods each node's sshd offers and warn unless every one is post-quantum."""
+"""Read the key exchange and host key methods each node's sshd offers.
+
+Fail on a method NIST deprecated on 2026-12-30 and warn on any other classical method."""
 
 from __future__ import annotations
 
@@ -26,6 +28,10 @@ PQ_KEX = frozenset({
 PSEUDO_KEX = frozenset({"ext-info-s", "ext-info-c", "kex-strict-s-v00@openssh.com", "kex-strict-c-v00@openssh.com"})
 # OpenSSH 10.6 enables the hybrid ssh-mldsa44-ed25519 host key; the prefix also matches its certificates.
 PQ_HOST_KEY_PREFIX = "ssh-mldsa"
+# Deprecated or disallowed by NIST from 2026-12-30: curves under 384 bits (X25519, Ed25519, P-256, and the
+# RFC 5656 OID names of P-192, P-224, secp256k1 and the K/B-163 to 283 curves), DSA, and SHA-1 signatures (https://csrc.nist.gov/News/2026/accelerating-cryptographic-algorithm-transition).
+# RSA, P-384, P-521 and FFDH of 2048 bits or more stay acceptable through 2028, so they only warn.
+NIST_DEPRECATED = re.compile(r"25519|nistp(192|224|256)|-(1\.2\.840\.10045\.3\.1\.1|1\.3\.132\.0\.(1|10|15|16|17|26|27|33))($|-|@)|dss|^(x509v3-)?(ssh|sign)-rsa($|-cert)|sha1")
 DEFAULT_PORT = 22
 SOCKET_TIMEOUT_S = 5
 SLURM_TIMEOUT_S = 120
@@ -154,12 +160,18 @@ def sshd_running(proc_root: str = "/proc") -> bool:
     return False
 
 
+def _grade(classical: list[str], pq_offered: bool) -> str:
+    if any(NIST_DEPRECATED.search(name) for name in classical):
+        return "fail"
+    return "warning" if classical or not pq_offered else "pass"
+
+
 def grade_host(facts: dict[str, Any]) -> dict[str, Any]:
     kex = facts.get("kex")
     if kex:
         classical = [name for name in kex if name not in PQ_KEX | PSEUDO_KEX]
         facts["classicalKex"] = classical
-        facts["status"] = "warning" if classical or not set(kex) & PQ_KEX else "pass"
+        facts["status"] = _grade(classical, bool(set(kex) & PQ_KEX))
     elif facts.get("listening") is False and not facts.get("sshdRunning"):
         facts["status"] = "not_applicable"
     else:
@@ -168,7 +180,7 @@ def grade_host(facts: dict[str, Any]) -> dict[str, Any]:
     if host_keys:
         classical = [name for name in host_keys if not name.startswith(PQ_HOST_KEY_PREFIX)]
         facts["classicalHostKeys"] = classical
-        facts["hostKeyStatus"] = "warning" if classical else "pass"
+        facts["hostKeyStatus"] = _grade(classical, True)
     else:
         facts["hostKeyStatus"] = "not_applicable" if facts["status"] == "not_applicable" else "unknown"
     return facts
@@ -214,6 +226,8 @@ def _verdict(hosts: list[dict[str, Any]], errors: list[str], field: str, what: s
     by_status: dict[str, list[str]] = {}
     for host in hosts:
         by_status.setdefault(host.get(field, "unknown"), []).append(str(host.get("host", "")))
+    if by_status.get("fail"):
+        return {"status": "fail", "message": f"sshd offers {what} methods NIST deprecated on 2026-12-30 on " + ", ".join(by_status["fail"])}
     if by_status.get("warning"):
         return {"status": "warning", "message": f"sshd offers pre-quantum {what} methods on " + ", ".join(by_status["warning"])}
     if by_status.get("unknown") or errors or not hosts:

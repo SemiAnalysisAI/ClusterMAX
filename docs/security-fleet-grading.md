@@ -190,12 +190,14 @@ An artifact that has no `result` field still grades. Its collector recorded each
 
 ### SSH post-quantum key exchange and host keys
 
-`checks/system/ssh_pq_kex.py` reads the methods that sshd offers on the standalone host, on the Slurm login node and every allocated worker, and on each Kubernetes GPU node through a privileged host pod. It reads the server KEXINIT on the local SSH port first. If it cannot, it uses `sshd -T` and then an explicit `KexAlgorithms` list in `sshd_config` and the files it includes. A `HostKeyAlgorithms` list from `sshd -T` proves PQ-only host keys only when every entry is post-quantum. Both checks never grade `CRITICAL`.
+`checks/system/ssh_pq_kex.py` reads the methods that sshd offers on the standalone host, on the Slurm login node and every allocated worker, and on each Kubernetes GPU node through a privileged host pod. It reads the server KEXINIT on the local SSH port first. If it cannot, it uses `sshd -T` and then an explicit `KexAlgorithms` list in `sshd_config` and the files it includes. A `HostKeyAlgorithms` list from `sshd -T` proves PQ-only host keys only when every entry is post-quantum.
 
-| Check ID | `PASS` | `WARNING` | `NOT_APPLICABLE` |
-| --- | --- | --- | --- |
-| `ssh-pq-kex` | Every host offers only hybrid post-quantum key exchange (`mlkem768x25519-sha256`, `mlkem768nistp256-sha256`, `mlkem1024nistp384-sha384`, `sntrup761x25519-sha512`) | A host also offers a classical method, or the check cannot read a host. An unread host asks for provider attestation. | No host runs sshd |
-| `ssh-pq-host-key` | Every host offers only `ssh-mldsa*` host keys (OpenSSH 10.6 `ssh-mldsa44-ed25519`) | A host also offers a classical host key, or the check cannot read a host. An unread host asks for provider attestation. | No host runs sshd |
+Both checks follow the [NIST transition of 2026-12-30](https://csrc.nist.gov/News/2026/accelerating-cryptographic-algorithm-transition). A classical method that NIST deprecated or disallowed from that date grades `CRITICAL`: curves under 384 bits (X25519, Ed25519, P-256, secp256k1), DSA (`ssh-dss`, `x509v3-sign-dss`), and SHA-1 (`ssh-rsa`, `x509v3-ssh-rsa`, `x509v3-sign-rsa`, `*-sha1` key exchange). RSA, P-384, P-521 and finite-field DH of 2048 bits or more stay acceptable through 2028, so they grade `WARNING`. The hybrid post-quantum methods that use X25519 or Ed25519 pass.
+
+| Check ID | `CRITICAL` | `PASS` | `WARNING` | `NOT_APPLICABLE` |
+| --- | --- | --- | --- | --- |
+| `ssh-pq-kex` | A host offers a method NIST deprecated on 2026-12-30 (`curve25519-sha256`, `ecdh-sha2-nistp256`, `diffie-hellman-group14-sha1`) | Every host offers only hybrid post-quantum key exchange (`mlkem768x25519-sha256`, `mlkem768nistp256-sha256`, `mlkem1024nistp384-sha384`, `sntrup761x25519-sha512`) | A host also offers another classical method (`ecdh-sha2-nistp384`, `diffie-hellman-group16-sha512`), or the check cannot read a host. An unread host asks for provider attestation. | No host runs sshd |
+| `ssh-pq-host-key` | A host offers a host key NIST deprecated on 2026-12-30 (`ssh-ed25519`, `ecdsa-sha2-nistp256`, `ssh-dss`, `ssh-rsa`) | Every host offers only `ssh-mldsa*` host keys (OpenSSH 10.6 `ssh-mldsa44-ed25519`) | A host also offers another classical host key (`rsa-sha2-512`, `ecdsa-sha2-nistp384`), or the check cannot read a host. An unread host asks for provider attestation. | No host runs sshd |
 
 The `ext-info-s` and `kex-strict-s-v00@openssh.com` markers are not key exchange methods, so the check ignores them.
 
