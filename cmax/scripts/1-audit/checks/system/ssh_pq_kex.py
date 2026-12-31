@@ -31,7 +31,7 @@ PQ_HOST_KEY_PREFIX = "ssh-mldsa"
 # Deprecated or disallowed by NIST from 2026-12-31: curves under 384 bits (X25519, Ed25519, P-256,
 # secp256k1), DSA, and SHA-1 signatures (https://csrc.nist.gov/News/2026/accelerating-cryptographic-algorithm-transition).
 # RSA, P-384, P-521 and FFDH of 2048 bits or more stay acceptable through 2028, so they only warn.
-NIST_DEPRECATED = re.compile(r"25519|nistp(192|224|256)|1\.3\.132\.0\.10|ssh-dss|^ssh-rsa($|-cert)|sha1")
+NIST_DEPRECATED = re.compile(r"25519|nistp(192|224|256)|1\.3\.132\.0\.10|dss|^(x509v3-)?(ssh|sign)-rsa($|-cert)|sha1")
 DEFAULT_PORT = 22
 SOCKET_TIMEOUT_S = 5
 SLURM_TIMEOUT_S = 120

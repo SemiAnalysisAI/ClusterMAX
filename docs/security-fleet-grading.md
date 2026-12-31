@@ -192,7 +192,7 @@ An artifact that has no `result` field still grades. Its collector recorded each
 
 `checks/system/ssh_pq_kex.py` reads the methods that sshd offers on the standalone host, on the Slurm login node and every allocated worker, and on each Kubernetes GPU node through a privileged host pod. It reads the server KEXINIT on the local SSH port first. If it cannot, it uses `sshd -T` and then an explicit `KexAlgorithms` list in `sshd_config` and the files it includes. A `HostKeyAlgorithms` list from `sshd -T` proves PQ-only host keys only when every entry is post-quantum.
 
-Both checks follow the [NIST transition of 2026-12-31](https://csrc.nist.gov/News/2026/accelerating-cryptographic-algorithm-transition). A classical method that NIST deprecated or disallowed from that date grades `CRITICAL`: curves under 384 bits (X25519, Ed25519, P-256, secp256k1), DSA, and SHA-1 (`ssh-rsa`, `*-sha1` key exchange). RSA, P-384, P-521 and finite-field DH of 2048 bits or more stay acceptable through 2028, so they grade `WARNING`. The hybrid post-quantum methods that use X25519 or Ed25519 pass.
+Both checks follow the [NIST transition of 2026-12-31](https://csrc.nist.gov/News/2026/accelerating-cryptographic-algorithm-transition). A classical method that NIST deprecated or disallowed from that date grades `CRITICAL`: curves under 384 bits (X25519, Ed25519, P-256, secp256k1), DSA (`ssh-dss`, `x509v3-sign-dss`), and SHA-1 (`ssh-rsa`, `x509v3-ssh-rsa`, `x509v3-sign-rsa`, `*-sha1` key exchange). RSA, P-384, P-521 and finite-field DH of 2048 bits or more stay acceptable through 2028, so they grade `WARNING`. The hybrid post-quantum methods that use X25519 or Ed25519 pass.
 
 | Check ID | `CRITICAL` | `PASS` | `WARNING` | `NOT_APPLICABLE` |
 | --- | --- | --- | --- | --- |
