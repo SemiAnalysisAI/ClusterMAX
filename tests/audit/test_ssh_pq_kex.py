@@ -61,12 +61,16 @@ class SshPqKexTests(unittest.TestCase):
         facts = check.grade_host(check.probe_server("127.0.0.1", port))
         self.assertEqual(facts["banner"], "SSH-2.0-OpenSSH_10.2")
         self.assertEqual((facts["status"], facts["classicalKex"]), ("pass", []))
-        self.assertEqual((facts["hostKeyStatus"], facts["classicalHostKeys"]), ("warning", ["ssh-ed25519"]))
+        self.assertEqual((facts["hostKeyStatus"], facts["classicalHostKeys"]), ("fail", ["ssh-ed25519"]))
 
     def test_grade_host(self) -> None:
         for facts, status, host_key in [
             ({"kex": PQ_ONLY, "hostKeys": ["ssh-mldsa44-ed25519"]}, "pass", "pass"),
-            ({"kex": CLASSICAL, "hostKeys": ["ssh-mldsa44-ed25519", "ssh-ed25519"]}, "warning", "warning"),
+            ({"kex": CLASSICAL, "hostKeys": ["ssh-mldsa44-ed25519", "ssh-ed25519"]}, "fail", "fail"),
+            ({"kex": PQ_ONLY + ["ecdh-sha2-nistp384", "diffie-hellman-group16-sha512"],
+              "hostKeys": ["rsa-sha2-512", "ecdsa-sha2-nistp384"]}, "warning", "warning"),
+            ({"kex": PQ_ONLY + ["diffie-hellman-group14-sha1"], "hostKeys": ["ssh-rsa"]}, "fail", "fail"),
+            ({"kex": PQ_ONLY, "hostKeys": ["ecdsa-sha2-nistp256-cert-v01@openssh.com"]}, "pass", "fail"),
             ({"kex": ["ext-info-s"]}, "warning", "unknown"),
             ({"listening": False, "sshdRunning": False}, "not_applicable", "not_applicable"),
             ({"listening": False, "sshdRunning": True}, "unknown", "unknown"),
@@ -96,13 +100,15 @@ class SshPqKexTests(unittest.TestCase):
             out = f"port 22\nkexalgorithms {','.join(CLASSICAL)}\nhostkeyalgorithms {host_keys}\n"
             facts = check.worker_report(runner=lambda cmd, **kw: done(out), probe=refused)
             self.assertEqual((facts["source"], facts["status"], facts["classicalKex"], facts["hostKeyStatus"]),
-                             ("sshd -T", "warning", ["curve25519-sha256"], host_key_status))
+                             ("sshd -T", "fail", ["curve25519-sha256"], host_key_status))
 
     def test_aggregate(self) -> None:
-        passed, warned, unread, absent = ({"host": h, "status": s, "hostKeyStatus": s} for h, s in
-                                          [("a", "pass"), ("b", "warning"), ("c", "unknown"), ("d", "not_applicable")])
+        passed, warned, unread, absent, failed = (
+            {"host": h, "status": s, "hostKeyStatus": s} for h, s in
+            [("a", "pass"), ("b", "warning"), ("c", "unknown"), ("d", "not_applicable"), ("e", "fail")])
         for hosts, errors, status in [
             ([passed, absent], [], "pass"),
+            ([passed, warned, unread, failed], [], "fail"),
             ([passed, warned, unread], [], "warning"),
             ([passed, unread], [], "provider_attestation_required"),
             ([passed], ["srun failed"], "provider_attestation_required"),
@@ -122,9 +128,9 @@ class SshPqKexTests(unittest.TestCase):
         self.assertEqual(payload["hosts"][0]["role"], "login")
         self.assertIn("only 1 of 2 allocated node(s) reported", payload["errors"])
 
-    def test_security_grades_never_critical(self) -> None:
+    def test_security_grades(self) -> None:
         for check_id in ("ssh-pq-kex", "ssh-pq-host-key"):
-            for status, expected in [("pass", security.PASS), ("warning", security.WARNING),
+            for status, expected in [("pass", security.PASS), ("fail", security.CRITICAL), ("warning", security.WARNING),
                                      ("provider_attestation_required", security.WARNING),
                                      ("not_applicable", security.NOT_APPLICABLE)]:
                 with self.subTest(check=check_id, status=status):
