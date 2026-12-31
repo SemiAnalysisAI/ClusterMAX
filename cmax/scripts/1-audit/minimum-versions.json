@@ -29877,8 +29877,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1~24.04.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:06:27.613225",
+                "bulletinReleased": "2026-12-30T13:06:27.613225",
+                "id": "USN-9897-2",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "status": "needed"
@@ -30250,8 +30257,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1~24.04.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:06:27.613225",
+                "bulletinReleased": "2026-12-30T13:06:27.613225",
+                "id": "USN-9897-2",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "status": "needed"
@@ -30529,8 +30543,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1~24.04.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:06:27.613225",
+                "bulletinReleased": "2026-12-30T13:06:27.613225",
+                "id": "USN-9897-2",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "status": "not-affected",
@@ -30896,8 +30917,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1~24.04.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:06:27.613225",
+                "bulletinReleased": "2026-12-30T13:06:27.613225",
+                "id": "USN-9897-2",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "status": "needed"
@@ -31269,8 +31297,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1~24.04.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:06:27.613225",
+                "bulletinReleased": "2026-12-30T13:06:27.613225",
+                "id": "USN-9897-2",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "status": "needed"
@@ -33820,7 +33855,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "needed"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:06:27.613225",
+                "bulletinReleased": "2026-12-30T13:06:27.613225",
+                "id": "USN-9897-2",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1015,
@@ -45013,8 +45056,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1~24.04.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:06:27.613225",
+                "bulletinReleased": "2026-12-30T13:06:27.613225",
+                "id": "USN-9897-2",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1015,
@@ -45426,8 +45476,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1~24.04.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:06:27.613225",
+                "bulletinReleased": "2026-12-30T13:06:27.613225",
+                "id": "USN-9897-2",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1015,
@@ -45839,8 +45896,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1~24.04.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:06:27.613225",
+                "bulletinReleased": "2026-12-30T13:06:27.613225",
+                "id": "USN-9897-2",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1015,
@@ -46252,8 +46316,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1~24.04.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:06:27.613225",
+                "bulletinReleased": "2026-12-30T13:06:27.613225",
+                "id": "USN-9897-2",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1015,
@@ -46665,8 +46736,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1~24.04.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:06:27.613225",
+                "bulletinReleased": "2026-12-30T13:06:27.613225",
+                "id": "USN-9897-2",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1015,
@@ -47078,8 +47156,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1~24.04.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:06:27.613225",
+                "bulletinReleased": "2026-12-30T13:06:27.613225",
+                "id": "USN-9897-2",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1015,
@@ -47491,8 +47576,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1~24.04.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:06:27.613225",
+                "bulletinReleased": "2026-12-30T13:06:27.613225",
+                "id": "USN-9897-2",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1015,
@@ -47904,8 +47996,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1~24.04.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:06:27.613225",
+                "bulletinReleased": "2026-12-30T13:06:27.613225",
+                "id": "USN-9897-2",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1015,
@@ -48317,8 +48416,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1~24.04.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:06:27.613225",
+                "bulletinReleased": "2026-12-30T13:06:27.613225",
+                "id": "USN-9897-2",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1015,
@@ -48730,8 +48836,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1~24.04.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:06:27.613225",
+                "bulletinReleased": "2026-12-30T13:06:27.613225",
+                "id": "USN-9897-2",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1015,
@@ -49143,8 +49256,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1~24.04.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:06:27.613225",
+                "bulletinReleased": "2026-12-30T13:06:27.613225",
+                "id": "USN-9897-2",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1015,
@@ -49556,8 +49676,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1~24.04.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:06:27.613225",
+                "bulletinReleased": "2026-12-30T13:06:27.613225",
+                "id": "USN-9897-2",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1015,
@@ -49969,8 +50096,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1~24.04.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:06:27.613225",
+                "bulletinReleased": "2026-12-30T13:06:27.613225",
+                "id": "USN-9897-2",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1015,
@@ -50382,8 +50516,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1~24.04.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:06:27.613225",
+                "bulletinReleased": "2026-12-30T13:06:27.613225",
+                "id": "USN-9897-2",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1015,
@@ -51930,8 +52071,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1~24.04.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:06:27.613225",
+                "bulletinReleased": "2026-12-30T13:06:27.613225",
+                "id": "USN-9897-2",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "status": "needed"
@@ -52303,8 +52451,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1~24.04.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:06:27.613225",
+                "bulletinReleased": "2026-12-30T13:06:27.613225",
+                "id": "USN-9897-2",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "status": "needed"
@@ -52676,8 +52831,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1~24.04.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:06:27.613225",
+                "bulletinReleased": "2026-12-30T13:06:27.613225",
+                "id": "USN-9897-2",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "status": "needed"
@@ -53049,8 +53211,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1~24.04.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:06:27.613225",
+                "bulletinReleased": "2026-12-30T13:06:27.613225",
+                "id": "USN-9897-2",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "status": "needed"
@@ -53422,8 +53591,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1~24.04.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:06:27.613225",
+                "bulletinReleased": "2026-12-30T13:06:27.613225",
+                "id": "USN-9897-2",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "status": "needed"
@@ -53795,8 +53971,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1~24.04.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:06:27.613225",
+                "bulletinReleased": "2026-12-30T13:06:27.613225",
+                "id": "USN-9897-2",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "status": "needed"
@@ -54168,8 +54351,15 @@
               "trackerNote": "superseded by linux-realtime-7.0, was needs-triage"
             },
             "linux-realtime-7.0": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1~24.04.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:06:27.613225",
+                "bulletinReleased": "2026-12-30T13:06:27.613225",
+                "id": "USN-9897-2",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1~24.04.1",
+              "status": "released"
             },
             "linux-vmware": {
               "status": "needed"
@@ -55468,8 +55658,15 @@
               "trackerNote": "7.0.0-1028.28"
             },
             "linux-realtime": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:07:09.611422",
+                "bulletinReleased": "2026-12-30T13:07:09.611422",
+                "id": "USN-9940-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1011,
@@ -55615,8 +55812,15 @@
               "trackerNote": "7.0.0-1028.28"
             },
             "linux-realtime": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:07:09.611422",
+                "bulletinReleased": "2026-12-30T13:07:09.611422",
+                "id": "USN-9940-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1011,
@@ -55762,8 +55966,15 @@
               "trackerNote": "7.0.0-1028.28"
             },
             "linux-realtime": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:07:09.611422",
+                "bulletinReleased": "2026-12-30T13:07:09.611422",
+                "id": "USN-9940-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1011,
@@ -55909,8 +56120,15 @@
               "trackerNote": "7.0.0-1028.28"
             },
             "linux-realtime": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:07:09.611422",
+                "bulletinReleased": "2026-12-30T13:07:09.611422",
+                "id": "USN-9940-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1011,
@@ -56056,8 +56274,15 @@
               "trackerNote": "7.0.0-1028.28"
             },
             "linux-realtime": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:07:09.611422",
+                "bulletinReleased": "2026-12-30T13:07:09.611422",
+                "id": "USN-9940-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1011,
@@ -56714,8 +56939,15 @@
               "trackerNote": "7.0.0-1028.28"
             },
             "linux-realtime": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:07:09.611422",
+                "bulletinReleased": "2026-12-30T13:07:09.611422",
+                "id": "USN-9940-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1011,
@@ -60548,8 +60780,15 @@
               "trackerNote": "7.0.0-1028.28"
             },
             "linux-realtime": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:07:09.611422",
+                "bulletinReleased": "2026-12-30T13:07:09.611422",
+                "id": "USN-9940-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1011,
@@ -60695,8 +60934,15 @@
               "trackerNote": "7.0.0-1028.28"
             },
             "linux-realtime": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:07:09.611422",
+                "bulletinReleased": "2026-12-30T13:07:09.611422",
+                "id": "USN-9940-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1011,
@@ -60842,8 +61088,15 @@
               "trackerNote": "7.0.0-1028.28"
             },
             "linux-realtime": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:07:09.611422",
+                "bulletinReleased": "2026-12-30T13:07:09.611422",
+                "id": "USN-9940-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1011,
@@ -60989,8 +61242,15 @@
               "trackerNote": "7.0.0-1028.28"
             },
             "linux-realtime": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:07:09.611422",
+                "bulletinReleased": "2026-12-30T13:07:09.611422",
+                "id": "USN-9940-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1011,
@@ -61136,8 +61396,15 @@
               "trackerNote": "7.0.0-1028.28"
             },
             "linux-realtime": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:07:09.611422",
+                "bulletinReleased": "2026-12-30T13:07:09.611422",
+                "id": "USN-9940-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1011,
@@ -61283,8 +61550,15 @@
               "trackerNote": "7.0.0-1028.28"
             },
             "linux-realtime": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:07:09.611422",
+                "bulletinReleased": "2026-12-30T13:07:09.611422",
+                "id": "USN-9940-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1011,
@@ -61430,8 +61704,15 @@
               "trackerNote": "7.0.0-1028.28"
             },
             "linux-realtime": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:07:09.611422",
+                "bulletinReleased": "2026-12-30T13:07:09.611422",
+                "id": "USN-9940-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1011,
@@ -61577,8 +61858,15 @@
               "trackerNote": "7.0.0-1028.28"
             },
             "linux-realtime": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:07:09.611422",
+                "bulletinReleased": "2026-12-30T13:07:09.611422",
+                "id": "USN-9940-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1011,
@@ -61724,8 +62012,15 @@
               "trackerNote": "7.0.0-1028.28"
             },
             "linux-realtime": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:07:09.611422",
+                "bulletinReleased": "2026-12-30T13:07:09.611422",
+                "id": "USN-9940-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1011,
@@ -61871,8 +62166,15 @@
               "trackerNote": "7.0.0-1028.28"
             },
             "linux-realtime": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:07:09.611422",
+                "bulletinReleased": "2026-12-30T13:07:09.611422",
+                "id": "USN-9940-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1011,
@@ -62018,8 +62320,15 @@
               "trackerNote": "7.0.0-1028.28"
             },
             "linux-realtime": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:07:09.611422",
+                "bulletinReleased": "2026-12-30T13:07:09.611422",
+                "id": "USN-9940-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1011,
@@ -62165,8 +62474,15 @@
               "trackerNote": "7.0.0-1028.28"
             },
             "linux-realtime": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:07:09.611422",
+                "bulletinReleased": "2026-12-30T13:07:09.611422",
+                "id": "USN-9940-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1011,
@@ -62312,8 +62628,15 @@
               "trackerNote": "7.0.0-1028.28"
             },
             "linux-realtime": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:07:09.611422",
+                "bulletinReleased": "2026-12-30T13:07:09.611422",
+                "id": "USN-9940-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1011,
@@ -62459,8 +62782,15 @@
               "trackerNote": "7.0.0-1028.28"
             },
             "linux-realtime": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:07:09.611422",
+                "bulletinReleased": "2026-12-30T13:07:09.611422",
+                "id": "USN-9940-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1011,
@@ -62591,8 +62921,15 @@
               "trackerNote": "7.0.0-1028.28"
             },
             "linux-realtime": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:07:09.611422",
+                "bulletinReleased": "2026-12-30T13:07:09.611422",
+                "id": "USN-9940-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1",
+              "status": "released"
             },
             "linux-vmware": {
               "status": "needed"
@@ -62715,8 +63052,15 @@
               "trackerNote": "7.0.0-1028.28"
             },
             "linux-realtime": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:07:09.611422",
+                "bulletinReleased": "2026-12-30T13:07:09.611422",
+                "id": "USN-9940-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1",
+              "status": "released"
             },
             "linux-vmware": {
               "status": "needed"
@@ -62839,8 +63183,15 @@
               "trackerNote": "7.0.0-1028.28"
             },
             "linux-realtime": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:07:09.611422",
+                "bulletinReleased": "2026-12-30T13:07:09.611422",
+                "id": "USN-9940-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1",
+              "status": "released"
             },
             "linux-vmware": {
               "status": "needed"
@@ -62978,8 +63329,15 @@
               "trackerNote": "7.0.0-1028.28"
             },
             "linux-realtime": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:07:09.611422",
+                "bulletinReleased": "2026-12-30T13:07:09.611422",
+                "id": "USN-9940-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1011,
@@ -63125,8 +63483,15 @@
               "trackerNote": "7.0.0-1028.28"
             },
             "linux-realtime": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:07:09.611422",
+                "bulletinReleased": "2026-12-30T13:07:09.611422",
+                "id": "USN-9940-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1011,
@@ -63272,8 +63637,15 @@
               "trackerNote": "7.0.0-1028.28"
             },
             "linux-realtime": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:07:09.611422",
+                "bulletinReleased": "2026-12-30T13:07:09.611422",
+                "id": "USN-9940-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1011,
@@ -63419,8 +63791,15 @@
               "trackerNote": "7.0.0-1028.28"
             },
             "linux-realtime": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:07:09.611422",
+                "bulletinReleased": "2026-12-30T13:07:09.611422",
+                "id": "USN-9940-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1011,
@@ -63566,8 +63945,15 @@
               "trackerNote": "7.0.0-1028.28"
             },
             "linux-realtime": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:07:09.611422",
+                "bulletinReleased": "2026-12-30T13:07:09.611422",
+                "id": "USN-9940-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1011,
@@ -63713,8 +64099,15 @@
               "trackerNote": "7.0.0-1028.28"
             },
             "linux-realtime": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:07:09.611422",
+                "bulletinReleased": "2026-12-30T13:07:09.611422",
+                "id": "USN-9940-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1011,
@@ -63860,8 +64253,15 @@
               "trackerNote": "7.0.0-1028.28"
             },
             "linux-realtime": {
-              "status": "pending",
-              "trackerNote": "7.0.0-56.56.1"
+              "abi": 56,
+              "fixAvailability": {
+                "available": "2026-12-30T13:07:09.611422",
+                "bulletinReleased": "2026-12-30T13:07:09.611422",
+                "id": "USN-9940-1",
+                "status": "confirmed"
+              },
+              "fixed": "7.0.0-56.56.1",
+              "status": "released"
             },
             "linux-vmware": {
               "abi": 1011,
@@ -64349,7 +64749,7 @@
       }
     }
   },
-  "generated": "2026-12-28T07:26:13Z",
+  "generated": "2026-12-31T07:23:52Z",
   "gracePeriodDays": 3,
   "maxAgeDays": 10,
   "schemaVersion": 2
