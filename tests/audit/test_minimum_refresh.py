@@ -1130,6 +1130,13 @@ class ExtractorTest(unittest.TestCase):
         pending = copy.deepcopy(data)
         pending["components"]["ubuntuNoble"]["packages"]["linuxOpenvswitchNestedActions"].update(status="pending", fixed="6.8.0-139.139")
         fr.verify(data, pending)
+        # A released per-kernel fix the tracker later marks not-affected follows the tracker.
+        row = {"cve": "CVE-2026-46227", "package": "linux-nvidia-6.17", "status": "released", "fixed": "6.17.0-1010.10",
+               "allowUnfixed": True, "kernelGroup": "linuxSctpSendall", "kernelFamily": "6.17", "kernelFlavors": ["nvidia"]}
+        released, data = baseline(), baseline()
+        released["components"]["ubuntuNoble"]["packages"]["linuxSctpSendallNvidia6_17"] = row
+        data["components"]["ubuntuNoble"]["packages"]["linuxSctpSendallNvidia6_17"] = {**row, "status": "not-affected", "fixed": ""}
+        fr.verify(data, released)
 
     def test_ubuntu_noble_packages(self) -> None:
         osv_url = fr.ubuntu_osv_urls("CVE-2024-3446")[0]

@@ -4238,10 +4238,14 @@ def verify(doc: dict, existing: dict | None = None, dropped: set[str] = frozense
                     continue
             # A per-CVE kernel entry graded from the tracker state. `needed`
             # and `pending` are valid findings without a fixed version, but a
-            # released fix must never regress.
+            # released fix must never regress. The tracker may later mark a
+            # released kernel not-affected; the refresh follows it.
             if entry.get("allowUnfixed") is True and not pwnescape:
                 state = entry.get("status")
-                if old_entry.get("status") == "released" and old_entry.get("fixed") and not entry.get("fixed"):
+                if (
+                    old_entry.get("status") == "released" and old_entry.get("fixed")
+                    and not entry.get("fixed") and state != "not-affected"
+                ):
                     problems.append(
                         f"{name}.{key}: released fix {old_entry.get('fixed')} for "
                         f"{entry.get('cve')} disappeared"
